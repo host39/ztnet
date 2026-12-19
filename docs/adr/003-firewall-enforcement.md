@@ -56,7 +56,7 @@ The tailnet stays open even for a blocked app. The exit node does not count as t
 - **Boot.** The service has `Before=network-pre.target` and `Wants=network-pre.target` and loads the saved rules before any interface comes up.
 - **Uninstall.** Package removal stops the helper and deletes `table inet ztnet`; purge also deletes the rule file and the Activity data. Nothing outside ZTNET's own table is touched, so nothing else needs restoring.
 - **Requirements.** The unified cgroup v2 hierarchy (the default on current Debian, Ubuntu and Fedora) and a kernel with `socket cgroupv2` matching (5.13 or later). The helper refuses to start, and says why, on anything older; there is no fallback.
-- **Language.** Rust in the root Cargo workspace beside `ztnet-mcp`. It writes the ruleset as nftables text for `nft -f`, so the `ztnet` package depends on `nftables`.
+- **Language.** Rust in the root Cargo workspace beside `ztnet-mcp`. It writes the ruleset as nftables text for `nft -f`, so the `ztnet` package (#27) depends on `nftables`. The helper is a compiled binary, so that package becomes architecture-specific (amd64 and arm64) instead of `all`.
 
 ### Android
 
