@@ -1,0 +1,81 @@
+name: CI
+
+# GitHub reads workflows only from the root .github/, so upstream's
+# android/.github/ workflows never run here. This workflow covers the root
+# checks (make check) and the Go side of android/.
+on:
+  pull_request:
+  push:
+    branches: ["main"]
+  # The upstream sync workflow dispatches this on its pull request branch,
+  # because pull requests opened with GITHUB_TOKEN start no workflows.
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Root checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: make check
+        run: make check
+
+  android-go:
+    name: Go (android/)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: android
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: android/go.mod
+          cache-dependency-path: android/go.sum
+
+      - name: go mod tidy is clean
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+
+      # The same split as upstream's `make go-test`: libtailscale includes
+      # <android/log.h>, so it is vetted below against the Android NDK.
+      - name: Go vet and tests (host)
+        run: |
+          pkgs="$(go list ./... | grep -v '^github.com/tailscale/tailscale-android/libtailscale$')"
+          # shellcheck disable=SC2086
+          go vet $pkgs
+          # shellcheck disable=SC2086
+          go test $pkgs
+
+      # ubuntu-latest ships the Android NDK (ANDROID_NDK_LATEST_HOME).
+      - name: Go vet libtailscale (Android NDK, arm64)
+        env:
+          GOOS: android
+          GOARCH: arm64
+          CGO_ENABLED: "1"
+          GOFLAGS: -tags=ts_omit_cachenetmap
+        run: |
+          CC="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          test -x "$CC" || { echo "NDK clang not found at $CC" >&2; exit 1; }
+          CC="$CC" go vet ./libtailscale
