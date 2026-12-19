@@ -13,6 +13,7 @@ import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.util.TSLog
+import io.github.host39.ztnet.Firewall
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,6 +40,9 @@ open class IPNService : VpnService(), libtailscale.IPNService {
     super.onCreate()
     // grab app to make sure it initializes
     app = App.get()
+    // ZTNET firewall: load the rules and let status read Always-on and lockdown.
+    Firewall.init(this)
+    Firewall.setService(this)
 
     NetworkChangeCallback.setUnderlyingNetworkListener { network ->
       updateUnderlyingNetwork(network)
@@ -115,6 +119,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
 
   override fun onDestroy() {
     NetworkChangeCallback.setUnderlyingNetworkListener(null)
+    Firewall.setService(null)
     close()
     updateVpnStatus(false)
     super.onDestroy()
@@ -200,6 +205,13 @@ open class IPNService : VpnService(), libtailscale.IPNService {
 
     val underlyingNetwork = NetworkChangeCallback.cachedDefaultNetwork
     b.setUnderlyingNetworks(underlyingNetwork?.let { arrayOf(it) } ?: emptyArray())
+
+    if (Firewall.enabled()) {
+      // ZTNET firewall: every app but ZTNET passes the filter; the lists below mean Skip Exit
+      // Node instead (ADR-003).
+      disallowApp(b, UninitializedApp.get().packageName)
+      return VPNServiceBuilder(b)
+    }
 
     val mdmAllowed =
         MDMSettings.includedPackages.flow.value.value?.split(",")?.map { it.trim() } ?: emptyList()

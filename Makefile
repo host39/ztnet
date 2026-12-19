@@ -1,7 +1,7 @@
 # Root checks for ZTNET. android/ has its own upstream Makefile for building the app.
 
 MARKDOWNLINT := npx --yes markdownlint-cli2@0.25.0
-SHELL_SCRIPTS := apps/linux/ztnet apps/linux/packaging/postinst apps/linux/packaging/prerm apps/linux/packaging/postrm scripts/linux-deb.sh scripts/test-linux-package.sh scripts/test-firewall.sh scripts/sync-upstream.sh scripts/test-sync-upstream.sh scripts/delete-merged-branch hooks/pre-push
+SHELL_SCRIPTS := apps/linux/ztnet apps/linux/packaging/postinst apps/linux/packaging/prerm apps/linux/packaging/postrm scripts/linux-deb.sh scripts/test-linux-package.sh scripts/test-firewall.sh scripts/android-emulator.sh scripts/test-android-firewall.sh scripts/sync-upstream.sh scripts/test-sync-upstream.sh scripts/delete-merged-branch hooks/pre-push
 
 .PHONY: help lint lint-markdown lint-shell lint-rust test check
 

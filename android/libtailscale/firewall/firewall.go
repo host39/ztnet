@@ -1,0 +1,519 @@
+// Copyright (c) ZTNET contributors
+// SPDX-License-Identifier: BSD-3-Clause
+
+package firewall
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/netip"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/tailscale/wireguard-go/tun"
+)
+
+// Host is what the filter needs from Android.
+type Host interface {
+	// Owner returns the UID that owns a TCP or UDP connection
+	// (ConnectivityManager.getConnectionOwnerUid), or -1.
+	Owner(proto uint8, local, remote netip.AddrPort) int
+	// Packages returns the package names of a UID.
+	Packages(uid int) []string
+	// Network returns the underlying network: WiFi, Mobile, or "" for any
+	// other (Ethernet, none).
+	Network() Medium
+}
+
+// Routes is what the filter needs to know about the VPN as it stands.
+type Routes struct {
+	// Connected is true while Tailscale carries the tailnet (combined mode)
+	// and false in firewall-only mode.
+	Connected bool
+	// Tailscale holds Tailscale's routes except default routes: the tailnet
+	// and the subnet routes accepted from peers.
+	Tailscale []netip.Prefix
+	// Exit is true while Tailscale routes the internet to an exit node.
+	Exit bool
+	// Bypass holds Tailscale's local routes (the LAN while an exit node
+	// allows LAN access), which stay off the exit node.
+	Bypass []netip.Prefix
+	// LAN holds the directly connected subnets of the underlying network.
+	LAN []netip.Prefix
+	// DNS holds the VPN's DNS servers.
+	DNS []netip.Addr
+	// SplitAllow and Split are the inherited split tunnelling list: while
+	// the firewall is on, the apps it keeps off the VPN skip the exit node
+	// instead. With SplitAllow the list names the apps that use the VPN.
+	SplitAllow bool
+	Split      []string
+}
+
+// Action is what happens to a packet an app sent.
+type Action uint8
+
+const (
+	Drop Action = iota
+	// ToTailscale passes the packet to Tailscale's own packet path.
+	ToTailscale
+	// Forward hands the packet to the forwarder, which sends the flow out on
+	// the underlying network.
+	Forward
+)
+
+// firstAppUID is Android's Process.FIRST_APPLICATION_UID; lower app IDs are
+// the system, which the rules never match.
+const firstAppUID = 10000
+
+// flowIdle is how long a flow's decision is kept without packets.
+const flowIdle = 5 * time.Minute
+
+var (
+	tailnet4 = netip.MustParsePrefix("100.64.0.0/10")
+	tailnet6 = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
+)
+
+// Firewall decides each flow apps send into the VPN.
+type Firewall struct {
+	dir     string
+	host    Host
+	protect func(fd int) bool
+	logf    func(string, ...any)
+	now     func() time.Time
+
+	names    *names
+	activity *Activity
+
+	mu       sync.Mutex
+	rules    Rules
+	policy   *Policy
+	routes   Routes
+	split    map[string]bool
+	flows    map[flow]decision
+	frags    map[fragKey]decision
+	apps     map[int]appInfo
+	swept    time.Time
+	fwd      *forwarder
+	stopSave chan struct{}
+}
+
+type decision struct {
+	action Action
+	last   time.Time
+}
+
+type appInfo struct {
+	packages []string
+	at       time.Time
+}
+
+const rulesFile = "firewall.json"
+const activityFile = "firewall-activity.json"
+
+// New loads the rules and Activity saved in dir. protect marks a socket so
+// it bypasses the VPN (VpnService.protect).
+func New(dir string, host Host, protect func(fd int) bool, logf func(string, ...any)) (*Firewall, error) {
+	f := &Firewall{
+		dir:      dir,
+		host:     host,
+		protect:  protect,
+		logf:     logf,
+		now:      time.Now,
+		names:    newNames(),
+		flows:    make(map[flow]decision),
+		frags:    make(map[fragKey]decision),
+		apps:     make(map[int]appInfo),
+		stopSave: make(chan struct{}),
+	}
+	f.activity = loadActivity(filepath.Join(dir, activityFile), f.now())
+	f.policy = &Policy{}
+	data, err := os.ReadFile(filepath.Join(dir, rulesFile))
+	switch {
+	case errors.Is(err, os.ErrNotExist):
+	case err != nil:
+		return nil, err
+	default:
+		rules, policy, err := ParseRules(data)
+		if err != nil {
+			return nil, fmt.Errorf("saved rules: %w", err)
+		}
+		f.rules, f.policy = rules, policy
+	}
+	go f.saveLoop()
+	return f, nil
+}
+
+// Close saves Activity and stops the forwarder.
+func (f *Firewall) Close() {
+	f.mu.Lock()
+	fwd := f.fwd
+	f.fwd = nil
+	f.mu.Unlock()
+	if fwd != nil {
+		fwd.close()
+	}
+	close(f.stopSave)
+	f.activity.save()
+}
+
+func (f *Firewall) saveLoop() {
+	ticker := time.NewTicker(30 * time.Second)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-f.stopSave:
+			return
+		case <-ticker.C:
+			if err := f.activity.save(); err != nil {
+				f.logf("firewall: saving activity: %v", err)
+			}
+		}
+	}
+}
+
+// Enabled reports whether the firewall is on: some app has a rule.
+func (f *Firewall) Enabled() bool {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.policy.Apps) > 0
+}
+
+// Rules returns the rule document.
+func (f *Firewall) Rules() []byte {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	rules := f.rules
+	if rules.Apps == nil {
+		rules.Apps = []AppRule{}
+	}
+	data, _ := json.Marshal(rules)
+	return data
+}
+
+// SetRules validates a rule document, saves it, and applies it to new and
+// open flows. On an error the rules in force stay.
+func (f *Firewall) SetRules(data []byte) error {
+	rules, policy, err := ParseRules(data)
+	if err != nil {
+		return err
+	}
+	if rules.Apps == nil {
+		rules.Apps = []AppRule{}
+	}
+	saved, err := json.Marshal(rules)
+	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(f.dir, 0o700); err != nil {
+		return err
+	}
+	if err := writeFile(filepath.Join(f.dir, rulesFile), saved); err != nil {
+		return err
+	}
+	f.mu.Lock()
+	f.rules, f.policy = rules, policy
+	f.resetLocked()
+	f.mu.Unlock()
+	return nil
+}
+
+// SetRoutes updates what the filter knows about the VPN.
+func (f *Firewall) SetRoutes(r Routes) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.routes = r
+	f.split = make(map[string]bool, len(r.Split))
+	for _, p := range r.Split {
+		f.split[p] = true
+	}
+	f.resetLocked()
+}
+
+// Reset forgets every flow decision, for example after the underlying
+// network changed, so the next packet of each flow is decided again.
+func (f *Firewall) Reset() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.resetLocked()
+}
+
+func (f *Firewall) resetLocked() {
+	clear(f.flows)
+	clear(f.frags)
+	clear(f.apps)
+}
+
+// Activity returns blocked attempts, most recent first.
+func (f *Firewall) Activity() []Entry {
+	return f.activity.List(f.now())
+}
+
+// Wrap puts the filter in front of a TUN device. In firewall-only mode
+// (connected false) nothing goes to Tailscale and the returned device needs
+// no reader.
+func (f *Firewall) Wrap(dev tun.Device) tun.Device {
+	return newDevice(f, dev)
+}
+
+func (f *Firewall) forwarder() *forwarder {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.fwd == nil {
+		fwd, err := newForwarder(f.protect, f.logf)
+		if err != nil {
+			f.logf("firewall: forwarder: %v", err)
+			return nil
+		}
+		f.fwd = fwd
+	}
+	return f.fwd
+}
+
+// decide is called for every packet an app sends into the VPN.
+func (f *Firewall) decide(p packet) Action {
+	now := f.now()
+	f.mu.Lock()
+	if now.Sub(f.swept) > time.Minute {
+		f.sweepLocked(now)
+	}
+	if p.later {
+		d, ok := f.frags[p.fragKey()]
+		f.mu.Unlock()
+		if ok {
+			return d.action
+		}
+		return Drop
+	}
+	key := p.flow()
+	if d, ok := f.flows[key]; ok {
+		d.last = now
+		f.flows[key] = d
+		if p.fragged {
+			f.frags[p.fragKey()] = d
+		}
+		f.mu.Unlock()
+		return d.action
+	}
+	routes, policy := f.routes, f.policy
+	f.mu.Unlock()
+
+	action := f.newFlow(p, routes, policy, now)
+
+	f.mu.Lock()
+	d := decision{action: action, last: now}
+	if p.proto == protoTCP || p.proto == protoUDP {
+		f.flows[key] = d
+	}
+	if p.fragged {
+		f.frags[p.fragKey()] = d
+	}
+	f.mu.Unlock()
+	return action
+}
+
+func (f *Firewall) sweepLocked(now time.Time) {
+	f.swept = now
+	for k, d := range f.flows {
+		if now.Sub(d.last) > flowIdle {
+			delete(f.flows, k)
+		}
+	}
+	for k, d := range f.frags {
+		if now.Sub(d.last) > time.Minute {
+			delete(f.frags, k)
+		}
+	}
+	for uid, info := range f.apps {
+		if now.Sub(info.at) > flowIdle {
+			delete(f.apps, uid)
+		}
+	}
+}
+
+func (f *Firewall) newFlow(p packet, routes Routes, policy *Policy, now time.Time) Action {
+	path := classify(p, routes)
+	viaTailscale := routes.Connected && (path == Tailnet || inAny(routes.Tailscale, p.dst))
+	if p.proto != protoTCP && p.proto != protoUDP {
+		// Android names owners of TCP and UDP only; ICMP to the tailnet goes
+		// to Tailscale, and the forwarder carries no ICMP.
+		if viaTailscale {
+			return ToTailscale
+		}
+		return Drop
+	}
+	// Private DNS in automatic mode tries DNS over TLS to the VPN's DNS
+	// servers, which hides the names Only These Sites needs. Refusing it
+	// makes Android fall back to plain DNS.
+	if p.proto == protoTCP && p.dport == 853 && policy.NeedsDNS() && containsAddr(routes.DNS, p.dst) {
+		return Drop
+	}
+
+	app, packages := f.owner(p, now)
+	rule := policy.findAny(packages)
+	conn := Connection{App: app, Destination: p.dst, Path: path}
+	if path == Internet {
+		conn.Network = f.host.Network()
+	}
+	verdict := policy.verdictFor(rule, conn)
+	if !verdict.Allow && rule != nil && rule.Mode == Limit && *verdict.Reason == ReasonSites {
+		for _, name := range f.names.lookup(p.dst, now) {
+			conn.Domain = name
+			if v := policy.verdictFor(rule, conn); v.Allow {
+				verdict = v
+				break
+			}
+		}
+	}
+	if !verdict.Allow {
+		f.activity.record(app, p.dst, conn.Domain, *verdict.Reason, now)
+		return Drop
+	}
+	skip := verdict.Exit == ExitSkip || (rule != nil && rule.SkipExit) || f.splitSkips(routes, packages)
+	switch path {
+	case Tailnet:
+		if routes.Connected {
+			return ToTailscale
+		}
+		return Drop
+	case LAN:
+		// Whether the LAN goes through the exit node stays Tailscale's
+		// Local Network Access setting (the bypass routes).
+		if routes.Connected && routes.Exit && !skip && !inAny(routes.Bypass, p.dst) &&
+			!p.dst.IsLinkLocalUnicast() && !p.dst.IsMulticast() {
+			return ToTailscale
+		}
+		return Forward
+	case DNS:
+		if viaTailscale || (routes.Connected && routes.Exit && !inAny(routes.Bypass, p.dst)) {
+			return ToTailscale
+		}
+		return Forward
+	}
+	if routes.Connected && routes.Exit && !skip {
+		return ToTailscale
+	}
+	return Forward
+}
+
+// owner returns the app name Activity shows and the packages of the UID
+// that owns the flow; both are empty for the system.
+func (f *Firewall) owner(p packet, now time.Time) (string, []string) {
+	uid := f.host.Owner(p.proto, netip.AddrPortFrom(p.src, p.sport), netip.AddrPortFrom(p.dst, p.dport))
+	if uid < 0 || uid%100000 < firstAppUID {
+		return "", nil
+	}
+	f.mu.Lock()
+	info, ok := f.apps[uid]
+	f.mu.Unlock()
+	if !ok {
+		info = appInfo{packages: f.host.Packages(uid), at: now}
+		f.mu.Lock()
+		f.apps[uid] = info
+		f.mu.Unlock()
+	}
+	if len(info.packages) == 0 {
+		return fmt.Sprintf("uid:%d", uid), nil
+	}
+	// Apps that share a UID share a rule: the first package with one.
+	f.mu.Lock()
+	rule := f.policy.findAny(info.packages)
+	f.mu.Unlock()
+	if rule != nil {
+		return rule.App, info.packages
+	}
+	return info.packages[0], info.packages
+}
+
+func (p *Policy) findAny(packages []string) *App {
+	for _, pkg := range packages {
+		if app := p.Find(pkg); app != nil {
+			return app
+		}
+	}
+	return nil
+}
+
+func (f *Firewall) splitSkips(routes Routes, packages []string) bool {
+	if len(packages) == 0 || len(routes.Split) == 0 {
+		return false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	listed := false
+	for _, pkg := range packages {
+		if f.split[pkg] {
+			listed = true
+		}
+	}
+	return listed != routes.SplitAllow
+}
+
+// classify says where a destination lies.
+func classify(p packet, routes Routes) Path {
+	dst := p.dst
+	switch {
+	case (p.proto == protoUDP || p.proto == protoTCP) && p.dport == 53:
+		return DNS
+	case tailnet4.Contains(dst), tailnet6.Contains(dst), inAny(routes.Tailscale, dst):
+		return Tailnet
+	case dst.IsLinkLocalUnicast(), dst.IsMulticast(), dst.IsLoopback(), dst == netip.AddrFrom4([4]byte{255, 255, 255, 255}),
+		inAny(routes.LAN, dst), inAny(routes.Bypass, dst):
+		return LAN
+	}
+	return Internet
+}
+
+func inAny(prefixes []netip.Prefix, addr netip.Addr) bool {
+	for _, p := range prefixes {
+		if p.Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+func containsAddr(addrs []netip.Addr, addr netip.Addr) bool {
+	for _, a := range addrs {
+		if a == addr {
+			return true
+		}
+	}
+	return false
+}
+
+// Status is what the screens and the control path show.
+type Status struct {
+	Enabled   bool `json:"enabled"`
+	Apps      int  `json:"apps"`
+	Flows     int  `json:"flows"`
+	Connected bool `json:"connected"`
+	Exit      bool `json:"exit"`
+}
+
+// Status returns the current state.
+func (f *Firewall) Status() Status {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return Status{
+		Enabled:   len(f.policy.Apps) > 0,
+		Apps:      len(f.policy.Apps),
+		Flows:     len(f.flows),
+		Connected: f.routes.Connected,
+		Exit:      f.routes.Exit,
+	}
+}
+
+// snoop records DNS answers on their way to apps.
+func (f *Firewall) snoop(b []byte) {
+	if len(b) < 28 {
+		return
+	}
+	p, ok := parse(b)
+	if !ok || p.sport != 53 || p.later {
+		return
+	}
+	f.names.snoop(p, f.now())
+}

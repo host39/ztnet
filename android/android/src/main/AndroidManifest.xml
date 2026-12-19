@@ -171,6 +171,13 @@
                 android:value="true" />
         </service>
 
+        <!-- ZTNET firewall control path for adb until the screens exist (#33). -->
+        <provider
+            android:name="io.github.host39.ztnet.FirewallProvider"
+            android:authorities="${applicationId}.firewall"
+            android:exported="true"
+            android:permission="android.permission.DUMP" />
+
         <meta-data
             android:name="android.content.APP_RESTRICTIONS"
             android:resource="@xml/app_restrictions" />

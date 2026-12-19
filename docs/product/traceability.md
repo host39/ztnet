@@ -32,7 +32,7 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 | Requirement | Covered by |
 | --- | --- |
 | Firewall-only, network-only and combined modes | #10 (screens), [ADR-003](../adr/003-firewall-enforcement.md) (#31), #32 (Linux), #33 (Android) |
-| Per-app Wi-Fi/mobile blocks, IP/domain allowlists, visible attempts, per-app exit bypass (Android first) | #10 (screens), #33 (Android enforcement), #32 (Linux, without Wi-Fi/mobile) |
+| Per-app Wi-Fi/mobile blocks, IP/domain allowlists, visible attempts, per-app exit bypass (Android first) | #10 (screens), #33 (Android enforcement, [firewall-android.md](../firewall-android.md)), #32 (Linux, without Wi-Fi/mobile) |
 | Explicit firewall bypass toggle | Assessed in #10; may be dropped as redundant |
 | Firewall on desktop | #10 and #32 on Linux. Windows (#34) parked for later, macOS (#35) parked, probably never (ADR-003) |
 | Firewall enforced by ZTNET with no manual UFW, nftables, iptables, pf or Windows Firewall setup; no lockout; rules kept across reboot | ADR-003 (#31), then #32 and #33 |
