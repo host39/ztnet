@@ -1,0 +1,23 @@
+[package]
+name = "ztnet-firewall"
+description = "The ZTNET firewall helper for Linux: per-app rules enforced with one nftables table."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "ztnet-firewalld"
+path = "src/main.rs"
+
+[dependencies]
+nix = { version = "0.32.0", default-features = false, features = ["net", "socket", "user", "fs"] }
+sd-notify = "0.5.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+tracing = { workspace = true }
+tracing-subscriber = { workspace = true }
+
+[lints]
+workspace = true

@@ -83,17 +83,21 @@ jobs:
           CC="$CC" go build ./libtailscale
 
   linux-package:
-    name: Linux package (${{ matrix.image }})
-    runs-on: ubuntu-latest
+    name: Linux package (${{ matrix.image }}, ${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        image: ["debian:trixie", "ubuntu:24.04"]
+        include:
+          - { image: "debian:trixie", arch: amd64, runner: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { image: "ubuntu:24.04", arch: amd64, runner: ubuntu-latest, target: x86_64-unknown-linux-musl }
+          - { image: "debian:trixie", arch: arm64, runner: ubuntu-24.04-arm, target: aarch64-unknown-linux-musl }
     env:
       # The Headquarter commit whose agent the package check installs. Headquarter has no
       # release yet; once it has, apps/linux/headquarter-agent.pin names it.
       HEADQUARTER_COMMIT: c66ea0953c1486017173b6a6db56dcaecbfeb31d
+      TARGET: ${{ matrix.target }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -107,12 +111,20 @@ jobs:
           persist-credentials: false
 
       - name: Install Rust
-        working-directory: headquarter
-        run: rustup show active-toolchain || rustup toolchain install
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add "$TARGET"
+          cd headquarter && (rustup show active-toolchain || rustup toolchain install)
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: headquarter
+          workspaces: |
+            .
+            headquarter
+
+      # The musl build is static, so one helper binary serves every Debian and Ubuntu release.
+      - name: Build the firewall helper
+        run: cargo build --locked --release --target "$TARGET" -p ztnet-firewall
 
       # A plain release build is enough to check the packaging; the release's size-tuned musl
       # builds come from Headquarter's own workflow.
@@ -120,9 +132,38 @@ jobs:
         working-directory: headquarter
         run: |
           cargo build --locked --release -p headquarter-agent
-          bash scripts/agent-deb.sh 0.0.0 x86_64-unknown-linux-musl target/release/headquarter-agent ../agent
+          bash scripts/agent-deb.sh 0.0.0 "$TARGET" target/release/headquarter-agent ../agent
 
       - name: Package check
         env:
           IMAGE: ${{ matrix.image }}
-        run: bash scripts/test-linux-package.sh agent/headquarter-agent_0.0.0_amd64.deb "$IMAGE"
+          ARCH: ${{ matrix.arch }}
+        run: bash scripts/test-linux-package.sh "agent/headquarter-agent_0.0.0_$ARCH.deb" "target/$TARGET/release/ztnet-firewalld" "$IMAGE"
+
+  firewall:
+    name: Firewall helper (network namespace)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Install nftables
+        run: sudo apt-get install --yes --no-install-recommends nftables
+
+      - name: Build the firewall helper
+        run: cargo build --locked --release -p ztnet-firewall
+
+      - name: Kernel and cgroups
+        run: |
+          uname -r
+          stat -fc %T /sys/fs/cgroup
+
+      - name: Network namespace test
+        run: sudo bash scripts/test-firewall.sh target/release/ztnet-firewalld

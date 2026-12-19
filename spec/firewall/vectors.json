@@ -1,0 +1,28 @@
+{
+  "rules": {
+    "apps": [
+      { "app": "org.mozilla.firefox", "mode": "limit", "sites": ["example.com", "192.0.2.0/24", "2001:db8:1::/48"] },
+      { "app": "/usr/bin/curl", "mode": "block" },
+      { "app": "com.example.chat", "mode": "allow", "networks": { "wifi": true, "mobile": false }, "skip_exit": true },
+      { "app": "com.example.video", "mode": "limit", "sites": ["video.example.net"], "skip_exit": true }
+    ]
+  },
+  "cases": [
+    { "name": "an app without a rule is allowed", "connection": { "app": "org.gnome.Maps", "destination": "198.51.100.1", "path": "internet" }, "expect": { "allow": true, "reason": null, "exit": "use" } },
+    { "name": "something that is not an app is allowed", "connection": { "destination": "198.51.100.1", "path": "internet" }, "expect": { "allow": true, "reason": null, "exit": "use" } },
+    { "name": "a listed domain", "connection": { "app": "org.mozilla.firefox", "destination": "198.51.100.7", "domain": "example.com", "path": "internet" }, "expect": { "allow": true, "reason": null, "exit": "use" } },
+    { "name": "a subdomain of a listed domain", "connection": { "app": "org.mozilla.firefox", "destination": "198.51.100.7", "domain": "www.example.com", "path": "internet" }, "expect": { "allow": true, "reason": null, "exit": "use" } },
+    { "name": "a name that only ends like a listed domain", "connection": { "app": "org.mozilla.firefox", "destination": "198.51.100.7", "domain": "badexample.com", "path": "internet" }, "expect": { "allow": false, "reason": "sites", "exit": "use" } },
+    { "name": "an address in a listed IPv4 range", "connection": { "app": "org.mozilla.firefox", "destination": "192.0.2.200", "path": "internet" }, "expect": { "allow": true, "reason": null, "exit": "use" } },
+    { "name": "an address in a listed IPv6 range", "connection": { "app": "org.mozilla.firefox", "destination": "2001:db8:1:ff::1", "path": "internet" }, "expect": { "allow": true, "reason": null, "exit": "use" } },
+    { "name": "an unlisted address without a name", "connection": { "app": "org.mozilla.firefox", "destination": "203.0.113.5", "path": "internet" }, "expect": { "allow": false, "reason": "sites", "exit": "use" } },
+    { "name": "Only These Sites keeps the tailnet", "connection": { "app": "org.mozilla.firefox", "destination": "100.101.102.103", "path": "tailnet" }, "expect": { "allow": true, "reason": null, "exit": "none" } },
+    { "name": "Block Everything blocks the internet", "connection": { "app": "/usr/bin/curl", "destination": "198.51.100.1", "path": "internet" }, "expect": { "allow": false, "reason": "app", "exit": "use" } },
+    { "name": "Block Everything keeps the tailnet", "connection": { "app": "/usr/bin/curl", "destination": "100.64.0.1", "path": "tailnet" }, "expect": { "allow": true, "reason": null, "exit": "none" } },
+    { "name": "Block Everything keeps the LAN", "connection": { "app": "/usr/bin/curl", "destination": "192.168.1.10", "path": "lan" }, "expect": { "allow": true, "reason": null, "exit": "none" } },
+    { "name": "Block Everything keeps DNS", "connection": { "app": "/usr/bin/curl", "destination": "1.1.1.1", "path": "dns" }, "expect": { "allow": true, "reason": null, "exit": "none" } },
+    { "name": "Skip Exit Node on an allowed app", "connection": { "app": "com.example.chat", "destination": "198.51.100.1", "path": "internet", "network": "wifi" }, "expect": { "allow": true, "reason": null, "exit": "skip" } },
+    { "name": "a network the app may not use (Android)", "connection": { "app": "com.example.chat", "destination": "198.51.100.1", "path": "internet", "network": "mobile" }, "expect": { "allow": false, "reason": "network", "exit": "skip" } },
+    { "name": "Skip Exit Node with Only These Sites", "connection": { "app": "com.example.video", "destination": "198.51.100.9", "domain": "cdn.video.example.net", "path": "internet" }, "expect": { "allow": true, "reason": null, "exit": "skip" } }
+  ]
+}

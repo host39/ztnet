@@ -2,35 +2,42 @@
 # Installs the `ztnet` package in a clean Debian or Ubuntu container and runs `ztnet setup` with a
 # stand-in `tailscale` package and the given Headquarter agent package (#27):
 #
+# - the package brings the firewall helper (#32), its unit and the ztnet group, and `ztnet
+#   firewall` reaches the helper's command line;
 # - without --hub nothing of Headquarter is installed;
 # - an agent package that does not match the pin is refused;
 # - with --hub the agent is installed, configured and enrolled against a stand-in hub, and its
 #   device policy offers `logs.journal` and `net.tailnet`.
 #
-#   scripts/test-linux-package.sh <headquarter-agent.deb> [image]
+#   scripts/test-linux-package.sh <headquarter-agent.deb> <ztnet-firewalld> [image]
 #
-# The image defaults to debian:trixie. Needs Docker. The container reads the agent's version and
-# SHA-256 into a test pin and builds the ztnet package with it.
+# The helper is a build for this machine's architecture. The image defaults to debian:trixie.
+# Needs Docker. The container reads the agent's version and SHA-256 into a test pin and builds the
+# ztnet package with it. The helper itself is tested by scripts/test-firewall.sh; containers have
+# no systemd, so the service is not started here.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 if [[ "${1-}" != --inside ]]; then
   agent=${1-}
-  image=${2:-debian:trixie}
-  [[ -f "$agent" ]] || {
-    echo "Usage: $0 <headquarter-agent.deb> [image]" >&2
+  helper=${2-}
+  image=${3:-debian:trixie}
+  [[ -f "$agent" && -f "$helper" ]] || {
+    echo "Usage: $0 <headquarter-agent.deb> <ztnet-firewalld> [image]" >&2
     exit 2
   }
   agent=$(realpath "$agent")
+  helper=$(realpath "$helper")
   # Host networking and the proxy variables, so apt works behind a proxy too.
   exec docker run --rm --network host \
     -e http_proxy="${http_proxy:-${HTTP_PROXY-}}" -e https_proxy="${https_proxy:-${HTTPS_PROXY-}}" \
-    -v "$ROOT:/src:ro" -v "$agent:/agent.deb:ro" "$image" \
-    bash /src/scripts/test-linux-package.sh --inside /agent.deb
+    -v "$ROOT:/src:ro" -v "$agent:/agent.deb:ro" -v "$helper:/ztnet-firewalld:ro" "$image" \
+    bash /src/scripts/test-linux-package.sh --inside /agent.deb /ztnet-firewalld
 fi
 
 agent=$2
+helper=$3
 export DEBIAN_FRONTEND=noninteractive
 work=$(mktemp -d)
 cd "$work"
@@ -75,13 +82,28 @@ version=$(dpkg-deb --field "$agent" Version)
 arch=$(dpkg --print-architecture)
 [[ "$(dpkg-deb --field "$agent" Architecture)" == "$arch" ]] || die "the agent package is not for $arch"
 printf 'version=%s\nsha256_%s=%s\n' "$version" "$arch" "$(sha256sum "$agent" | cut -d' ' -f1)" > pin
-package=$(SOURCE_DATE_EPOCH=0 bash /src/scripts/linux-deb.sh 0.0.0 out "$work/pin")
+package=$(SOURCE_DATE_EPOCH=0 bash /src/scripts/linux-deb.sh 0.0.0 "$arch" "$helper" out "$work/pin")
+[[ "$(dpkg-deb --field "$package" Architecture)" == "$arch" ]] || die "the package is not for $arch"
 cp "$agent" agent.deb
 
 apt-get install -qq --yes ./tailscale.deb "$package" >/dev/null
 installed ztnet || die "ztnet is not installed"
+installed nftables || die "installing ztnet did not bring nftables"
 ! installed headquarter-agent || die "installing ztnet installed the agent"
-check "the package installs beside the tailscale package and leaves the agent out"
+check "the package installs beside the tailscale package with nftables and leaves the agent out"
+
+getent group ztnet >/dev/null || die "the ztnet group was not created"
+[[ -f /usr/lib/systemd/system/ztnet-firewalld.service ]] || die "the firewall unit is missing"
+grep -q "Only These Sites" <<< "$(ztnet firewall help)" || die "ztnet firewall does not reach the helper"
+if ztnet firewall daemon 2>error; then
+  die "ztnet firewall started the daemon"
+fi
+grep -q "runs as the ztnet-firewalld service" error || die "unexpected error: $(cat error)"
+if ztnet firewall status 2>error; then
+  die "ztnet firewall status worked without a running helper"
+fi
+grep -q "cannot reach the firewall helper" error || die "unexpected error: $(cat error)"
+check "the firewall helper, its unit and the ztnet group are installed; ztnet firewall reaches the helper"
 
 printf 'tskey-auth-test\n' > auth-key
 ztnet setup --login-server https://headscale.example.lan --auth-key-file - < auth-key
@@ -152,3 +174,8 @@ ztnet setup --auth-key-file auth-key --hub "127.0.0.1:$port" --enroll-token-file
   --agent-package agent.deb > again
 grep -q "already enrolled" again || die "a second setup enrolled again"
 check "a second setup keeps the enrollment"
+
+apt-get purge -qq --yes ztnet >/dev/null
+! installed ztnet || die "ztnet is still installed"
+[[ ! -e /usr/libexec/ztnet/ztnet-firewalld && ! -e /etc/ztnet ]] || die "purge left firewall files behind"
+check "purge removes the firewall helper and its rules"

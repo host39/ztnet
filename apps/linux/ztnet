@@ -3,9 +3,11 @@
 # through the official Tailscale client and, when asked, installs the Headquarter agent release
 # this package names, writes its config and enrolls it. Secrets come from files or standard
 # input, never from arguments, so they stay out of shell history and process lists.
+# `ztnet firewall` hands over to the firewall helper (#32, ADR-003).
 set -euo pipefail
 
 PIN=/usr/share/ztnet/headquarter-agent.pin
+FIREWALL=/usr/libexec/ztnet/ztnet-firewalld
 RELEASES=https://github.com/host39/headquarter/releases/download
 AGENT_CONFIG=/etc/headquarter-agent/config.json
 AGENT_STATE=/var/lib/headquarter-agent/state.json
@@ -14,6 +16,7 @@ usage() {
   cat <<'USAGE'
 Usage: ztnet setup --auth-key-file <path|-> [--login-server <url>]
                    [--hub <host:port> --enroll-token-file <path|-> [--agent-package <file>]]
+       ztnet firewall <command>    (see `ztnet firewall help`)
 
 Joins this machine to the private network with the official Tailscale client: hosted
 Tailscale by default, a Headscale server with --login-server. With --hub it also installs
@@ -146,6 +149,11 @@ case "${1-}" in
   setup)
     shift
     setup "$@"
+    ;;
+  firewall)
+    shift
+    [[ "${1-}" != daemon ]] || fail "the firewall helper runs as the ztnet-firewalld service"
+    exec "$FIREWALL" "$@"
     ;;
   help | --help | -h) usage ;;
   *)
