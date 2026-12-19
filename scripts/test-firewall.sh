@@ -68,7 +68,8 @@ dev() {
   nsenter --net=/run/netns/zt-dev "$@"
 }
 start_helper() {
-  dev "$helper" daemon --rules "$work/rules.json" --state "$work/state" --socket "$ZTNET_FIREWALL_SOCKET" \
+  # Not through dev(): $! must be the helper itself, not a subshell around it.
+  nsenter --net=/run/netns/zt-dev "$helper" daemon --rules "$work/rules.json" --state "$work/state" --socket "$ZTNET_FIREWALL_SOCKET" \
     --confirm-seconds 4 >> "$work/daemon.log" 2>&1 &
   daemon=$!
   for _ in $(seq 50); do
