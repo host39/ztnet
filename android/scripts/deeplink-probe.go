@@ -56,7 +56,7 @@ func main() {
 	}{
 		{"implicit (BROWSABLE)", "am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d '" + uri + "'"},
 		{"implicit (no category)", "am start -W -a android.intent.action.VIEW -d '" + uri + "'"},
-		{"explicit component", "am start -W -n com.tailscale.ipn/.MainActivity -a android.intent.action.VIEW -d '" + uri + "'"},
+		{"explicit component", "am start -W -n io.github.host39.ztnet/com.tailscale.ipn.MainActivity -a android.intent.action.VIEW -d '" + uri + "'"},
 	}
 	for _, f := range fires {
 		fmt.Fprintf(tee, "=== %s ===\n", f.label)

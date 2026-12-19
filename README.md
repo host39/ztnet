@@ -22,4 +22,26 @@ ZTNET is a simple private network for a home lab, built as a thin layer over the
 
 ## Our Custom Changes
 
-None yet. List every change to an upstream file here with its reason, and confirm each one after a sync.
+List every change to an upstream file here with its reason, and confirm each one after a sync.
+
+### ZTNET Identity (#4)
+
+ZTNET builds install and show as ZTNET, so they sit beside the official Tailscale app on one device and are not mistaken for it. Only the identity a person sees changed; everything upstream's code, tools or servers key on stays as it is.
+
+| File under `android/` | Change | Reason |
+| --- | --- | --- |
+| `android/build.gradle.kts` | `applicationId = "io.github.host39.ztnet"` | A ZTNET build gets its own install identity instead of `com.tailscale.ipn`. The Gradle `namespace`, the Kotlin and Java package `com.tailscale.ipn` and the generated `R` and `BuildConfig` classes stay upstream's, so no source file moves. |
+| `android/src/main/res/xml/shortcuts.xml` | `targetPackage` is the new application ID | Static shortcuts name the installed package; the target classes stay `com.tailscale.ipn.*`. |
+| `android/src/main/AndroidManifest.xml` | Application label uses `@string/app_name` | Upstream hard codes "Tailscale" there. |
+| `android/src/main/res/values/strings.xml` | App name, Quick Settings tile, About screen, welcome title and connection failure notification say ZTNET; the About footnote adds "ZTNET is built on the Tailscale Android app" | Strings that name the app itself. Strings that describe the Tailscale network or client (Tailscale DNS, Tailscale addresses, the admin console) stay, because ZTNET runs that client against hosted Tailscale or Headscale. |
+| `Makefile` (`run` target), `scripts/deeplink-probe.go`, `integration/androidvmtest/*_test.go` | Start the app by application ID plus the full class name | `am start -n pkg/.Class` resolves the class against the application ID, which no longer matches the class package. |
+
+Kept on purpose, because changing them would break compatibility or grow the patch for no gain:
+
+- Intent actions such as `com.tailscale.ipn.CONNECT_VPN` and `com.tailscale.ipn.USE_EXIT_NODE`. Automation tools send them to the app by name, and they are plain strings, not package names.
+- The `tailscale://navigate` deep link, which only the app's own screens and tests use.
+- Managed configuration (MDM) keys in `app_restrictions.xml`, which follow Tailscale's documented names.
+- The Go module path `github.com/tailscale/tailscale-android`, `libtailscale`, the version from `tailscale.version`, and what the client reports to the control server, which hosted Tailscale and Headscale read.
+- Licenses, copyright lines and the trademark notice.
+
+Still upstream's: the launcher icon, Quick Settings tile icon, TV banner and splash screen show the Tailscale logo. They change with the member UI design ([#17](https://github.com/host39/ztnet/issues/17)) and the Android client ([#9](https://github.com/host39/ztnet/issues/9)), from a ZTNET brand kit.

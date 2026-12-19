@@ -53,7 +53,7 @@ func disableBrowser(t *testing.T, e *androidEnv) {
 
 func launchApp(t *testing.T, e *androidEnv) {
 	t.Helper()
-	e.adb.run(t, "shell", "am", "start", "-W", "-n", androidPackage+"/.MainActivity")
+	e.adb.run(t, "shell", "am", "start", "-W", "-n", androidPackage+"/"+classPackage+".MainActivity")
 }
 
 func dismissForeignApp(t *testing.T, e *androidEnv, pkg string) {
@@ -170,6 +170,6 @@ func checkSettingsShowServer(t *testing.T, e *androidEnv) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.adb.run(t, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", settingsDeepLink, "-n", androidPackage+"/.MainActivity")
+	e.adb.run(t, "shell", "am", "start", "-W", "-a", "android.intent.action.VIEW", "-d", settingsDeepLink, "-n", androidPackage+"/"+classPackage+".MainActivity")
 	waitForAppNode(t, e, "the account row showing "+u.Hostname(), withText(u.Hostname()))
 }
