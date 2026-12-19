@@ -13,6 +13,7 @@ set -euo pipefail
 
 apk=${1:?usage: $0 <apk>}
 pkg=io.github.host39.ztnet
+[[ -n ${ANDROID_HOME:-} ]] && export PATH="$ANDROID_HOME/platform-tools:$PATH"
 
 fail() {
   echo "FAIL: $*" >&2
