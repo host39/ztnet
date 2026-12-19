@@ -102,12 +102,23 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      # Upstream's version tool reads go.mod at the root of the Git checkout, which
+      # here is ZTNET's root, not android/. Build from a copy that is a repository
+      # of its own, as upstream's checkout is.
+      - name: Copy android/ into a repository of its own
+        run: |
+          cp -r android "$RUNNER_TEMP/android"
+          cd "$RUNNER_TEMP/android"
+          git init -q
+          git add -A
+          git -c user.name=ci -c user.email=ci@example.invalid commit -qm "ZTNET android/ at $GITHUB_SHA"
+
       - name: Build the debug APK (gomobile, Gradle unit tests)
-        working-directory: android
+        working-directory: ${{ runner.temp }}/android
         run: make tailscale-debug.apk
 
       - name: Kotlin format (ktfmt)
-        working-directory: android/android
+        working-directory: ${{ runner.temp }}/android/android
         run: ./gradlew --no-daemon ktfmtCheck
 
       - name: Enable KVM
@@ -123,7 +134,7 @@ jobs:
 
       - name: Firewall smoke test
         timeout-minutes: 10
-        run: bash scripts/test-android-firewall.sh android/tailscale-debug.apk
+        run: bash scripts/test-android-firewall.sh "$RUNNER_TEMP/android/tailscale-debug.apk"
 
   linux-package:
     name: Linux package (${{ matrix.image }}, ${{ matrix.arch }})
