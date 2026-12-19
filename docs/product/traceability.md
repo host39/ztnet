@@ -1,0 +1,68 @@
+# Requirements Traceability
+
+Maps each requirement in [requirements.md](requirements.md) to the issue that delivers it, behavior already in the repository, or a deliberate defer or out-of-scope decision. [idea.md](idea.md) and [requirements.md](requirements.md) are copied unchanged from issue #2; decisions made since then are noted here, not edited into them.
+
+## Decisions That Narrow the Requirements
+
+- [ADR-001](../adr/001-upstream-and-headscale-compatibility.md) settles the upstream question: ZTNET is a thin layer over the official Tailscale clients, synced linearly by `scripts/sync-upstream.sh`. A Rust server is not built, because the research did not justify one.
+- ADR-001 also settles administration: ZTNET builds no admin UI and no admin phone client. Administrators use hosted Tailscale's console or Headscale's own tools (#8), and Copilot uses MCP (#7).
+
+## Member and Administrator Journeys
+
+| Requirement | Covered by |
+| --- | --- |
+| Join with server address and administrator-issued token | Existing: the inherited Android app has custom control server login (`CustomControlURLLoginDataSource`) and auth key login (`AuthKeyLoginDataSource`). ZTNET flow and screens: #9 (Android), #12 (desktop), #11 (iOS, human-blocked) |
+| Pending approval, own IP, online status, connect/disconnect | #9, #12, #11; design in #17 |
+| Ordinary users never see the rest of the topology or other devices | #9, #12 acceptance criteria; #8 for the admin side |
+| Hosted Tailscale and Headscale both supported | ADR-001 (Headscale from 0.29 stable); verified per client in #9 and #12 |
+| Administrator issues invites, approves devices, controls access and exit permissions | #8 (Headscale web UI evaluation), hosted Tailscale console; no ZTNET admin UI (ADR-001) |
+| Device-to-device reachability, access controls, exit use/advertise permissions | #6 |
+| Configurable DNS, local-LAN reachability on by default | #6 (client DNS controls also assessed in #10) |
+| Copilot reads admin state through MCP | #7, read-only first |
+| Copilot writes through MCP | Deferred: a separate permission decision after #7 |
+| Pause on a trusted home network, resume on leaving, keep a manual disconnect | #13 |
+| Reliable, battery-efficient VPN and DNS background handling | #13 (battery and transition checks); #9 and #12 for the clients |
+| Trusted network automation on routers | Out of scope (requirements exclude stationary routers) |
+| Tailscale SSH and file sharing | Out of scope for the minimal client (#6) |
+
+## Optional Controls
+
+| Requirement | Covered by |
+| --- | --- |
+| Firewall-only, network-only and combined modes | #10 |
+| Per-app Wi-Fi/mobile blocks, IP/domain allowlists, visible attempts, per-app exit bypass (Android first) | #10 |
+| Explicit firewall bypass toggle | Assessed in #10; may be dropped as redundant |
+| Firewall on desktop | #10, only where the platform honors it (Linux first per #17) |
+| Mullvad and ProtonVPN as virtual exits that keep tailnet routes | #14 (feasibility decision before any build) |
+| Fastest server or country selection | #14, only if an integration proves viable |
+| IVPN | Out of scope (mentioned, not committed) |
+
+## Router Experience and Scope
+
+| Requirement | Covered by |
+| --- | --- |
+| Small OpenWrt router joins, advertises local routes, reaches private services | #15 |
+| Measure real flash and RAM budgets | #15 acceptance criteria |
+| Chosen interface uses an outbound exit without diverting private traffic | #15 (if footprint allows), with #14 for providers |
+| Router as an exit itself | Deferred: low priority in #15 |
+| Shared device component with Headquarter | #3 (joint decision with host39/headquarter#5) |
+| Align remaining identifiers with ZTNET | #4 |
+| Verify whether Headscale has an admin UI before building one | #8 |
+
+## What to Validate
+
+| Scenario | Covered by |
+| --- | --- |
+| Invited phone reaches a private lab service away from home | #9, #6 |
+| Saves power on the trusted home network and reconnects on leaving | #13 |
+| Restricted member cannot reach unauthorized devices | #6 acceptance criteria |
+| Small router keeps its main workload | #15 acceptance criteria |
+| Administrator tells private traffic from internet exit traffic | Gap, filed as #22 |
+
+## Supporting Work
+
+| Need | Issue |
+| --- | --- |
+| Repository aligned with the shared template | #1 |
+| Root CI and automated upstream sync pull requests | #20 |
+| Member UI design and guide | #17 (design assets cleanup in #18) |

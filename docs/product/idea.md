@@ -1,0 +1,1 @@
+Keep the Zero Trust network's security ahead of custom features. Continue to support hosted Tailscale while enabling a self-hosted Headscale path. Give ordinary users on/off, their own status and basic connectivity, not a full network topology or a heavy feature bundle. Keep administration separate, battery use low, and the router implementation minimal.
