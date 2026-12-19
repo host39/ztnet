@@ -34,9 +34,13 @@ helper=$(realpath "$helper")
 APP_UID=4242
 CGROUP=/sys/fs/cgroup/ztnet-test
 APPS=$CGROUP/user@$APP_UID.service/app.slice
-NET=$ROOT/scripts/test-firewall-net.py
 work=$(mktemp -d)
 chmod 0755 "$work"
+# The stand-in apps run as another user, who may not read the checkout.
+install -m 0755 "$ROOT/scripts/test-firewall-net.py" "$work/net.py"
+install -m 0755 "$helper" "$work/ztnet-firewalld"
+NET=$work/net.py
+helper=$work/ztnet-firewalld
 export ZTNET_FIREWALL_SOCKET=$work/firewall.sock
 daemon=''
 server=''
