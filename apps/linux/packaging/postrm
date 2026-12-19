@@ -1,0 +1,13 @@
+#!/bin/sh
+# Purge deletes the rules and the Activity list. The ztnet group stays, as Debian leaves
+# system groups in place.
+set -e
+
+if [ "$1" = purge ]; then
+  rm -f /etc/ztnet/firewall.json /etc/ztnet/firewall.tmp
+  rmdir /etc/ztnet 2>/dev/null || true
+  rm -rf /var/lib/ztnet
+fi
+if [ -d /run/systemd/system ]; then
+  systemctl daemon-reload || true
+fi

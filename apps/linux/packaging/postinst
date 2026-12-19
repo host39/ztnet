@@ -1,0 +1,16 @@
+#!/bin/sh
+# Creates the ztnet group (the firewall helper's control socket) with the installing user in it,
+# and starts the firewall helper.
+set -e
+
+if [ "$1" = configure ]; then
+  getent group ztnet >/dev/null || groupadd --system ztnet
+  if [ -n "${SUDO_USER-}" ] && [ "$SUDO_USER" != root ] && id "$SUDO_USER" >/dev/null 2>&1; then
+    usermod --append --groups ztnet "$SUDO_USER"
+  fi
+  if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    systemctl enable ztnet-firewalld.service
+    systemctl restart ztnet-firewalld.service
+  fi
+fi

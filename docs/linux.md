@@ -1,20 +1,22 @@
 # ZTNET on Linux
 
-The `ztnet` package joins a Debian, Ubuntu or Raspberry Pi OS machine to the private network in one step and, when the person asks for it, adds the Headquarter device agent in the same step (#27). It follows [ADR-001](adr/001-upstream-and-headscale-compatibility.md) (the official Tailscale client is the network component) and Headquarter's [ADR-006](https://github.com/host39/headquarter/blob/main/docs/adr/006-shared-device-component-with-ztnet.md) (ZTNET owns the bundle, Headquarter owns the agent). There is no user interface yet.
+The `ztnet` package joins a Debian, Ubuntu or Raspberry Pi OS machine to the private network in one step and, when the person asks for it, adds the Headquarter device agent in the same step (#27). It follows [ADR-001](adr/001-upstream-and-headscale-compatibility.md) (the official Tailscale client is the network component) and Headquarter's [ADR-006](https://github.com/host39/headquarter/blob/main/docs/adr/006-shared-device-component-with-ztnet.md) (ZTNET owns the bundle, Headquarter owns the agent). Its firewall helper enforces per-app rules ([docs/firewall.md](firewall.md), #32). There is no user interface yet.
 
 ## What the Package Holds
 
 | Path | What it is |
 | --- | --- |
 | `/usr/bin/ztnet` | The setup command, from `apps/linux/ztnet` |
+| `/usr/libexec/ztnet/ztnet-firewalld` | The firewall helper, from `apps/firewall`; `ztnet firewall` runs it |
+| `/usr/lib/systemd/system/ztnet-firewalld.service` | The helper's service, from `apps/linux/packaging` |
 | `/usr/share/ztnet/headquarter-agent.pin` | The Headquarter agent release this package bundles, from `apps/linux/headquarter-agent.pin` |
 
-It depends on the official `tailscale` package from Tailscale's own repository, recommends `curl` for downloading the agent and only suggests `headquarter-agent`, so installing ZTNET adds nothing of Headquarter.
+The helper is a compiled binary, so the package is built per architecture (`amd64` and `arm64`). Installing it creates the `ztnet` group, adds the user who ran `sudo apt install` to it and starts `ztnet-firewalld`; with no rules the firewall table is empty. It depends on the official `tailscale` package from Tailscale's own repository and on `nftables`, recommends `curl` for downloading the agent and only suggests `headquarter-agent`, so installing ZTNET adds nothing of Headquarter.
 
 ## Setup
 
 ```sh
-sudo apt install ./ztnet_<version>_all.deb          # after adding Tailscale's apt repository
+sudo apt install ./ztnet_<version>_<arch>.deb          # after adding Tailscale's apt repository
 sudo ztnet setup --login-server https://headscale.example.lan --auth-key-file - < auth-key
 ```
 
@@ -61,9 +63,9 @@ Headquarter has not published a release yet, so the pin is empty and `ztnet setu
 
 | Command | Does |
 | --- | --- |
-| `scripts/linux-deb.sh <version> <output> [pin]` | Builds `ztnet_<version>_all.deb` with `dpkg-deb`; file times follow `SOURCE_DATE_EPOCH` (the current commit by default), so it rebuilds byte for byte |
-| `scripts/test-linux-package.sh <headquarter-agent.deb> [image]` | Installs the package in a clean container (`debian:trixie` by default) with a stand-in `tailscale` package and the given agent package, and runs `ztnet setup` against a stand-in hub (`scripts/test-linux-hub.py`); needs Docker |
+| `scripts/linux-deb.sh <version> <amd64\|arm64> <ztnet-firewalld> <output> [pin]` | Builds `ztnet_<version>_<arch>.deb` with `dpkg-deb` around a release build of the helper (`cargo build --release --target <x86_64\|aarch64>-unknown-linux-musl -p ztnet-firewall`, static, so one binary serves every Debian and Ubuntu release); file times follow `SOURCE_DATE_EPOCH` (the current commit by default), so it rebuilds byte for byte |
+| `scripts/test-linux-package.sh <headquarter-agent.deb> <ztnet-firewalld> [image]` | Installs the package in a clean container (`debian:trixie` by default) with a stand-in `tailscale` package and the given agent package, and runs `ztnet setup` against a stand-in hub (`scripts/test-linux-hub.py`); needs Docker |
 
-The package check confirms that installing `ztnet` and running setup without `--hub` install nothing of Headquarter, that `--hub` needs a token, that an agent package that does not match the pin is refused, that setup with `--hub` installs, configures and enrolls the agent as its own user, that the device policy it enrolls with offers `logs.journal` and `net.tailnet` and that `sample` reports neither as unavailable, and that a second setup does not enroll again. CI builds the agent from a fixed Headquarter commit with `scripts/agent-deb.sh` and runs the check on Debian and Ubuntu.
+The package check confirms that the package brings the firewall helper, its unit and the `ztnet` group and that purge removes them, that installing `ztnet` and running setup without `--hub` install nothing of Headquarter, that `--hub` needs a token, that an agent package that does not match the pin is refused, that setup with `--hub` installs, configures and enrolls the agent as its own user, that the device policy it enrolls with offers `logs.journal` and `net.tailnet` and that `sample` reports neither as unavailable, and that a second setup does not enroll again. CI builds the agent from a fixed Headquarter commit with `scripts/agent-deb.sh` and runs the check on Debian and Ubuntu for `amd64` and on Debian for `arm64`.
 
 Not covered yet: a real `tailscale up` against a control server and a real hub, and the download from a Headquarter release, which waits for the first one. Releases of the `ztnet` package itself are GitHub Actions builds attached to GitHub releases, like every host39 app.

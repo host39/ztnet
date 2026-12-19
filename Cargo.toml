@@ -2,7 +2,7 @@
 # builds and is not part of this workspace.
 [workspace]
 resolver = "3"
-members = ["apps/mcp"]
+members = ["apps/firewall", "apps/mcp"]
 
 [workspace.package]
 version = "0.0.0"

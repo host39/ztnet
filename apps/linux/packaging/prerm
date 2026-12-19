@@ -1,0 +1,17 @@
+#!/bin/sh
+# Stops the firewall helper. On removal it also deletes ZTNET's nftables table, the only thing
+# ZTNET adds to the firewall; on upgrade the table stays, so blocks hold until the new helper
+# starts.
+set -e
+
+if [ -d /run/systemd/system ]; then
+  systemctl stop ztnet-firewalld.service || true
+fi
+if [ "$1" = remove ]; then
+  if [ -d /run/systemd/system ]; then
+    systemctl disable ztnet-firewalld.service || true
+  fi
+  if command -v nft >/dev/null; then
+    nft delete table inet ztnet 2>/dev/null || true
+  fi
+fi

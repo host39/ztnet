@@ -1,0 +1,47 @@
+# The ZTNET firewall helper (#32, ADR-003). It loads the saved rules into `table inet ztnet`
+# before any network interface comes up. The table stays in the kernel when the helper stops,
+# so blocks hold while it is down; package removal deletes it.
+[Unit]
+Description=ZTNET firewall helper
+Documentation=https://github.com/host39/ztnet/blob/main/docs/firewall.md
+DefaultDependencies=no
+After=local-fs.target
+Before=network-pre.target shutdown.target
+Wants=network-pre.target
+Conflicts=shutdown.target
+
+[Service]
+Type=notify
+ExecStart=/usr/libexec/ztnet/ztnet-firewalld daemon
+Restart=on-failure
+RestartSec=1
+# Root with only what it needs: nftables and netlink (CAP_NET_ADMIN) and reading which process
+# holds a socket and its executable (CAP_SYS_PTRACE). The group makes the control socket
+# reachable for the ztnet group.
+Group=ztnet
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_PTRACE
+NoNewPrivileges=yes
+ConfigurationDirectory=ztnet
+ConfigurationDirectoryMode=0755
+StateDirectory=ztnet
+StateDirectoryMode=0700
+RuntimeDirectory=ztnet
+RuntimeDirectoryMode=0755
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectClock=yes
+ProtectHostname=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+
+[Install]
+WantedBy=sysinit.target

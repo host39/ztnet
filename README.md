@@ -7,7 +7,9 @@ ZTNET is a simple private network for a home lab, built as a thin layer over the
 | Path | What it is |
 | --- | --- |
 | `android/` | The official Tailscale Android app, plus our custom changes. A vendored copy, synced by the script below. |
-| `apps/linux/` | The `ztnet` Linux package: one setup step for the network and, optionally, the Headquarter agent ([docs/linux.md](docs/linux.md)). |
+| `apps/linux/` | The `ztnet` Linux package: one setup step for the network and, optionally, the Headquarter agent ([docs/linux.md](docs/linux.md)), and the firewall helper's service. |
+| `apps/firewall/` | `ztnet-firewalld`, the per-app firewall helper for Linux, shipped in the `ztnet` package ([docs/firewall.md](docs/firewall.md)). |
+| `spec/firewall/` | The firewall test vectors Linux and Android share. |
 | `apps/mcp/` | `ztnet-mcp`, the read-only MCP server for administrators ([docs/mcp.md](docs/mcp.md)). ZTNET's own Rust, in the root Cargo workspace. |
 | `scripts/sync-upstream.sh` | Applies a newer upstream release to `android/` as one linear commit. |
 | `scripts/upstream.env` | The upstream commit `android/` is based on. |
