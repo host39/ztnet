@@ -1,0 +1,8 @@
+# The Headquarter agent release this ZTNET package bundles (ADR-006 in host39/headquarter).
+# `ztnet setup --hub` installs exactly this version and refuses a package whose SHA-256 differs.
+# Fill in all four lines from the release's release.json when Headquarter publishes one; until
+# then `ztnet setup --hub` says that no release is named.
+version=
+sha256_amd64=
+sha256_arm64=
+sha256_armhf=

@@ -81,3 +81,48 @@ jobs:
           CC="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
           test -x "$CC" || { echo "NDK clang not found at $CC" >&2; exit 1; }
           CC="$CC" go build ./libtailscale
+
+  linux-package:
+    name: Linux package (${{ matrix.image }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ["debian:trixie", "ubuntu:24.04"]
+    env:
+      # The Headquarter commit whose agent the package check installs. Headquarter has no
+      # release yet; once it has, apps/linux/headquarter-agent.pin names it.
+      HEADQUARTER_COMMIT: c66ea0953c1486017173b6a6db56dcaecbfeb31d
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: host39/headquarter
+          ref: ${{ env.HEADQUARTER_COMMIT }}
+          path: headquarter
+          persist-credentials: false
+
+      - name: Install Rust
+        working-directory: headquarter
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: headquarter
+
+      # A plain release build is enough to check the packaging; the release's size-tuned musl
+      # builds come from Headquarter's own workflow.
+      - name: Build the Headquarter agent package
+        working-directory: headquarter
+        run: |
+          cargo build --locked --release -p headquarter-agent
+          bash scripts/agent-deb.sh 0.0.0 x86_64-unknown-linux-musl target/release/headquarter-agent ../agent
+
+      - name: Package check
+        env:
+          IMAGE: ${{ matrix.image }}
+        run: bash scripts/test-linux-package.sh agent/headquarter-agent_0.0.0_amd64.deb "$IMAGE"
