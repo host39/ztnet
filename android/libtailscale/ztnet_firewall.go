@@ -62,6 +62,7 @@ var ztnetFirewall struct {
 	// onlyDNS the DNS servers it was built with.
 	only    tun.Device
 	onlyDNS []netip.Addr
+	onlyV6  bool
 }
 
 // firewallChanged asks the backend loop to rebuild the VPN after the
@@ -246,6 +247,32 @@ func (b *backend) firewallRoutes(rcfg *router.Config, dcfg *dns.OSConfig) firewa
 
 // firewallLAN returns the subnets of the underlying network's interface.
 func (b *backend) firewallLAN() []netip.Prefix {
+	var out []netip.Prefix
+	for _, prefix := range b.underlyingPrefixes() {
+		if prefix.Bits() > 0 {
+			out = append(out, prefix.Masked())
+		}
+	}
+	return out
+}
+
+// underlyingIPv6 reports whether the underlying network has a global IPv6
+// address. Only then does the firewall route IPv6 into the VPN: without one
+// the forwarder could not carry it, apps would try IPv6 first and fail, and
+// nothing can leave over IPv6 outside the VPN either.
+func (b *backend) underlyingIPv6() bool {
+	for _, prefix := range b.underlyingPrefixes() {
+		addr := prefix.Addr()
+		if addr.Is6() && addr.IsGlobalUnicast() && !netip.MustParsePrefix("fc00::/7").Contains(addr) {
+			return true
+		}
+	}
+	return false
+}
+
+// underlyingPrefixes returns the addresses, with their prefix lengths, of
+// the underlying network's interface.
+func (b *backend) underlyingPrefixes() []netip.Prefix {
 	b.androidNetworkMu.RLock()
 	ifname := b.androidNetwork.ifname
 	b.androidNetworkMu.RUnlock()
@@ -278,8 +305,8 @@ func (b *backend) firewallLAN() []netip.Prefix {
 				continue
 			}
 			bits, _ := ipnet.Mask.Size()
-			if prefix, err := ip.Unmap().Prefix(bits); err == nil && bits > 0 {
-				out = append(out, prefix)
+			if prefix, err := ip.Unmap().Prefix(bits); err == nil {
+				out = append(out, netip.PrefixFrom(ip.Unmap(), prefix.Bits()))
 			}
 		}
 	}
@@ -288,7 +315,7 @@ func (b *backend) firewallLAN() []netip.Prefix {
 
 // firewallAddRoutes gives the VPN the default routes while the firewall is
 // on, so every app passes the filter.
-func firewallAddRoutes(builder VPNServiceBuilder, rcfg *router.Config) error {
+func (b *backend) firewallAddRoutes(builder VPNServiceBuilder, rcfg *router.Config) error {
 	if !FirewallEnabled() {
 		return nil
 	}
@@ -304,7 +331,7 @@ func firewallAddRoutes(builder VPNServiceBuilder, rcfg *router.Config) error {
 			return err
 		}
 	}
-	if !has6 {
+	if !has6 && b.underlyingIPv6() {
 		if err := builder.AddRoute("::", 0); err != nil {
 			return err
 		}
@@ -326,8 +353,8 @@ func (b *backend) firewallWrap(dev tun.Device, rcfg *router.Config, dcfg *dns.OS
 
 // startFirewallOnly runs the VPN for the firewall alone while Tailscale has
 // no tunnel up (signed out, or not connected). It builds the VPN again when
-// the underlying network's DNS servers changed, because firewall-only mode
-// hands them to the apps.
+// the underlying network's DNS servers or its IPv6 changed, because
+// firewall-only mode hands them to the apps.
 func (b *backend) startFirewallOnly() {
 	fw := currentFirewall()
 	if fw == nil || !FirewallEnabled() || vpnService.service == nil {
@@ -336,7 +363,8 @@ func (b *backend) startFirewallOnly() {
 	}
 	dcfg, _ := b.getDNSBaseConfig()
 	ztnetFirewall.mu.Lock()
-	current := ztnetFirewall.only != nil && slices.Equal(ztnetFirewall.onlyDNS, dcfg.Nameservers)
+	current := ztnetFirewall.only != nil && slices.Equal(ztnetFirewall.onlyDNS, dcfg.Nameservers) &&
+		ztnetFirewall.onlyV6 == b.underlyingIPv6()
 	ztnetFirewall.mu.Unlock()
 	if current {
 		return
@@ -354,8 +382,11 @@ func (b *backend) establishFirewallOnly(fw *firewall.Firewall, dcfg *dns.OSConfi
 	if err := builder.AddAddress(firewallOnlyAddr4, 32); err != nil {
 		return err
 	}
-	if err := builder.AddAddress(firewallOnlyAddr6, 128); err != nil {
-		return err
+	ipv6 := b.underlyingIPv6()
+	if ipv6 {
+		if err := builder.AddAddress(firewallOnlyAddr6, 128); err != nil {
+			return err
+		}
 	}
 	for _, ns := range dcfg.Nameservers {
 		if err := builder.AddDNSServer(ns.String()); err != nil {
@@ -365,8 +396,10 @@ func (b *backend) establishFirewallOnly(fw *firewall.Firewall, dcfg *dns.OSConfi
 	if err := builder.AddRoute("0.0.0.0", 0); err != nil {
 		return err
 	}
-	if err := builder.AddRoute("::", 0); err != nil {
-		return err
+	if ipv6 {
+		if err := builder.AddRoute("::", 0); err != nil {
+			return err
+		}
 	}
 	parcelFD, err := builder.Establish()
 	if err != nil {
@@ -387,7 +420,7 @@ func (b *backend) establishFirewallOnly(fw *firewall.Firewall, dcfg *dns.OSConfi
 	wrapped := fw.Wrap(dev)
 	ztnetFirewall.mu.Lock()
 	old := ztnetFirewall.only
-	ztnetFirewall.only, ztnetFirewall.onlyDNS = wrapped, slices.Clone(dcfg.Nameservers)
+	ztnetFirewall.only, ztnetFirewall.onlyDNS, ztnetFirewall.onlyV6 = wrapped, slices.Clone(dcfg.Nameservers), ipv6
 	ztnetFirewall.mu.Unlock()
 	if old != nil {
 		old.Close()

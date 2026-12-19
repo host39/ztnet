@@ -191,7 +191,7 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) (err error)
 		b.logger.Logf("updateTUN: effective routes v6: %v", prefixesV6)
 	}
 
-	if err := firewallAddRoutes(builder, rcfg); err != nil { // ZTNET firewall
+	if err := b.firewallAddRoutes(builder, rcfg); err != nil { // ZTNET firewall
 		return err
 	}
 
