@@ -30,10 +30,11 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 
 | Requirement | Covered by |
 | --- | --- |
-| Firewall-only, network-only and combined modes | #10 |
-| Per-app Wi-Fi/mobile blocks, IP/domain allowlists, visible attempts, per-app exit bypass (Android first) | #10 |
+| Firewall-only, network-only and combined modes | #10 (screens), #31 (platform design), #32 (Linux), #33 (Android) |
+| Per-app Wi-Fi/mobile blocks, IP/domain allowlists, visible attempts, per-app exit bypass (Android first) | #10 (screens), #33 (Android enforcement) |
 | Explicit firewall bypass toggle | Assessed in #10; may be dropped as redundant |
-| Firewall on desktop | #10, only where the platform honors it (Linux first per #17) |
+| Firewall on desktop | #10, only where the platform honors it: #32 Linux first, #34 Windows and #35 macOS wait on John's answer in #31 |
+| Firewall enforced by ZTNET with no manual UFW, nftables, iptables, pf or Windows Firewall setup; no lockout; rules kept across reboot | #31, then #32 to #35 |
 | Mullvad and ProtonVPN as virtual exits that keep tailnet routes | #14 (feasibility decision before any build) |
 | Fastest server or country selection | #14, only if an integration proves viable |
 | IVPN | Out of scope (mentioned, not committed) |
