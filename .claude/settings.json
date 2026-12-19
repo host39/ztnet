@@ -1,0 +1,23 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(make help)",
+      "Bash(make lint)",
+      "Bash(make lint-markdown)",
+      "Bash(make lint-shell)",
+      "Bash(make check)",
+      "Bash(shellcheck *)",
+      "Bash(git status *)",
+      "Bash(git diff *)",
+      "Bash(git log *)",
+      "Bash(git show *)"
+    ],
+    "ask": [
+      "Bash(scripts/sync-upstream.sh *)",
+      "Bash(scripts/sync-upstream.sh)",
+      "Bash(bash scripts/sync-upstream.sh *)",
+      "Bash(bash scripts/sync-upstream.sh)"
+    ]
+  }
+}

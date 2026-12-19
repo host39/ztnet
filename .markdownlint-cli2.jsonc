@@ -1,0 +1,7 @@
+// Rules live in .markdownlint.json. These paths are not linted:
+// android/ is the vendored upstream app, and the product idea and
+// requirements are the owner's words, kept verbatim.
+{
+  "globs": ["**/*.md"],
+  "ignores": ["android/**", "docs/product/idea.md", "docs/product/requirements.md"]
+}

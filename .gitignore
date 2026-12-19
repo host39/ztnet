@@ -1,0 +1,20 @@
+# android/ has its own .gitignore for Gradle and Go build output.
+
+# Claude Code personal overrides
+CLAUDE.local.md
+.claude/settings.local.json
+
+# editor
+.idea
+*.swp
+*.swo
+*~
+
+# os
+.DS_Store
+Thumbs.db
+
+# tmp files
+.#*
+*.tmp
+*.temp
