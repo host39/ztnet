@@ -6,6 +6,7 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 
 - [ADR-001](../adr/001-upstream-and-headscale-compatibility.md) settles the upstream question: ZTNET is a thin layer over the official Tailscale clients, synced linearly by `scripts/sync-upstream.sh`. A Rust server is not built, because the research did not justify one.
 - host39/headquarter ADR-006 settles the shared device component (#3), confirmed by the owner on 2026-12-19: installing ZTNET also makes the Headquarter connection when the person turns it on. ZTNET installs the released Headquarter agent beside its network component, two processes with separate keys, one setup step, only where the footprint fits. The bundled agent collects system logs (the systemd journal on Linux, `logread` on OpenWrt) as well as application logs.
+- [ADR-003](../adr/003-firewall-enforcement.md) settles the firewall (#31), with the owner's answers of 2026-12-19: per-app modes only (Allow Everything, Block Everything, Only These Sites), no device-wide mode; blocking stays on when the firewall helper crashes; Linux and Android only, Windows parked for later and macOS parked, probably never (no paid Apple Developer account); the router stays simple and uses its built-in firewall (fw4) where needed, with no per-device router firewall; on Linux ZTNET writes nftables rules directly instead of UFW or firewalld.
 - ADR-001 also settles administration: ZTNET builds no admin UI and no admin phone client. Administrators use hosted Tailscale's console or Headscale's own tools (#8), and Copilot uses MCP (#7).
 
 ## Member and Administrator Journeys
@@ -30,11 +31,12 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 
 | Requirement | Covered by |
 | --- | --- |
-| Firewall-only, network-only and combined modes | #10 (screens), #31 (platform design), #32 (Linux), #33 (Android) |
-| Per-app Wi-Fi/mobile blocks, IP/domain allowlists, visible attempts, per-app exit bypass (Android first) | #10 (screens), #33 (Android enforcement) |
+| Firewall-only, network-only and combined modes | #10 (screens), [ADR-003](../adr/003-firewall-enforcement.md) (#31), #32 (Linux), #33 (Android) |
+| Per-app Wi-Fi/mobile blocks, IP/domain allowlists, visible attempts, per-app exit bypass (Android first) | #10 (screens), #33 (Android enforcement), #32 (Linux, without Wi-Fi/mobile) |
 | Explicit firewall bypass toggle | Assessed in #10; may be dropped as redundant |
-| Firewall on desktop | #10, only where the platform honors it: #32 Linux first, #34 Windows and #35 macOS wait on John's answer in #31 |
-| Firewall enforced by ZTNET with no manual UFW, nftables, iptables, pf or Windows Firewall setup; no lockout; rules kept across reboot | #31, then #32 to #35 |
+| Firewall on desktop | #10 and #32 on Linux. Windows (#34) parked for later, macOS (#35) parked, probably never (ADR-003) |
+| Firewall enforced by ZTNET with no manual UFW, nftables, iptables, pf or Windows Firewall setup; no lockout; rules kept across reboot | ADR-003 (#31), then #32 and #33 |
+| Firewall on the router | Out of scope (ADR-003): no per-device router firewall; #15 uses fw4 only for its own interface |
 | Mullvad and ProtonVPN as virtual exits that keep tailnet routes | #14 (feasibility decision before any build) |
 | Fastest server or country selection | #14, only if an integration proves viable |
 | IVPN | Out of scope (mentioned, not committed) |
