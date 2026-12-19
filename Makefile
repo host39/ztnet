@@ -1,7 +1,7 @@
 # Root checks for ZTNET. android/ has its own upstream Makefile for building the app.
 
 MARKDOWNLINT := npx --yes markdownlint-cli2@0.25.0
-SHELL_SCRIPTS := scripts/sync-upstream.sh scripts/delete-merged-branch hooks/pre-push
+SHELL_SCRIPTS := scripts/sync-upstream.sh scripts/test-sync-upstream.sh scripts/delete-merged-branch hooks/pre-push
 
 .PHONY: help lint lint-markdown lint-shell lint-rust test check
 
@@ -22,7 +22,8 @@ lint-rust: ## rustfmt, Clippy and the rust-imports rule on the Cargo workspace (
 	@if grep -rnE --include='*.rs' '^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?use[[:space:]]+super::' apps | grep -vE 'use[[:space:]]+super::\*;'; then \
 		echo "Use crate:: paths instead of super:: (.claude/rules/rust-imports.md)" >&2; exit 1; fi
 
-test: ## Tests of the Cargo workspace (apps/)
+test: ## Tests of the Cargo workspace (apps/) and of the sync script
 	cargo test --workspace
+	bash scripts/test-sync-upstream.sh
 
 check: lint test ## Everything that runs outside android/

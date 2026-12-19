@@ -11,6 +11,10 @@
 # diff between them and applies it under android/ with a three-way merge, so our
 # changes survive and any overlap shows up as ordinary conflict markers. The
 # result is a normal commit, so the pull request can be rebase merged.
+#
+# Exit status: 0 when android/ was synced or already matches upstream, 2 when
+# the upstream diff conflicts with our changes (scripts/upstream.env is updated
+# and staged, the conflicts are left for a person), 1 for any other failure.
 set -euo pipefail
 
 cd "$(git rev-parse --show-toplevel)"
@@ -69,11 +73,15 @@ MESSAGE="Sync $PREFIX/ with upstream tailscale-android $REF
 Upstream commit $TARGET, tailscale.com v$VERSION."
 
 if [[ "$applied" -ne 0 ]]; then
+  if [[ -z "$(git ls-files --unmerged)" ]]; then
+    echo "git apply failed without leaving conflicts; see the error above." >&2
+    exit 1
+  fi
   echo
   echo "The upstream diff overlaps our changes. Resolve the conflict markers," >&2
   echo "git add the files, then commit with:" >&2
   echo "  git commit -m \"Sync $PREFIX/ with upstream tailscale-android $REF\"" >&2
-  exit 1
+  exit 2
 fi
 
 git commit --quiet -m "$MESSAGE"
