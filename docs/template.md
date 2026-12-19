@@ -1,6 +1,6 @@
 # Template Alignment
 
-ZTNET is a thin layer over the official Tailscale clients ([ADR-001](adr/001-upstream-and-headscale-compatibility.md)): Kotlin and Go under `android/`, no Rust, no API server and no web app of its own. The [RustInit template](https://github.com/atb00ker/template-rust-init) scaffolds a Rust API with a React web app, so it is not used to scaffold this repository. Only its repository-wide conventions apply. This page records each one.
+ZTNET is a thin layer over the official Tailscale clients ([ADR-001](adr/001-upstream-and-headscale-compatibility.md)): Kotlin and Go under `android/`, one small Rust app (`apps/mcp`, [ADR-002](adr/002-read-only-admin-mcp.md)), no API server and no web app of its own. The [RustInit template](https://github.com/atb00ker/template-rust-init) scaffolds a Rust API with a React web app, so it is not used to scaffold this repository. Only its repository-wide conventions apply. This page records each one.
 
 ## Applied
 
@@ -15,17 +15,19 @@ ZTNET is a thin layer over the official Tailscale clients ([ADR-001](adr/001-ups
 | Push guard and branch cleanup | `hooks/pre-push`, `scripts/delete-merged-branch` from DotMCP, set up as in [the dev guide](dev.md#git-hooks) (no Husky, as there is no Node.js workspace) |
 | Make targets | Root `Makefile` with `help`, `lint` and `check` |
 | ADRs | `docs/adr/` with an index |
+| Cargo workspace, lints and toolchain | Root `Cargo.toml` (shared dependency versions and the template's Clippy lints), `rust-toolchain.toml`, `rustfmt.toml`, for `apps/mcp` only |
+| Rust imports and logging | `.claude/rules/rust-imports.md` (imports, `tracing` with dotted keys), checked by `make lint-rust` |
 
 ## Not Applicable
 
 | Template Part | Why |
 | --- | --- |
-| Cargo workspace, `packages/core`, `packages/database`, contracts, boundaries | No Rust code; the domain lives in upstream Tailscale |
+| `packages/core`, `packages/database`, contracts, boundaries | The only Rust is one small MCP client app; the domain lives in upstream Tailscale and the control server |
 | axum API, SQLx migrations, Postgres, Docker image, Bruno tests | No API server or database in ZTNET; the control server is Tailscale or Headscale |
 | React web app, Biome, pnpm, page titles, shared CSS, illustrations | No web app ([ADR-001](adr/001-upstream-and-headscale-compatibility.md): no ZTNET admin UI) |
 | RSAuth integration | Sign-in is the control server's, through the upstream app |
 | Tauri shells | The Android app is upstream's native app |
-| Rust import, logging and error message rules | No Rust or TypeScript code at the root |
+| TypeScript rules, `DomainError` messages | No TypeScript and no domain layer |
 | Version bump skill and migration hook | Versions follow the upstream release recorded in `scripts/upstream.env` |
 | Template `LICENSE` | `android/` keeps upstream's BSD 3-Clause `LICENSE` and `PATENTS`; a root license for ZTNET's own files is the owner's choice |
 

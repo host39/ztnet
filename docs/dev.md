@@ -1,6 +1,6 @@
 # Working on the Repository
 
-ZTNET has no build of its own at the root. `android/` is the upstream Tailscale Android app with its own Makefile, Gradle and Go tooling ([ADR-001](adr/001-upstream-and-headscale-compatibility.md)). The root holds the sync script, docs and the checks below.
+The root builds one Rust app, `ztnet-mcp` in `apps/mcp` ([docs/mcp.md](mcp.md)). `android/` is the upstream Tailscale Android app with its own Makefile, Gradle and Go tooling ([ADR-001](adr/001-upstream-and-headscale-compatibility.md)). The root holds the sync script, docs and the checks below.
 
 ## Checks
 
@@ -8,7 +8,9 @@ ZTNET has no build of its own at the root. `android/` is the upstream Tailscale 
 | --- | --- | --- |
 | `make lint-markdown` | markdownlint on the root Markdown and `.claude/` rules (`.markdownlint.json`, paths in `.markdownlint-cli2.jsonc`) | Node.js (`npx`) |
 | `make lint-shell` | shellcheck on `scripts/` and `hooks/` | `shellcheck` |
-| `make lint` / `make check` | Both of the above | Both |
+| `make lint-rust` | rustfmt, Clippy (`-D warnings`) and the `super::` part of `.claude/rules/rust-imports.md` on the Cargo workspace | Rust stable (`rust-toolchain.toml`) |
+| `make test` | `cargo test --workspace`, including the MCP server against a fake API | Rust stable |
+| `make lint` / `make check` | Markdown, shell and Rust lint; `check` adds the tests | All of the above |
 
 `android/` is checked with upstream's own tooling. Go vet and tests for `android/libtailscale` need the Android NDK headers, so they run in root CI with the Android toolchain ([#20](https://github.com/host39/ztnet/issues/20)), not in `make check`.
 

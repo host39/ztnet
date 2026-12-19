@@ -18,7 +18,7 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 | Administrator issues invites, approves devices, controls access and exit permissions | #8 (Headscale web UI evaluation), hosted Tailscale console; no ZTNET admin UI (ADR-001) |
 | Device-to-device reachability, access controls, exit use/advertise permissions | #6 |
 | Configurable DNS, local-LAN reachability on by default | #6 (client DNS controls also assessed in #10) |
-| Copilot reads admin state through MCP | #7, read-only first |
+| Copilot reads admin state through MCP | `ztnet-mcp` (#7, [ADR-002](../adr/002-read-only-admin-mcp.md), [docs/mcp.md](../mcp.md)): hosted Tailscale now; Headscale once 0.30 is stable |
 | Copilot writes through MCP | Deferred: a separate permission decision after #7 |
 | Pause on a trusted home network, resume on leaving, keep a manual disconnect | #13 |
 | Reliable, battery-efficient VPN and DNS background handling | #13 (battery and transition checks); #9 and #12 for the clients |
