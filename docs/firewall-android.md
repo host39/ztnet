@@ -30,14 +30,14 @@ The firewall is on while some app has a rule, and only on Android 10 or later. T
 
 | Part | Role |
 | --- | --- |
-| VPN routes | While the firewall is on, the VPN takes `0.0.0.0/0` and `::/0` and holds every app except ZTNET itself. The inherited split tunnelling list (and its managed configuration form) is read as Skip Exit Node instead |
+| VPN routes | While the firewall is on, the VPN takes `0.0.0.0/0`, and `::/0` when the underlying network has global IPv6 (without it the forwarder could not carry IPv6 and nothing leaves over IPv6 anyway), and holds every app except ZTNET itself. The inherited split tunnelling list (and its managed configuration form) is read as Skip Exit Node instead |
 | Filter (`android/libtailscale/firewall`) | Wraps the TUN device in front of Tailscale's packet path; `tailscale.com` is unchanged. For each new TCP or UDP flow it asks `ConnectivityManager.getConnectionOwnerUid` for the owner, maps the UID to its packages, reads Wi-Fi or mobile data from the underlying network, and decides with the shared rule model. The decision is kept per flow until five idle minutes pass, the rules change or the network changes |
 | Tailscale | Gets the tailnet, the subnet routes accepted from peers, MagicDNS, and the internet while an exit node is on and the app does not skip it |
 | Forwarder | A gVisor network stack that ends every other allowed flow (the internet in firewall-only mode and for Skip Exit Node, and the LAN) and opens it again from a socket passed to `VpnService.protect` |
 | DNS | Answers on their way back to the apps (UDP, and TCP when one segment holds the message) are read; the A and AAAA records of the asked name, CNAMEs followed, are kept with their TTL (at least 60 seconds). Android resolves names in its own resolver process, so like on Linux an address learned for a name counts for every app that lists the name |
 | Activity | Blocked attempts with app, destination, the domain when DNS showed one, and the reason (`app`, `network`, `sites`). Repeats fold into one entry; at most 1000 entries and 7 days, saved next to the rules every 30 seconds, never sent anywhere |
 
-Firewall-only mode needs no tailnet: when Tailscale has no tunnel up (signed out or disconnected) and the VPN service runs, ZTNET builds a VPN of its own (`10.233.233.1/32`, `fd00:ec7e:2::1/128`, the underlying network's DNS servers) and forwards everything it allows. It is rebuilt when the underlying DNS servers change, and replaced by Tailscale's tunnel when that comes up. Combined mode is the same filter in front of Tailscale's tunnel.
+Firewall-only mode needs no tailnet: when Tailscale has no tunnel up (signed out or disconnected) and the VPN service runs, ZTNET builds a VPN of its own (`10.233.233.1/32`, plus `fd00:ec7e:2::1/128` when the underlying network has IPv6, and the underlying network's DNS servers) and forwards everything it allows. It is rebuilt when the underlying DNS servers or IPv6 change, and replaced by Tailscale's tunnel when that comes up. Combined mode is the same filter in front of Tailscale's tunnel.
 
 ## Fail Closed and Boot
 

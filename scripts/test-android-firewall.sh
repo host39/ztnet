@@ -17,7 +17,12 @@ pkg=io.github.host39.ztnet
 
 fail() {
   echo "FAIL: $*" >&2
-  adb logcat -d -s GoLog:* Firewall:* IPNService:* 2>/dev/null | tail -60 >&2 || true
+  local pid
+  pid=$(adb shell pidof "$pkg" 2> /dev/null | tr -d '\r' || true)
+  if [[ -n $pid ]]; then
+    adb logcat -d --pid="$pid" 2> /dev/null | grep -iE 'firewall|updateTUN|vpn|panic|error' | tail -80 >&2 || true
+  fi
+  adb logcat -d 2> /dev/null | grep -iE 'firewall|ztnet' | tail -40 >&2 || true
   exit 1
 }
 
@@ -37,11 +42,20 @@ call() {
 
 field() { jq -r "$1" <<< "$2"; }
 
+# head <host-or-address>: the first line of an HTTP answer from port 80, or nothing.
+head_line() {
+  adb shell "printf 'HEAD / HTTP/1.0\r\nHost: example.com\r\n\r\n' | toybox nc -w 10 $1 80" 2> /dev/null | tr -d '\r' | head -1 || true
+}
+
 echo "Installing $apk"
 adb install -r -g "$apk" > /dev/null
 adb shell appops set "$pkg" ACTIVATE_VPN allow
 # Exempts the app from background limits on starting the VPN's foreground service.
 adb shell cmd deviceidle whitelist "+$pkg" > /dev/null
+
+baseline=$(head_line example.com)
+[[ $baseline == HTTP/* ]] || fail "no HTTP answer even without the VPN: the emulator has no internet or no toybox nc"
+echo "ok: the emulator reaches the internet without the VPN ($baseline)"
 
 status=$(call status) || fail "status"
 [[ $(field .supported "$status") == true ]] || fail "not supported: $status"
@@ -70,11 +84,18 @@ echo "ok: firewall-only VPN up without a tailnet: $status"
 # to the underlying resolver and the connection leaves through the forwarder's protected socket.
 reply=""
 for _ in $(seq 5); do
-  reply=$(adb shell "printf 'HEAD / HTTP/1.0\r\nHost: example.com\r\n\r\n' | toybox nc -w 10 example.com 80" 2> /dev/null | tr -d '\r' | head -1 || true)
+  reply=$(head_line example.com)
   [[ $reply == HTTP/* ]] && break
   sleep 3
 done
-[[ $reply == HTTP/* ]] || fail "no HTTP answer through the firewall-only VPN"
+if [[ $reply != HTTP/* ]]; then
+  address=$(adb shell "toybox nslookup example.com" 2>&1 | tr -d '\r' | tail -5 || true)
+  echo "DNS through the VPN: $address" >&2
+  echo "HTTP to 1.1.1.1 directly: $(head_line 1.1.1.1)" >&2
+  echo "status: $(call status || true)" >&2
+  echo "activity: $(call activity || true)" >&2
+  fail "no HTTP answer through the firewall-only VPN"
+fi
 status=$(call status)
 (( $(field .flows "$status") > 0 )) || fail "the connection did not pass the filter: $status"
 echo "ok: traffic passes the filter and the forwarder ($reply)"
