@@ -97,7 +97,7 @@ Both platforms record blocked attempts on the device only: time, app, destinatio
 | `getConnectionOwnerUid` level, callers and protocols; one VPN at a time; `isAlwaysOn`, `isLockdownEnabled`; allowed and disallowed app lists cannot be mixed; `excludeRoute` from API 33 | Android `ConnectivityManager`, `VpnService` and `VpnService.Builder` reference |
 | Tailscale's netstack and TUN hooks in the Android app | `libtailscale` in `android/` and `wgengine/netstack`, `net/tstun` in tailscale.com v1.106.7 |
 
-Not yet verified by a run: NFQUEUE (the sandbox kernel lacks the queue module), cgroup matching of real desktop apps (the sandbox uses cgroup v1), and anything on a phone. Each is an acceptance check in #32 or #33.
+Verified by a run in #32 (`scripts/test-firewall.sh` in CI, kernel 7.0 with cgroup v2): `socket cgroupv2` maps, both NFQUEUEs with and without `bypass`, the log group, and the table staying in force while the helper is killed. Not yet verified by a run: real desktop apps started by GNOME or KDE, Skip Exit Node against a real exit node, and anything on a phone. Each is an acceptance check in #10 or #33.
 
 ## Consequences
 
