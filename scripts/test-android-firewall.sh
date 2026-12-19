@@ -53,7 +53,7 @@ if call set-rules '{"apps":[{"app":"x.y","mode":"limit"}]}' 2> /dev/null; then
   fail "set-rules accepted a limit rule without sites"
 fi
 saved=$(call rules) || fail "rules"
-[[ $(jq -c . <<< "$saved") == $(jq -c . <<< "$rules") ]] || fail "rules changed after a refused document: $saved"
+[[ $(jq -c . <<< "$saved") == "$(jq -c . <<< "$rules")" ]] || fail "rules changed after a refused document: $saved"
 echo "ok: rules validated and saved"
 
 call start-vpn > /dev/null || fail "start-vpn"
@@ -82,7 +82,7 @@ echo "ok: traffic passes the filter and the forwarder ($reply)"
 adb shell am force-stop "$pkg"
 sleep 2
 saved=$(call rules) || fail "rules after a restart"
-[[ $(jq -c . <<< "$saved") == $(jq -c . <<< "$rules") ]] || fail "rules lost after a restart: $saved"
+[[ $(jq -c . <<< "$saved") == "$(jq -c . <<< "$rules")" ]] || fail "rules lost after a restart: $saved"
 echo "ok: rules survive the app being killed"
 
 call start-vpn > /dev/null || fail "start-vpn after a restart"
