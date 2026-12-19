@@ -42,9 +42,20 @@ call() {
 
 field() { jq -r "$1" <<< "$2"; }
 
-# head <host-or-address>: the first line of an HTTP answer from port 80, or nothing.
+# A web server on this machine, which the emulator reaches at 10.0.2.2, so the test needs no
+# internet. 10.0.2.0/24 is the emulator's own network, so the flow is LAN: it still passes the
+# filter and leaves through the forwarder's protected socket.
+port=8765
+www=$(mktemp -d)
+echo ztnet > "$www/index.html"
+python3 -m http.server "$port" --bind 0.0.0.0 --directory "$www" > /dev/null 2>&1 &
+server=$!
+trap 'kill "$server" 2> /dev/null || true' EXIT
+host=${ZTNET_TEST_HOST:-10.0.2.2}
+
+# head_line: the first line of the test server's HTTP answer, or nothing.
 head_line() {
-  adb shell "printf 'HEAD / HTTP/1.0\r\nHost: example.com\r\n\r\n' | toybox nc -w 10 $1 80" 2> /dev/null | tr -d '\r' | head -1 || true
+  adb shell "printf 'HEAD / HTTP/1.0\r\n\r\n' | toybox nc -w 10 $host $port" 2> /dev/null | tr -d '\r' | head -1 || true
 }
 
 echo "Installing $apk"
@@ -53,9 +64,18 @@ adb shell appops set "$pkg" ACTIVATE_VPN allow
 # Exempts the app from background limits on starting the VPN's foreground service.
 adb shell cmd deviceidle whitelist "+$pkg" > /dev/null
 
-baseline=$(head_line example.com)
-[[ $baseline == HTTP/* ]] || fail "no HTTP answer even without the VPN: the emulator has no internet or no toybox nc"
-echo "ok: the emulator reaches the internet without the VPN ($baseline)"
+baseline=""
+for _ in $(seq 10); do
+  baseline=$(head_line)
+  [[ $baseline == HTTP/* ]] && break
+  sleep 3
+done
+if [[ $baseline != HTTP/* ]]; then
+  echo "nc: $(adb shell 'toybox nc --help 2>&1 | head -2' | tr -d '\r')" >&2
+  echo "raw: $(adb shell "printf 'HEAD / HTTP/1.0\r\n\r\n' | toybox nc -w 10 $host $port" 2>&1 | tr -d '\r' | head -3)" >&2
+  fail "no HTTP answer from $host:$port even without the VPN"
+fi
+echo "ok: the device reaches the test server without the VPN ($baseline)"
 
 status=$(call status) || fail "status"
 [[ $(field .supported "$status") == true ]] || fail "not supported: $status"
@@ -80,18 +100,15 @@ done
 grep -q 'VPN' <<< "$(adb shell dumpsys connectivity)" || fail "no VPN network"
 echo "ok: firewall-only VPN up without a tailnet: $status"
 
-# The shell is not an app, so the rules allow it; its traffic still passes the filter, DNS goes
-# to the underlying resolver and the connection leaves through the forwarder's protected socket.
+# The shell is not an app, so the rules allow it; its traffic still passes the filter and leaves
+# through the forwarder's protected socket.
 reply=""
 for _ in $(seq 5); do
-  reply=$(head_line example.com)
+  reply=$(head_line)
   [[ $reply == HTTP/* ]] && break
   sleep 3
 done
 if [[ $reply != HTTP/* ]]; then
-  address=$(adb shell "toybox nslookup example.com" 2>&1 | tr -d '\r' | tail -5 || true)
-  echo "DNS through the VPN: $address" >&2
-  echo "HTTP to 1.1.1.1 directly: $(head_line 1.1.1.1)" >&2
   echo "status: $(call status || true)" >&2
   echo "activity: $(call activity || true)" >&2
   fail "no HTTP answer through the firewall-only VPN"
