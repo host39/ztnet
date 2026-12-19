@@ -1,0 +1,155 @@
+#!/bin/bash
+# ZTNET on Linux (#27, ADR-001, Headquarter ADR-006): one setup step joins the private network
+# through the official Tailscale client and, when asked, installs the Headquarter agent release
+# this package names, writes its config and enrolls it. Secrets come from files or standard
+# input, never from arguments, so they stay out of shell history and process lists.
+set -euo pipefail
+
+PIN=/usr/share/ztnet/headquarter-agent.pin
+RELEASES=https://github.com/host39/headquarter/releases/download
+AGENT_CONFIG=/etc/headquarter-agent/config.json
+AGENT_STATE=/var/lib/headquarter-agent/state.json
+
+usage() {
+  cat <<'USAGE'
+Usage: ztnet setup --auth-key-file <path|-> [--login-server <url>]
+                   [--hub <host:port> --enroll-token-file <path|-> [--agent-package <file>]]
+
+Joins this machine to the private network with the official Tailscale client: hosted
+Tailscale by default, a Headscale server with --login-server. With --hub it also installs
+the Headquarter agent release this package names, writes its config and enrolls it.
+
+  --auth-key-file <path|->      The network auth key, from a file or standard input (-)
+  --login-server <url>          The Headscale server; leave out for hosted Tailscale
+  --hub <host:port>             The Headquarter hub's device listener
+  --enroll-token-file <path|->  The Headquarter enrollment token, from a file or standard input (-)
+  --agent-package <file>        Install the agent from this .deb instead of downloading it;
+                                it must match the pinned release all the same
+
+Only one of the two secrets can come from standard input.
+USAGE
+}
+
+fail() {
+  echo "ztnet: $*" >&2
+  exit 1
+}
+
+# Reads `key=value` from the pin file without running it.
+pinned() {
+  sed -n "s/^$1=//p" "$PIN" | head -n 1
+}
+
+# Prints a path holding the secret: the given file, or standard input copied into the private
+# work directory.
+secret() {
+  local source=$1 name=$2
+  if [[ "$source" == - ]]; then
+    cat > "$work/$name"
+    echo "$work/$name"
+  else
+    [[ -f "$source" && -r "$source" ]] || fail "cannot read $source"
+    echo "$source"
+  fi
+}
+
+# Downloads (or takes) the pinned agent package and checks its SHA-256 against the pin.
+agent_package() {
+  local local_package=$1 version arch sum package
+  [[ -r "$PIN" ]] || fail "missing $PIN"
+  version=$(pinned version)
+  arch=$(dpkg --print-architecture)
+  sum=$(pinned "sha256_$arch")
+  [[ -n "$version" ]] || fail "this ZTNET package names no Headquarter agent release yet"
+  [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || fail "this ZTNET package has no Headquarter agent for $arch"
+  package="$work/headquarter-agent_${version}_$arch.deb"
+  if [[ -n "$local_package" ]]; then
+    [[ -f "$local_package" ]] || fail "cannot read $local_package"
+    cp -- "$local_package" "$package"
+  else
+    command -v curl >/dev/null || fail "curl is needed to download the Headquarter agent"
+    curl --fail --silent --show-error --location --proto '=https' --output "$package" \
+      "$RELEASES/v$version/headquarter-agent_${version}_$arch.deb"
+  fi
+  echo "$sum  $package" | sha256sum --check --status ||
+    fail "the Headquarter agent package does not match the pinned release $version ($arch)"
+  # apt reads local packages as its sandbox user.
+  chmod 0644 "$package"
+  echo "$package"
+}
+
+setup() {
+  local auth_key='' login_server='' hub='' token='' local_package=''
+  while [[ $# -gt 0 ]]; do
+    [[ $# -ge 2 ]] || fail "$1 needs a value"
+    case "$1" in
+      --auth-key-file) auth_key=$2 ;;
+      --login-server) login_server=$2 ;;
+      --hub) hub=$2 ;;
+      --enroll-token-file) token=$2 ;;
+      --agent-package) local_package=$2 ;;
+      *)
+        usage >&2
+        exit 2
+        ;;
+    esac
+    shift 2
+  done
+  [[ -n "$auth_key" ]] || fail "--auth-key-file is required"
+  [[ -z "$hub" && -z "$token" && -z "$local_package" ]] || [[ -n "$hub" && -n "$token" ]] ||
+    fail "--hub and --enroll-token-file go together"
+  [[ "$auth_key" != - || "$token" != - ]] || fail "only one secret can come from standard input"
+  [[ -z "$login_server" || "$login_server" =~ ^https?://[^[:space:]]+$ ]] ||
+    fail "--login-server must be an http(s) URL"
+  local address='^(https://)?[][A-Za-z0-9.:-]+:[0-9]{1,5}$'
+  [[ -z "$hub" || "$hub" =~ $address ]] ||
+    fail "--hub must be host:port"
+  [[ $EUID -eq 0 ]] || fail "run as root"
+  command -v tailscale >/dev/null || fail "the tailscale package is not installed"
+
+  work=$(mktemp -d)
+  trap 'rm -rf -- "$work"' EXIT
+  local key_file token_file=''
+  key_file=$(secret "$auth_key" auth-key)
+  [[ -z "$token" ]] || token_file=$(secret "$token" enroll-token)
+
+  # The network first: the hub may be reachable only over it.
+  local up=(up "--auth-key=file:$key_file")
+  [[ -z "$login_server" ]] || up+=("--login-server=$login_server")
+  tailscale "${up[@]}"
+  echo "ztnet: joined the network"
+  [[ -n "$hub" ]] || return 0
+
+  local package
+  package=$(agent_package "$local_package")
+  DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends "$package"
+  if [[ -e "$AGENT_CONFIG" ]]; then
+    echo "ztnet: keeping the existing $AGENT_CONFIG"
+  else
+    printf '{\n  "hub": "%s"\n}\n' "$hub" > "$work/config.json"
+    install -m 0640 -o root -g headquarter-agent "$work/config.json" "$AGENT_CONFIG"
+  fi
+  if [[ -e "$AGENT_STATE" ]]; then
+    echo "ztnet: the Headquarter agent is already enrolled; the token was not used"
+  else
+    # As the agent's user, so its key and state belong to it; ZTNET never reads them.
+    runuser -u headquarter-agent -- headquarter-agent enroll < "$token_file"
+  fi
+  if [[ -d /run/systemd/system ]]; then
+    systemctl enable --now headquarter-agent.service
+  else
+    echo "ztnet: systemd is not running; start headquarter-agent by other means"
+  fi
+}
+
+case "${1-}" in
+  setup)
+    shift
+    setup "$@"
+    ;;
+  help | --help | -h) usage ;;
+  *)
+    usage >&2
+    exit 2
+    ;;
+esac

@@ -1,0 +1,69 @@
+# ZTNET on Linux
+
+The `ztnet` package joins a Debian, Ubuntu or Raspberry Pi OS machine to the private network in one step and, when the person asks for it, adds the Headquarter device agent in the same step (#27). It follows [ADR-001](adr/001-upstream-and-headscale-compatibility.md) (the official Tailscale client is the network component) and Headquarter's [ADR-006](https://github.com/host39/headquarter/blob/main/docs/adr/006-shared-device-component-with-ztnet.md) (ZTNET owns the bundle, Headquarter owns the agent). There is no user interface yet.
+
+## What the Package Holds
+
+| Path | What it is |
+| --- | --- |
+| `/usr/bin/ztnet` | The setup command, from `apps/linux/ztnet` |
+| `/usr/share/ztnet/headquarter-agent.pin` | The Headquarter agent release this package bundles, from `apps/linux/headquarter-agent.pin` |
+
+It depends on the official `tailscale` package from Tailscale's own repository, recommends `curl` for downloading the agent and only suggests `headquarter-agent`, so installing ZTNET adds nothing of Headquarter.
+
+## Setup
+
+```sh
+sudo apt install ./ztnet_<version>_all.deb          # after adding Tailscale's apt repository
+sudo ztnet setup --login-server https://headscale.example.lan --auth-key-file - < auth-key
+```
+
+Leave out `--login-server` for hosted Tailscale. With Headquarter as well:
+
+```sh
+sudo ztnet setup --login-server https://headscale.example.lan --auth-key-file auth-key \
+  --hub hub.example.lan:3443 --enroll-token-file - < token
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--auth-key-file <path\|->` | The network auth key, from a file or standard input |
+| `--login-server <url>` | The Headscale server; left out for hosted Tailscale |
+| `--hub <host:port>` | The Headquarter hub's device listener |
+| `--enroll-token-file <path\|->` | The Headquarter enrollment token from the portal, from a file or standard input |
+| `--agent-package <file>` | Install the agent from this `.deb` instead of downloading it (offline machines, tests); it must still match the pin |
+
+Secrets are never arguments, so they stay out of shell history and process lists; only one of the two can come from standard input. A key read from standard input waits in a private temporary directory that is removed when setup ends.
+
+Setup runs these steps, stopping at the first failure:
+
+1. **Network.** `tailscale up --auth-key=file:<path> [--login-server=<url>]`, so the key never appears in `tailscale`'s arguments either. The network comes first because the hub may be reachable only over it.
+2. **Agent package**, only with `--hub`. It downloads `headquarter-agent_<version>_<arch>.deb` of the pinned release from Headquarter's GitHub release (or takes `--agent-package`), checks its SHA-256 against the pin for this machine's architecture and installs it with `apt-get`, which brings its dependencies.
+3. **Agent config.** Writes `/etc/headquarter-agent/config.json` with the hub (`0640 root:headquarter-agent`), or keeps an existing one.
+4. **Enrollment.** Runs `headquarter-agent enroll` as the agent's own user with the token on standard input, so the device key and state belong to the agent. An agent that is already enrolled is left as it is.
+5. **Service.** `systemctl enable --now headquarter-agent`.
+
+Running setup again with the same options is safe: `tailscale up` with unchanged settings changes nothing, and the agent keeps its config and enrollment.
+
+## Two Processes, Two Identities
+
+`tailscaled` keeps the tailnet node key, and the agent keeps its Headquarter device key in `/var/lib/headquarter-agent` (mode `0700`, its own user). `ztnet setup` hands each token to its own program and reads neither key. The agent reports the network's state as `net.tailnet` from `tailscaled`'s local status socket, which never exposes the node key.
+
+The bundled agent is Headquarter's released package, unchanged, so it offers every source a Headquarter-only install offers, system logs included: the systemd journal (`logs.journal`, which also carries `tailscaled`'s own lines), Docker and Podman logs and added file paths. The device config allows them by default; the owner shares each one on the hub.
+
+## The Pinned Agent Release
+
+`apps/linux/headquarter-agent.pin` names the version and each architecture's SHA-256 (`amd64`, `arm64`, `armhf`), taken from the `release.json` of that Headquarter release. Before 1.0.0 there is no compatibility between releases: a ZTNET release bundles exactly one agent release, and moving to a newer agent is a change to this file.
+
+Headquarter has not published a release yet, so the pin is empty and `ztnet setup --hub` stops with "this ZTNET package names no Headquarter agent release yet". Setup without `--hub` works.
+
+## Building and Checking
+
+| Command | Does |
+| --- | --- |
+| `scripts/linux-deb.sh <version> <output> [pin]` | Builds `ztnet_<version>_all.deb` with `dpkg-deb`; file times follow `SOURCE_DATE_EPOCH` (the current commit by default), so it rebuilds byte for byte |
+| `scripts/test-linux-package.sh <headquarter-agent.deb> [image]` | Installs the package in a clean container (`debian:trixie` by default) with a stand-in `tailscale` package and the given agent package, and runs `ztnet setup` against a stand-in hub (`scripts/test-linux-hub.py`); needs Docker |
+
+The package check confirms that installing `ztnet` and running setup without `--hub` install nothing of Headquarter, that `--hub` needs a token, that an agent package that does not match the pin is refused, that setup with `--hub` installs, configures and enrolls the agent as its own user, that the device policy it enrolls with offers `logs.journal` and `net.tailnet` and that `sample` reports neither as unavailable, and that a second setup does not enroll again. CI builds the agent from a fixed Headquarter commit with `scripts/agent-deb.sh` and runs the check on Debian and Ubuntu.
+
+Not covered yet: a real `tailscale up` against a control server and a real hub, and the download from a Headquarter release, which waits for the first one. Releases of the `ztnet` package itself are GitHub Actions builds attached to GitHub releases, like every host39 app.

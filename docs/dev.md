@@ -1,6 +1,6 @@
 # Working on the Repository
 
-The root builds one Rust app, `ztnet-mcp` in `apps/mcp` ([docs/mcp.md](mcp.md)). `android/` is the upstream Tailscale Android app with its own Makefile, Gradle and Go tooling ([ADR-001](adr/001-upstream-and-headscale-compatibility.md)). The root holds the sync script, docs and the checks below.
+The root builds one Rust app, `ztnet-mcp` in `apps/mcp` ([docs/mcp.md](mcp.md)), and the `ztnet` Linux package from `apps/linux` ([docs/linux.md](linux.md)). `android/` is the upstream Tailscale Android app with its own Makefile, Gradle and Go tooling ([ADR-001](adr/001-upstream-and-headscale-compatibility.md)). The root holds the sync script, docs and the checks below.
 
 ## Checks
 
@@ -10,6 +10,7 @@ The root builds one Rust app, `ztnet-mcp` in `apps/mcp` ([docs/mcp.md](mcp.md)).
 | `make lint-shell` | shellcheck on `scripts/` and `hooks/` | `shellcheck` |
 | `make lint-rust` | rustfmt, Clippy (`-D warnings`) and the `super::` part of `.claude/rules/rust-imports.md` on the Cargo workspace | Rust stable (`rust-toolchain.toml`) |
 | `make test` | `cargo test --workspace`, including the MCP server against a fake API, and `scripts/test-sync-upstream.sh` (the sync script against a throwaway upstream) | Rust stable, git |
+| `scripts/test-linux-package.sh <agent.deb> [image]` | The `ztnet` package in a clean Debian or Ubuntu container with a stand-in `tailscale` package and hub ([docs/linux.md](linux.md)) | Docker, a Headquarter agent `.deb` |
 | `make lint` / `make check` | Markdown, shell and Rust lint; `check` adds the tests | All of the above |
 
 `android/` is checked with upstream's own tooling. Building `android/libtailscale` needs the Android NDK headers, so it runs in root CI, not in `make check`. Root CI builds it rather than running Go vet, because vet also type-checks its test files, which upstream never builds and which do not compile at the current release.
@@ -21,6 +22,7 @@ GitHub reads workflows only from the root `.github/`, so upstream's `android/.gi
 | Workflow | When | What |
 | --- | --- | --- |
 | `.github/workflows/ci.yml` | Pull requests, pushes to `main`, manual | `make check`; in `android/`: `go mod tidy` is clean, Go vet and tests of every package but `libtailscale` (upstream's `make go-test` split), and a build of `libtailscale` for `android/arm64` with the runner's Android NDK |
+| `.github/workflows/ci.yml`, job Linux package | The same events | Builds the Headquarter agent `.deb` from the commit in `HEADQUARTER_COMMIT` and runs `scripts/test-linux-package.sh` on `debian:trixie` and `ubuntu:24.04` |
 | `.github/workflows/upstream-sync.yml` | Daily 06:17 UTC, manual | Runs `scripts/sync-upstream.sh` on `main` and opens one pull request from `upstream-sync/<commit>` when upstream has a newer stable release; does nothing when `android/` is current or that branch already exists |
 
 A sync that conflicts with our changes is committed with its conflict markers into a draft pull request that lists the files; resolve them on that branch. A newer sync closes the older open sync pull request with a link to the new one. Pull requests opened with `GITHUB_TOKEN` start no workflows, so the sync workflow dispatches `ci.yml` on its branch. Opening the pull request needs "Allow GitHub Actions to create and approve pull requests" under the repository's Actions settings.
