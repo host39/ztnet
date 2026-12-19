@@ -1,0 +1,30 @@
+---
+paths:
+  - "**/*.md"
+---
+
+# Markdown Title Case
+
+Use **title case** for all Markdown headings (`#` through `######`).
+
+## Rules
+
+- Capitalize major words (nouns, verbs, adjectives, adverbs).
+- Lowercase short articles, conjunctions, and prepositions (`a`, `an`, `the`, `and`, `but`, `or`, `for`, `in`, `of`, `on`, `to`, `with`, `vs`) unless they are the first or last word.
+- Capitalize both parts of hyphenated compounds (`End-to-End`, `Non-Goals`).
+- Keep acronyms, crate names, and package names as written (`ADR`, `HTTP`, `libtailscale`, `tailscale.com`).
+- **Counterexamples:** the BAD headings in the Examples section below are intentional. Do not "fix" them when applying this rule.
+
+## Examples
+
+```markdown
+<!-- BAD -->
+## Package map
+### Database schema
+## Further reading
+
+<!-- GOOD -->
+## Package Map
+### Database Schema
+## Further Reading
+```

@@ -10,6 +10,9 @@ ZTNET is a simple private network for a home lab, built as a thin layer over the
 | `scripts/sync-upstream.sh` | Applies a newer upstream release to `android/` as one linear commit. |
 | `scripts/upstream.env` | The upstream commit `android/` is based on. |
 | `docs/adr/` | Architecture decisions. |
+| `docs/dev.md` | Checks, upstream sync and Git hooks for working on the repository. |
+| `docs/template.md` | Which shared template conventions apply here. |
+| `hooks/`, `scripts/delete-merged-branch` | Push guard and safe local branch cleanup. |
 | `docs/product/` | Product idea, requirements and how each requirement maps to an issue. |
 | `README.md` | This file. The source of truth for what we have changed and why. |
 
