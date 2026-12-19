@@ -5,6 +5,7 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 ## Decisions That Narrow the Requirements
 
 - [ADR-001](../adr/001-upstream-and-headscale-compatibility.md) settles the upstream question: ZTNET is a thin layer over the official Tailscale clients, synced linearly by `scripts/sync-upstream.sh`. A Rust server is not built, because the research did not justify one.
+- host39/headquarter ADR-006 settles the shared device component (#3), confirmed by the owner on 2026-12-19: installing ZTNET also makes the Headquarter connection when the person turns it on. ZTNET installs the released Headquarter agent beside its network component, two processes with separate keys, one setup step, only where the footprint fits. The bundled agent collects system logs (the systemd journal on Linux, `logread` on OpenWrt) as well as application logs.
 - ADR-001 also settles administration: ZTNET builds no admin UI and no admin phone client. Administrators use hosted Tailscale's console or Headscale's own tools (#8), and Copilot uses MCP (#7).
 
 ## Member and Administrator Journeys
@@ -45,7 +46,8 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 | Measure real flash and RAM budgets | #15 acceptance criteria |
 | Chosen interface uses an outbound exit without diverting private traffic | #15 (if footprint allows), with #14 for providers |
 | Router as an exit itself | Deferred: low priority in #15 |
-| Shared device component with Headquarter | #3 (joint decision with host39/headquarter#5) |
+| Shared device component with Headquarter | #3 (decided, host39/headquarter ADR-006); bundle on Linux #27, on OpenWrt #28; network status in Headquarter host39/headquarter#105 |
+| System logs, not only application logs, from the bundled Headquarter agent | #27, #28 |
 | Align remaining identifiers with ZTNET | #4: application ID and app name done; README "Our Custom Changes" lists what stays upstream. Icons wait for #17 and #9 |
 | Verify whether Headscale has an admin UI before building one | #8 |
 
