@@ -82,6 +82,49 @@ jobs:
           test -x "$CC" || { echo "NDK clang not found at $CC" >&2; exit 1; }
           CC="$CC" go build ./libtailscale
 
+  android-app:
+    name: Android app and firewall smoke test
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: android/go.mod
+          cache-dependency-path: android/go.sum
+
+      # The same Java and targets as upstream's own Android CI.
+      - uses: actions/setup-java@3a4f6e1af504cf6a31855fa899c6aa5355ba6c12 # v4.7.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Build the debug APK (gomobile, Gradle unit tests)
+        working-directory: android
+        run: make tailscale-debug.apk
+
+      - name: Kotlin format (ktfmt)
+        working-directory: android/android
+        run: ./gradlew --no-daemon ktfmtCheck
+
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm.rules > /dev/null
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+
+      - name: Start an emulator (Android 10)
+        timeout-minutes: 25
+        run: bash scripts/android-emulator.sh 29
+
+      - name: Firewall smoke test
+        timeout-minutes: 10
+        run: bash scripts/test-android-firewall.sh android/tailscale-debug.apk
+
   linux-package:
     name: Linux package (${{ matrix.image }}, ${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}

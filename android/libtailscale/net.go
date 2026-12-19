@@ -98,6 +98,7 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) (err error)
 		if b.devices.Down() {
 			b.logger.Logf("updateTUN: tunnel brought down: %v", err)
 		}
+		b.startFirewallOnly() // ZTNET: the firewall keeps its own VPN without a tunnel.
 		return nil
 	}
 
@@ -190,6 +191,10 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) (err error)
 		b.logger.Logf("updateTUN: effective routes v6: %v", prefixesV6)
 	}
 
+	if err := firewallAddRoutes(builder, rcfg); err != nil { // ZTNET firewall
+		return err
+	}
+
 	for _, addr := range rcfg.LocalAddrs {
 		if err := builder.AddAddress(addr.Addr().String(), int32(addr.Bits())); err != nil {
 			return err
@@ -234,7 +239,7 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) (err error)
 	}
 	b.logger.Logf("updateTUN: created TUN device")
 
-	b.devices.add(tunDev)
+	b.devices.add(b.firewallWrap(tunDev, rcfg, dcfg)) // ZTNET firewall
 	b.logger.Logf("updateTUN: added TUN device")
 
 	if b.devices.Up() {
@@ -260,6 +265,7 @@ func closeFileDescriptor() error {
 func (b *backend) CloseTUNs() {
 	b.lastCfg = nil
 	b.devices.Shutdown()
+	closeFirewallOnly() // ZTNET firewall
 }
 
 // ifname is the interface name retrieved from LinkProperties on network change. If a network is lost, an empty string is passed in.

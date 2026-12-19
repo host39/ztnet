@@ -10,6 +10,7 @@ ZTNET is a simple private network for a home lab, built as a thin layer over the
 | `apps/linux/` | The `ztnet` Linux package: one setup step for the network and, optionally, the Headquarter agent ([docs/linux.md](docs/linux.md)), and the firewall helper's service. |
 | `apps/firewall/` | `ztnet-firewalld`, the per-app firewall helper for Linux, shipped in the `ztnet` package ([docs/firewall.md](docs/firewall.md)). |
 | `spec/firewall/` | The firewall test vectors Linux and Android share. |
+| `android/libtailscale/firewall/`, `android/libtailscale/ztnet_firewall.go`, `android/android/src/main/java/io/github/host39/ztnet/` | The per-app firewall on Android, in the VPN service ([docs/firewall-android.md](docs/firewall-android.md)). New files of ours inside the upstream tree. |
 | `apps/mcp/` | `ztnet-mcp`, the read-only MCP server for administrators ([docs/mcp.md](docs/mcp.md)). ZTNET's own Rust, in the root Cargo workspace. |
 | `scripts/sync-upstream.sh` | Applies a newer upstream release to `android/` as one linear commit. |
 | `scripts/upstream.env` | The upstream commit `android/` is based on. |
@@ -49,3 +50,15 @@ Kept on purpose, because changing them would break compatibility or grow the pat
 - Licenses, copyright lines and the trademark notice.
 
 Still upstream's: the launcher icon, Quick Settings tile icon, TV banner and splash screen show the Tailscale logo. They change with the member UI design ([#17](https://github.com/host39/ztnet/issues/17)) and the Android client ([#9](https://github.com/host39/ztnet/issues/9)), from a ZTNET brand kit.
+
+### Firewall on Android (#33)
+
+The per-app firewall runs inside the inherited VPN service ([ADR-003](docs/adr/003-firewall-enforcement.md), [docs/firewall-android.md](docs/firewall-android.md)). Its code is in new files (`android/libtailscale/firewall/`, `android/libtailscale/ztnet_firewall.go`, `android/android/src/main/java/io/github/host39/ztnet/`); upstream files get only the hooks into them, each marked with a `ZTNET` comment.
+
+| File under `android/` | Change | Reason |
+| --- | --- | --- |
+| `libtailscale/net.go` | `updateTUN` adds the default routes while the firewall is on, wraps the new TUN device in the filter, and starts firewall-only mode when Tailscale has no tunnel; `CloseTUNs` also closes firewall-only mode | Every app's traffic has to pass the filter, and the firewall works without a tailnet |
+| `libtailscale/backend.go` | The backend loop starts firewall-only mode when the VPN service arrives without a tunnel and rebuilds the VPN when the firewall turns on or off; a network change updates the filter | The same life cycle as Tailscale's own tunnel |
+| `go.mod` | `golang.org/x/net` and `gvisor.dev/gvisor` move from indirect to direct requirements, at the versions Tailscale already uses | The filter parses DNS answers and runs the forwarder's network stack |
+| `android/src/main/java/com/tailscale/ipn/IPNService.kt` | Loads the firewall in `onCreate`, keeps the service for the Always-on and lockdown status, and while the firewall is on keeps only ZTNET out of the VPN | Apps outside the VPN would be outside the firewall; the split tunnelling list means Skip Exit Node instead |
+| `android/src/main/AndroidManifest.xml` | Declares the firewall's control provider, guarded by the `DUMP` permission | An adb control path until the screens exist (#10) |

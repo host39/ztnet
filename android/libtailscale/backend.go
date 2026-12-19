@@ -132,6 +132,7 @@ func (b *backend) applyAndroidNetworkChange(change networkState) {
 
 	netmon.UpdateLastKnownDefaultGateway(change.gateway)
 	b.NetworkChanged(change.ifname)
+	b.firewallNetworkChanged() // ZTNET firewall
 }
 
 type settingsFunc func(*router.Config, *dns.OSConfig) error
@@ -293,6 +294,13 @@ func (a *App) runBackend(ctx context.Context, hardwareAttestation bool) error {
 				if err := b.updateTUN(cfg.rcfg, cfg.dcfg); err != nil {
 					a.closeVpnService(err, b)
 				}
+			}
+			if b.lastCfg == nil {
+				b.startFirewallOnly() // ZTNET firewall
+			}
+		case <-firewallChanged: // ZTNET firewall
+			if err := b.firewallReconfigure(cfg.rcfg, cfg.dcfg); err != nil {
+				a.closeVpnService(err, b)
 			}
 		case s := <-onDisconnect:
 			if vpnService.service != nil && vpnService.service.ID() == s.ID() {
