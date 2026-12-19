@@ -59,7 +59,7 @@ jobs:
           git diff --exit-code -- go.mod go.sum
 
       # The same split as upstream's `make go-test`: libtailscale includes
-      # <android/log.h>, so it is vetted below against the Android NDK.
+      # <android/log.h>, so it is built below against the Android NDK.
       - name: Go vet and tests (host)
         run: |
           pkgs="$(go list ./... | grep -v '^github.com/tailscale/tailscale-android/libtailscale$')"
@@ -68,8 +68,10 @@ jobs:
           # shellcheck disable=SC2086
           go test $pkgs
 
-      # ubuntu-latest ships the Android NDK (ANDROID_NDK_LATEST_HOME).
-      - name: Go vet libtailscale (Android NDK, arm64)
+      # ubuntu-latest ships the Android NDK (ANDROID_NDK_LATEST_HOME). A build,
+      # not go vet: vet also type-checks the test files, and upstream's
+      # libtailscale tests do not compile (upstream never builds them either).
+      - name: Go build libtailscale (Android NDK, arm64)
         env:
           GOOS: android
           GOARCH: arm64
@@ -78,4 +80,4 @@ jobs:
         run: |
           CC="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
           test -x "$CC" || { echo "NDK clang not found at $CC" >&2; exit 1; }
-          CC="$CC" go vet ./libtailscale
+          CC="$CC" go build ./libtailscale
