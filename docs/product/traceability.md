@@ -46,7 +46,7 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 | Chosen interface uses an outbound exit without diverting private traffic | #15 (if footprint allows), with #14 for providers |
 | Router as an exit itself | Deferred: low priority in #15 |
 | Shared device component with Headquarter | #3 (joint decision with host39/headquarter#5) |
-| Align remaining identifiers with ZTNET | #4 |
+| Align remaining identifiers with ZTNET | #4: application ID and app name done; README "Our Custom Changes" lists what stays upstream. Icons wait for #17 and #9 |
 | Verify whether Headscale has an admin UI before building one | #8 |
 
 ## What to Validate

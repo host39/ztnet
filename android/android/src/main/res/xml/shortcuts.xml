@@ -10,7 +10,7 @@
         android:shortcutLongLabel="@string/shortcut_connect_long">
         <intent
             android:action="com.tailscale.ipn.CONNECT_VPN"
-            android:targetPackage="com.tailscale.ipn"
+            android:targetPackage="io.github.host39.ztnet"
             android:targetClass="com.tailscale.ipn.AutomationActivity" />
     </shortcut>
 
@@ -22,7 +22,7 @@
         android:shortcutLongLabel="@string/shortcut_disconnect_long">
         <intent
             android:action="com.tailscale.ipn.DISCONNECT_VPN"
-            android:targetPackage="com.tailscale.ipn"
+            android:targetPackage="io.github.host39.ztnet"
             android:targetClass="com.tailscale.ipn.AutomationActivity" />
     </shortcut>
 </shortcuts>

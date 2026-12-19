@@ -48,7 +48,8 @@ var (
 )
 
 const (
-	androidPackage    = "com.tailscale.ipn"
+	androidPackage    = "io.github.host39.ztnet" // application ID
+	classPackage      = "com.tailscale.ipn"      // Kotlin package of the app classes
 	probePackage      = "com.tailscale.ipn.integrationprobe"
 	probeReceiver     = probePackage + "/.NetprobeReceiver"
 	loginAction       = "com.tailscale.ipn.integration.LOGIN"
@@ -153,7 +154,7 @@ func (e *androidEnv) loginWithDebugBroadcast(t *testing.T) {
 	e.adb.run(t,
 		"shell", "am", "broadcast",
 		"-a", loginAction,
-		"-n", androidPackage+"/.IPNReceiver",
+		"-n", androidPackage+"/"+classPackage+".IPNReceiver",
 		"--include-stopped-packages",
 		"--es", "control_url", e.controlURL,
 		"--es", "auth_key", authKey,
