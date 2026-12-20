@@ -260,3 +260,29 @@ jobs:
 
       - name: End-to-end test in an OpenWrt container
         run: sudo bash scripts/test-openwrt.sh dist/ztnet_0.0.0_x86_64.apk dist/tailscaled-x86_64 "$RUNNER_TEMP/bin/headscale"
+
+  policy:
+    name: Access policy (Headscale and real devices)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: android/go.mod
+          cache-dependency-path: android/go.sum
+
+      - name: Build tailscaled, the tailscale CLI and Headscale
+        env:
+          CGO_ENABLED: "0"
+          GOBIN: ${{ runner.temp }}/bin
+        run: |
+          version=$(sed -nE 's/^[[:space:]]*tailscale\.com (v[0-9.]+)$/\1/p' android/go.mod)
+          go install "tailscale.com/cmd/tailscaled@$version" "tailscale.com/cmd/tailscale@$version"
+          go install github.com/juanfont/headscale/cmd/headscale@v0.29.8
+
+      - name: Policy and LAN access test
+        run: sudo bash scripts/test-policy.sh "$RUNNER_TEMP/bin/tailscaled" "$RUNNER_TEMP/bin/tailscale" "$RUNNER_TEMP/bin/headscale"

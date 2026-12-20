@@ -19,7 +19,8 @@ Usage: ztnet setup --auth-key-file <path|-> [--login-server <url>]
        ztnet firewall <command>    (see `ztnet firewall help`)
 
 Joins this machine to the private network with the official Tailscale client: hosted
-Tailscale by default, a Headscale server with --login-server. With --hub it also installs
+Tailscale by default, a Headscale server with --login-server. The local network stays
+reachable while an exit node is in use. With --hub it also installs
 the Headquarter agent release this package names, writes its config and enrolls it.
 
   --auth-key-file <path|->      The network auth key, from a file or standard input (-)
@@ -120,6 +121,9 @@ setup() {
   local up=(up "--auth-key=file:$key_file")
   [[ -z "$login_server" ]] || up+=("--login-server=$login_server")
   tailscale "${up[@]}"
+  # LAN access while using an exit node is on by default (#6, ADR-006); `up` takes the flag
+  # only together with an exit node, `set` takes it alone.
+  tailscale set --exit-node-allow-lan-access=true
   echo "ztnet: joined the network"
   [[ -n "$hub" ]] || return 0
 

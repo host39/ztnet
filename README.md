@@ -25,6 +25,7 @@ ZTNET is a simple private network for a homelab, built as a thin layer over the 
 | `apps/openwrt/` | The `ztnet` OpenWrt package: upstream tailscaled slimmed with upstream's build tags, the `ztnet` command, the procd service and UCI config ([docs/openwrt.md](docs/openwrt.md)). |
 | `apps/firewall/` | `ztnet-firewalld`, the per-app firewall helper for Linux, shipped in the `ztnet` package ([docs/firewall.md](docs/firewall.md)). |
 | `spec/firewall/` | The firewall test vectors Linux and Android share. |
+| `spec/policy/` | The reference access policy for hosted Tailscale and Headscale, with its own tests ([docs/access.md](docs/access.md)). |
 | `android/libtailscale/firewall/`, `android/libtailscale/ztnet_firewall.go`, `android/android/src/main/java/io/github/host39/ztnet/` | The per-app firewall on Android, in the VPN service ([docs/firewall-android.md](docs/firewall-android.md)). New files of ours inside the upstream tree. |
 | `apps/mcp/` | `ztnet-mcp`, the read-only MCP server for administrators ([docs/mcp.md](docs/mcp.md)). ZTNET's own Rust, in the root Cargo workspace. |
 | `scripts/sync-upstream.sh` | Applies a newer upstream release to `android/` as one linear commit. |
@@ -78,3 +79,13 @@ The per-app firewall runs inside the inherited VPN service ([ADR-003](docs/adr/0
 | `go.mod` | `golang.org/x/net` and `gvisor.dev/gvisor` move from indirect to direct requirements, at the versions Tailscale already uses | The filter parses DNS answers and runs the forwarder's network stack |
 | `android/src/main/java/com/tailscale/ipn/IPNService.kt` | Loads the firewall in `onCreate`, keeps the service for the Always-on and lockdown status, and while the firewall is on keeps only ZTNET out of the VPN | Apps outside the VPN would be outside the firewall; the split tunnelling list means Skip Exit Node instead |
 | `android/src/main/AndroidManifest.xml` | Declares the firewall's control provider, guarded by the `DUMP` permission | An adb control path until the screens exist (#10) |
+
+### LAN Access Through an Exit Node (#6)
+
+ZTNET keeps the local network reachable while an exit node is in use; upstream turns it off by default ([ADR-006](docs/adr/006-connectivity-access-dns-exit.md), [docs/access.md](docs/access.md)). Each change is marked with a `ZTNET` comment.
+
+| File under `android/` | Change | Reason |
+| --- | --- | --- |
+| `android/src/main/java/com/tailscale/ipn/ui/dataSource/LoginActionsDataSource.kt` | `login()` sets `ExitNodeAllowLANAccess = true` in the sign-in preferences | Every sign-in path (browser, auth key, custom server) goes through it |
+| `android/src/main/java/com/tailscale/ipn/IntegrationLoginWorker.kt` | The managed sign-in sets `ExitNodeAllowLANAccess = true` | The one sign-in path outside `login()` |
+| `android/src/main/java/com/tailscale/ipn/IPNReceiver.java` | The `USE_EXIT_NODE` intent's `allowLanAccess` defaults to `true` | An automation that selects an exit without the extra would otherwise turn LAN access off |

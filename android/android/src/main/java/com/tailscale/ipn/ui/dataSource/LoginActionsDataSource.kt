@@ -71,6 +71,8 @@ class LoginActionsDataSourceImpl :
     val client = Client(scope)
 
     val finalMaskedPrefs = maskedPrefs?.deepCopy() ?: Ipn.MaskedPrefs()
+    // ZTNET: LAN access while using an exit node is on by default, set at each sign-in (#6, ADR-006).
+    finalMaskedPrefs.ExitNodeAllowLANAccess = true
 
     // Don't set WantRunning=true here. Setting it in editPrefs() triggers cc.Login(LoginDefault)
     // in the Go backend on the existing control client; when the user taps "Log in," login() calls
