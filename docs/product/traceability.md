@@ -7,6 +7,7 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 - [ADR-001](../adr/001-upstream-and-headscale-compatibility.md) settles the upstream question: ZTNET is a thin layer over the official Tailscale clients, synced linearly by `scripts/sync-upstream.sh`. A Rust server is not built, because the research did not justify one.
 - host39/headquarter ADR-006 settles the shared device component (#3), confirmed by the owner on 2026-12-19: installing ZTNET also makes the Headquarter connection when the person turns it on. ZTNET installs the released Headquarter agent beside its network component, two processes with separate keys, one setup step, only where the footprint fits. The bundled agent collects system logs (the systemd journal on Linux, `logread` on OpenWrt) as well as application logs.
 - [ADR-003](../adr/003-firewall-enforcement.md) settles the firewall (#31), with the owner's answers of 2026-12-19: per-app modes only (Allow Everything, Block Everything, Only These Sites), no device-wide mode; blocking stays on when the firewall helper crashes; Linux and Android only, Windows parked for later and macOS parked, probably never (no paid Apple Developer account); the router stays simple and uses its built-in firewall (fw4) where needed, with no per-device router firewall; on Linux ZTNET writes nftables rules directly instead of UFW or firewalld.
+- [ADR-004](../adr/004-no-traffic-logs.md) records the owner's decision of 2026-12-20: neither ZTNET nor Headquarter collects network traffic logs anywhere (no per-connection, flow or traffic logs from routers or devices). The validation scenario about telling private from exit traffic is dropped (#22 closed as not planned).
 - ADR-001 also settles administration: ZTNET builds no admin UI and no admin phone client. Administrators use hosted Tailscale's console or Headscale's own tools (#8), and Copilot uses MCP (#7).
 
 ## Member and Administrator Journeys
@@ -62,7 +63,7 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 | Saves power on the trusted home network and reconnects on leaving | #13 |
 | Restricted member cannot reach unauthorized devices | #6 acceptance criteria |
 | Small router keeps its main workload | #15 acceptance criteria |
-| Administrator tells private traffic from internet exit traffic | Gap, filed as #22 |
+| Administrator tells private traffic from internet exit traffic | Dropped by decision ([ADR-004](../adr/004-no-traffic-logs.md)): no traffic logs are collected; #22 closed as not planned |
 
 ## Supporting Work
 
