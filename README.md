@@ -1,6 +1,20 @@
+<!-- markdownlint-disable MD033 MD041 -->
+
+<div align="center">
+
+<img src="docs/brand/logo/svg/ztnet-icon.svg" width="88" height="88" alt="" />
+
 # ZTNET
 
-ZTNET is a simple private network for a home lab, built as a thin layer over the official Tailscale clients. It works with hosted Tailscale and with a self-hosted Headscale server. We keep in sync with every upstream stable release and add only small changes of our own on top. Why and how: [ADR-001](docs/adr/001-upstream-and-headscale-compatibility.md).
+[![CI](https://github.com/host39/ztnet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/host39/ztnet/actions/workflows/ci.yml)
+[![Upstream](https://img.shields.io/badge/upstream-Tailscale-B4532A)](https://github.com/tailscale/tailscale-android)
+[![Brand](https://img.shields.io/badge/brand-kit-9A4320)](docs/brand/README.md)
+
+</div>
+
+<!-- markdownlint-enable MD033 -->
+
+ZTNET is a simple private network for a homelab, built as a thin layer over the official Tailscale clients. It works with hosted Tailscale and with a self-hosted Headscale server. We keep in sync with every upstream stable release and add only small changes of our own on top. Why and how: [ADR-001](docs/adr/001-upstream-and-headscale-compatibility.md).
 
 ## Repository Layout
 
@@ -16,6 +30,7 @@ ZTNET is a simple private network for a home lab, built as a thin layer over the
 | `scripts/upstream.env` | The upstream commit `android/` is based on. |
 | `docs/adr/` | Architecture decisions. |
 | `docs/dev.md` | Checks, upstream sync and Git hooks for working on the repository. |
+| `docs/brand/` | The ZTNET brand kit: logo, icons, social images and colours. |
 | `docs/template.md` | Which shared template conventions apply here. |
 | `hooks/`, `scripts/delete-merged-branch` | Push guard and safe local branch cleanup. |
 | `docs/product/` | Product idea, requirements and how each requirement maps to an issue. |
@@ -49,7 +64,7 @@ Kept on purpose, because changing them would break compatibility or grow the pat
 - The Go module path `github.com/tailscale/tailscale-android`, `libtailscale`, the version from `tailscale.version`, and what the client reports to the control server, which hosted Tailscale and Headscale read.
 - Licenses, copyright lines and the trademark notice.
 
-Still upstream's: the launcher icon, Quick Settings tile icon, TV banner and splash screen show the Tailscale logo. They change with the member UI design ([#17](https://github.com/host39/ztnet/issues/17)) and the Android client ([#9](https://github.com/host39/ztnet/issues/9)), from a ZTNET brand kit.
+Still upstream's: the launcher icon, Quick Settings tile icon, TV banner and splash screen show the Tailscale logo. They change with the member UI design ([#17](https://github.com/host39/ztnet/issues/17)) and the Android client ([#9](https://github.com/host39/ztnet/issues/9)), from the [ZTNET brand kit](docs/brand/README.md).
 
 ### Firewall on Android (#33)
 
