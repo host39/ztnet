@@ -53,6 +53,8 @@ class IntegrationLoginWorker(context: Context, params: WorkerParameters) :
         Ipn.MaskedPrefs().apply {
           ControlURL = controlURL
           LoggedOut = false
+          // ZTNET: LAN access while using an exit node is on by default (#6, ADR-006).
+          ExitNodeAllowLANAccess = true
         }
 
     val prefs = await<Ipn.Prefs> { client.editPrefs(maskedPrefs, it) }.getOrThrow()

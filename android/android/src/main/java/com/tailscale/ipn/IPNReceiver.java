@@ -57,7 +57,8 @@ public class IPNReceiver extends BroadcastReceiver {
 
         } else if (Objects.equals(action, INTENT_USE_EXIT_NODE)) {
             String exitNode = intent.getStringExtra("exitNode");
-            boolean allowLanAccess = intent.getBooleanExtra("allowLanAccess", false);
+            // ZTNET: LAN access stays on unless the intent turns it off (#6, ADR-006).
+            boolean allowLanAccess = intent.getBooleanExtra("allowLanAccess", true);
 
             Data input =
                     new Data.Builder()
