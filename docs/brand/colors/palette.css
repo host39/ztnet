@@ -1,0 +1,23 @@
+/* ZTNET brand kit. Colour tokens as light-dark() pairs. */
+:root {
+  color-scheme: light dark;
+  --ztnet-canvas: light-dark(#F8F4F1, #17120F);
+  --ztnet-surface: light-dark(#FFFFFF, #211A16);
+  --ztnet-line: light-dark(#E6DCD5, #3A2F29);
+  --ztnet-fg: light-dark(#2B1810, #F5EDE7); /* 15.5 / 16.1 */
+  --ztnet-muted: light-dark(#6B5A50, #B8A89E); /* 6.0 / 8.1 */
+  --ztnet-accent: light-dark(#B4532A, #E07A50);
+  --ztnet-accent-strong: light-dark(#9A4320, #E07A50);
+  --ztnet-on-accent: light-dark(#FFFFFF, #17120F); /* 6.6 / 6.3 */
+  --ztnet-accent-text: light-dark(#9A4320, #F2A47E); /* 6.0 / 9.2 */
+  --ztnet-ok: light-dark(#3F7350, #8CC0A3); /* 5.1 / 9.0 */
+  --ztnet-danger: light-dark(#A8322A, #F0918A); /* 6.1 / 8.1 */
+  --ztnet-font-heading: 'Archivo', 'Inter', system-ui, sans-serif;
+  --ztnet-font-body: 'Inter', system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+
+  /* Logo only */
+  --ztnet-logo-tile: #B4532A;
+  --ztnet-logo-mark: #FFF4E6;
+  --ztnet-logo-tile-light: #FFF4E6;
+  --ztnet-logo-mark-light: #B4532A;
+}
