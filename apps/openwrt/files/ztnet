@@ -1,0 +1,268 @@
+#!/bin/sh
+# ZTNET on an OpenWrt router (#15, ADR-005): joins the private network with the slim upstream
+# tailscaled, advertises the LAN subnets, and lets LAN devices reach and resolve the tailnet
+# through fw4 and dnsmasq. Secrets come from files or standard input, never from arguments.
+set -eu
+umask 022
+
+SOCKET=/var/run/tailscale/tailscaled.sock
+ZONE=ztnet
+# dnsmasq on OpenWrt reads every file in /tmp/hosts and its jail mounts the directory.
+HOSTS=/tmp/hosts/ztnet
+
+usage() {
+	cat <<'USAGE'
+Usage: ztnet setup --auth-key-file <path|-> [--login-server <url>]
+       ztnet apply
+       ztnet refresh
+       ztnet status
+       ztnet off
+
+  setup   Joins this router to the private network: hosted Tailscale by default, a Headscale
+          server with --login-server. The auth key comes from a file or standard input (-).
+  apply   Applies /etc/config/ztnet: advertised LAN subnets, accepted routes, the fw4 zone
+          and the dnsmasq rule for tailnet names. setup and a config reload run it.
+  refresh Reads the tailnet's device names for the LAN now instead of at the next
+          names_refresh interval.
+  status  The network's state, from tailscale status.
+  off     Leaves the network up to the control server but stops it on this router and removes
+          the fw4 zone and the tailnet names. setup turns it on again.
+USAGE
+}
+
+fail() {
+	echo "ztnet: $*" >&2
+	exit 1
+}
+
+ts() {
+	/usr/sbin/tailscale --socket="$SOCKET" "$@"
+}
+
+wait_for_daemon() {
+	local tries=0
+	until [ -S "$SOCKET" ] && ts status --json >/dev/null 2>&1; do
+		tries=$((tries + 1))
+		[ "$tries" -le 15 ] || fail "tailscaled did not start; see logread -e tailscaled"
+		sleep 1
+	done
+}
+
+# Prints the IPv4 subnets of each network in advertise_network, comma-separated.
+advertised_routes() {
+	local routes='' network status address mask
+	for network in $(uci -q get ztnet.main.advertise_network); do
+		status=$(ubus call "network.interface.$network" status 2>/dev/null) || {
+			echo "ztnet: network $network not found, not advertised" >&2
+			continue
+		}
+		address=$(echo "$status" | jsonfilter -e '@["ipv4-address"][0].address' 2>/dev/null) || continue
+		mask=$(echo "$status" | jsonfilter -e '@["ipv4-address"][0].mask' 2>/dev/null) || continue
+		eval "$(/bin/ipcalc.sh "$address/$mask")"
+		# shellcheck disable=SC2153 # NETWORK and PREFIX come from ipcalc.sh
+		routes="${routes:+$routes,}$NETWORK/$PREFIX"
+	done
+	echo "$routes"
+}
+
+firewall_section() {
+	uci -q -X show firewall | sed -n "s/^firewall\.\([^.]*\)\.$1='$2'$/\1/p" | head -n 1
+}
+
+remove_firewall() {
+	local section
+	while section=$(firewall_section name "$ZONE") && [ -n "$section" ]; do
+		uci delete "firewall.$section"
+	done
+	for section in $(uci -q -X show firewall | sed -n "s/^firewall\.\([^.]*\)=forwarding$/\1/p"); do
+		if [ "$(uci -q get "firewall.$section.src")" = "$ZONE" ] ||
+			[ "$(uci -q get "firewall.$section.dest")" = "$ZONE" ]; then
+			uci delete "firewall.$section"
+		fi
+	done
+}
+
+# The tailnet zone: LAN devices reach the tailnet (masqueraded, so peers need no route back),
+# tailnet devices reach the LAN through the advertised routes, and the router's own services
+# stay closed to the tailnet unless router_access is on.
+apply_firewall() {
+	local input=REJECT section
+	[ "$(uci -q get ztnet.main.router_access)" = 1 ] && input=ACCEPT
+	remove_firewall
+	section=$(uci add firewall zone)
+	uci set "firewall.$section.name=$ZONE"
+	uci add_list "firewall.$section.device=tailscale0"
+	uci set "firewall.$section.input=$input"
+	uci set "firewall.$section.output=ACCEPT"
+	uci set "firewall.$section.forward=REJECT"
+	uci set "firewall.$section.masq=1"
+	uci set "firewall.$section.mtu_fix=1"
+	for source in lan "$ZONE"; do
+		section=$(uci add firewall forwarding)
+		uci set "firewall.$section.src=$source"
+		if [ "$source" = lan ]; then
+			uci set "firewall.$section.dest=$ZONE"
+		else
+			uci set "firewall.$section.dest=lan"
+		fi
+	done
+	uci commit firewall
+	/etc/init.d/firewall reload >/dev/null 2>&1 || true
+}
+
+# Takes out only the entries apply_dns added; the suffix it used is kept in ztnet.main.dns_suffix.
+remove_dns() {
+	local suffix
+	suffix=$(uci -q get ztnet.main.dns_suffix) || return 0
+	uci -q del_list "dhcp.@dnsmasq[0].server=/$suffix/" || true
+	uci commit dhcp
+	uci -q delete ztnet.main.dns_suffix || true
+	uci commit ztnet
+	rm -f "$HOSTS"
+	/etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
+}
+
+# The binary leaves out upstream's userspace network stack, which is what serves MagicDNS on
+# 100.100.100.100, so dnsmasq answers tailnet names from a hosts file in RAM instead (write_hosts,
+# refreshed every names_refresh minutes by the service and by `ztnet refresh`). Names under the
+# tailnet's suffix never go upstream.
+apply_dns() {
+	local suffix
+	remove_dns
+	[ "$(uci -q get ztnet.main.lan_dns)" = 0 ] && return 0
+	suffix=$(ts status --json 2>/dev/null | jsonfilter -e '@.MagicDNSSuffix' 2>/dev/null) || true
+	if [ -z "$suffix" ]; then
+		echo "ztnet: the tailnet has no MagicDNS name yet; tailnet names are not resolved for the LAN" >&2
+		return 0
+	fi
+	write_hosts
+	uci add_list "dhcp.@dnsmasq[0].server=/$suffix/"
+	uci commit dhcp
+	uci set "ztnet.main.dns_suffix=$suffix"
+	uci commit ztnet
+	/etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
+}
+
+# Writes "<address> <name>" for this router and every peer, and tells dnsmasq when it changed.
+write_hosts() {
+	local status node name address next
+	status=$(ts status --json 2>/dev/null) || return 0
+	next=/tmp/ztnet-hosts.next
+	: >"$next"
+	{
+		echo "$status" | jsonfilter -e '@.Self'
+		echo "$status" | jsonfilter -e '@.Peer[*]'
+	} | while read -r node; do
+		name=$(echo "$node" | jsonfilter -e '@.DNSName' 2>/dev/null) || continue
+		name=${name%.}
+		[ -n "$name" ] || continue
+		for address in $(echo "$node" | jsonfilter -e '@.TailscaleIPs[*]' 2>/dev/null); do
+			echo "$address $name" >>"$next"
+		done
+	done
+	if cmp -s "$next" "$HOSTS"; then
+		rm -f "$next"
+	else
+		mv "$next" "$HOSTS"
+		killall -HUP dnsmasq 2>/dev/null || true
+	fi
+}
+
+# Run by the service as its second instance. The first pass waits for tailscaled after a boot,
+# when /tmp starts empty.
+hosts_loop() {
+	local minutes
+	minutes=$(uci -q get ztnet.main.names_refresh) || minutes=15
+	case "$minutes" in '' | *[!0-9]* | 0) minutes=15 ;; esac
+	sleep 15
+	while :; do
+		refresh
+		sleep $((minutes * 60))
+	done
+}
+
+refresh() {
+	[ -n "$(uci -q get ztnet.main.dns_suffix)" ] || return 0
+	write_hosts
+}
+
+# The flags `tailscale up` and `tailscale set` share. Netfilter stays with fw4 (ADR-003), and the
+# router keeps its own resolver, so tailscaled changes neither.
+network_flags() {
+	local accept=false
+	[ "$(uci -q get ztnet.main.accept_routes)" = 1 ] && accept=true
+	echo "--advertise-routes=$(advertised_routes) --accept-routes=$accept --accept-dns=false --netfilter-mode=off"
+}
+
+apply() {
+	[ "$(uci -q get ztnet.main.enabled)" = 1 ] || fail "not set up yet; run ztnet setup"
+	/etc/init.d/ztnet running >/dev/null 2>&1 || /etc/init.d/ztnet start
+	wait_for_daemon
+	# shellcheck disable=SC2046
+	ts set $(network_flags)
+	apply_firewall
+	apply_dns
+}
+
+setup() {
+	local key_file='' login_server='' key
+	while [ $# -gt 0 ]; do
+		case "$1" in
+			--auth-key-file) key_file=${2-}; shift 2 || fail "--auth-key-file needs a value" ;;
+			--login-server) login_server=${2-}; shift 2 || fail "--login-server needs a value" ;;
+			-h | --help) usage; exit 0 ;;
+			*) fail "unknown option $1" ;;
+		esac
+	done
+	[ -n "$key_file" ] || fail "--auth-key-file is required"
+	[ "$(id -u)" = 0 ] || fail "run as root"
+
+	# Global, so the EXIT trap still sees it after setup returns.
+	work=$(mktemp -d)
+	trap 'rm -rf "$work"' EXIT
+	chmod 0700 "$work"
+	if [ "$key_file" = - ]; then
+		key="$work/auth-key"
+		cat >"$key"
+	else
+		[ -f "$key_file" ] && [ -r "$key_file" ] || fail "cannot read $key_file"
+		key=$key_file
+	fi
+
+	uci set ztnet.main.enabled=1
+	uci set "ztnet.main.login_server=$login_server"
+	uci commit ztnet
+	/etc/init.d/ztnet enable
+	/etc/init.d/ztnet start
+	wait_for_daemon
+	# shellcheck disable=SC2046
+	ts up --auth-key="file:$key" ${login_server:+--login-server="$login_server"} $(network_flags)
+	apply_firewall
+	apply_dns
+	echo "ztnet: joined; approve the advertised routes ($(advertised_routes)) on the control server"
+}
+
+off() {
+	ts down 2>/dev/null || true
+	/etc/init.d/ztnet stop 2>/dev/null || true
+	/etc/init.d/ztnet disable 2>/dev/null || true
+	remove_dns
+	remove_firewall
+	uci commit firewall
+	/etc/init.d/firewall reload >/dev/null 2>&1 || true
+	uci set ztnet.main.enabled=0
+	uci commit ztnet
+}
+
+command=${1-}
+[ $# -gt 0 ] && shift
+case "$command" in
+	setup) setup "$@" ;;
+	apply) apply ;;
+	status) ts status "$@" ;;
+	off) off ;;
+	refresh) refresh ;;
+	hosts-loop) hosts_loop ;;
+	help | -h | --help) usage ;;
+	*) usage >&2; exit 2 ;;
+esac

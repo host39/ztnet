@@ -6,3 +6,4 @@
 | [002](002-read-only-admin-mcp.md) | Read-only administration through `ztnet-mcp`: Tailscale API shape, read-only OAuth client, Headscale once 0.30 is stable |
 | [003](003-firewall-enforcement.md) | Per-app firewall on Linux (own nftables table, root helper) and Android (inside the VPN service), fail closed, always-open tailnet and LAN; Windows and macOS parked |
 | [004](004-no-traffic-logs.md) | No network traffic logs from any router or device; #22 dropped; firewall Activity stays on the device |
+| [005](005-openwrt-router-component.md) | Router component: upstream tailscaled slimmed with upstream's build tags (no log upload, no flow logs), fw4 and dnsmasq own firewall and names, 16 MB routers first |
