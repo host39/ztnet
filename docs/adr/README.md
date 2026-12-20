@@ -9,3 +9,4 @@
 | [005](005-openwrt-router-component.md) | Router component: upstream tailscaled slimmed with upstream's build tags (no log upload, no flow logs), fw4 and dnsmasq own firewall and names, 16 MB routers first |
 | [006](006-connectivity-access-dns-exit.md) | Connectivity, access, DNS and exit controls come from the control server and upstream clients: a reference policy with its own tests, a real-device test, LAN access on by default |
 | [007](007-provider-exits.md) | Mullvad through hosted Tailscale's add-on; ProtonVPN, and Mullvad on Headscale, through a provider exit node; nothing built in ZTNET, revisit when Headscale gets WireGuard-only peers |
+| [007](007-provider-exits.md) | ProtonVPN through a proton-pack container in the lab that is also a tailnet exit node; no provider code in ZTNET; Mullvad out of scope; client-side provider exits not chosen |
