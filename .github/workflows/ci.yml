@@ -244,9 +244,10 @@ jobs:
 
       - name: MIPS builds start under QEMU
         run: |
-          sudo apt-get install --yes --no-install-recommends qemu-user-static
-          qemu-mipsel-static dist/tailscaled-mipsel_24kc --version
-          qemu-mips-static dist/tailscaled-mips_24kc --version
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends qemu-user
+          qemu-mipsel dist/tailscaled-mipsel_24kc --version
+          qemu-mips dist/tailscaled-mips_24kc --version
 
       - name: Build the x86_64 package
         run: bash scripts/openwrt-apk.sh 0.0.0 x86_64 dist/tailscaled-x86_64 dist
