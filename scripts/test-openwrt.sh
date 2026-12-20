@@ -119,8 +119,9 @@ docker run -d --name "$run-net" "${tun[@]}" -v "$work:/work:ro" "$alpine" sh -c 
   mkdir -p /var/lib/headscale /var/run/headscale /var/lib/ts
   /work/headscale serve -c /work/headscale.yaml > /tmp/headscale.log 2>&1 &
   exec /work/tailscaled --state=/var/lib/ts/state --socket=/tmp/ts.sock --tun=tailscale0 > /tmp/ts.log 2>&1" > /dev/null
-# The router boots procd once its two links exist. Its ujail needs SYS_ADMIN.
-docker create --name "$run-router" "${tun[@]}" --cap-add SYS_ADMIN --security-opt seccomp=unconfined \
+# The router boots procd once its two links exist. Its ujail needs SYS_ADMIN and mounts that
+# seccomp and AppArmor (on Ubuntu hosts) would refuse.
+docker create --name "$run-router" "${tun[@]}" --cap-add SYS_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
   "$openwrt" sh -c "$(wait_link eth1); exec /sbin/init" > /dev/null
 docker cp "$work/network" "$run-router:/etc/config/network"
 docker start "$run-router" > /dev/null
