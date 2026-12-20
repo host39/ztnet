@@ -1,0 +1,289 @@
+// Copyright (c) ZTNET contributors
+// SPDX-License-Identifier: BSD-3-Clause
+package io.github.host39.ztnet
+
+import android.annotation.SuppressLint
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
+import android.provider.Settings
+import android.util.Base64
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequest
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.PeriodicWorkRequest
+import androidx.work.WorkManager
+import androidx.work.Worker
+import androidx.work.WorkerParameters
+import com.tailscale.ipn.App
+import com.tailscale.ipn.IPNService
+import com.tailscale.ipn.NetworkChangeCallback
+import com.tailscale.ipn.StartVPNWorker
+import com.tailscale.ipn.UninitializedApp
+import com.tailscale.ipn.ui.localapi.Client
+import com.tailscale.ipn.ui.model.Ipn
+import com.tailscale.ipn.ui.notifier.Notifier
+import com.tailscale.ipn.util.TSLog
+import java.io.File
+import java.net.InetSocketAddress
+import java.security.MessageDigest
+import java.security.cert.X509Certificate
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
+import javax.net.ssl.SSLContext
+import javax.net.ssl.SSLSocket
+import javax.net.ssl.X509TrustManager
+import libtailscale.Libtailscale
+
+/**
+ * Pause On Trusted Networks (#13, ADR-007): pauses a running tunnel on a trusted network and
+ * resumes it on leaving, or with "home": "exit" only turns the exit node off there. The decision
+ * and the saved state are in Go (`libtailscale/trusted`); this object reports the network, runs the
+ * router check and starts or stops the tunnel.
+ *
+ * While the app runs, upstream's network callback calls [onNetworkChanged]. While paused, a network
+ * request with a PendingIntent and a periodic check wake the app even if Android stopped it.
+ */
+object TrustedNetworks {
+  private const val TAG = "TrustedNetworks"
+  private const val PERIODIC_WORK = "ztnet-trusted-check"
+  private const val RESUME_WORK = "ztnet-trusted-resume"
+  private const val CHECK_TIMEOUT_MS = 3000
+
+  /** Marks the stop intent this object sends, so IPNService does not count it as the member's. */
+  const val EXTRA_PAUSE = "io.github.host39.ztnet.TRUSTED_PAUSE"
+
+  private val executor = Executors.newSingleThreadExecutor()
+  private val pending = AtomicBoolean(false)
+
+  fun dir(context: Context): String =
+      File(context.applicationContext.noBackupFilesDir, "trusted").apply { mkdirs() }.absolutePath
+
+  /** Upstream's network callback: the default network changed. Coalesces bursts. */
+  @JvmStatic
+  fun onNetworkChanged() {
+    if (pending.compareAndSet(false, true)) {
+      executor.execute {
+        pending.set(false)
+        evaluate(UninitializedApp.get())
+      }
+    }
+  }
+
+  /** Evaluates on the one worker thread and waits; for the receiver and the periodic check. */
+  fun evaluateNow(context: Context) {
+    val app = context.applicationContext
+    executor.submit { evaluate(app) }.get()
+  }
+
+  /** The member's connect switch, from IPNService. */
+  @JvmStatic
+  fun onMemberSwitch(context: Context, on: Boolean) {
+    val app = context.applicationContext
+    executor.execute {
+      try {
+        Libtailscale.trustedMember(dir(app), Host(app), on)
+      } catch (e: Exception) {
+        TSLog.e(TAG, "Recording the connect switch failed: $e")
+      }
+      watch(app)
+    }
+  }
+
+  private fun evaluate(context: Context) {
+    val app = context.applicationContext
+    try {
+      val ipn = App.get()
+      val tunnel =
+          Notifier.state.value == Ipn.State.Running || Notifier.state.value == Ipn.State.Starting
+      val exit = Notifier.prefs.value?.activeExitNodeID != null
+      when (Libtailscale.trustedEvaluate(dir(app), Host(app), tunnel, exit)) {
+        "down" -> pause(app)
+        "up" -> resume(app)
+        // Upstream remembers the exit node it turns off and turns that one on again.
+        "exit-off" -> Client(ipn.applicationScope).setUseExitNode(false) {}
+        "exit-on" -> Client(ipn.applicationScope).setUseExitNode(true) {}
+      }
+    } catch (e: Exception) {
+      TSLog.e(TAG, "Trusted network check failed: $e")
+    }
+    watch(app)
+  }
+
+  /** Evaluates off the main thread, for the control path after a list change. */
+  fun evaluateSoon(context: Context) {
+    val app = context.applicationContext
+    executor.execute { evaluate(app) }
+  }
+
+  /** The router check: the pin of the TLS key at host:port on the current network. */
+  fun pin(context: Context, check: String): String =
+      Host(context.applicationContext).pin(check).ifEmpty {
+        throw IllegalStateException("$check does not answer with TLS on this network")
+      }
+
+  // With the firewall on, only the tunnel stops: the VPN service stays for firewall-only mode.
+  private fun pause(context: Context) {
+    TSLog.d(TAG, "Pausing on a trusted network")
+    if (Firewall.enabled()) {
+      App.get().setWantRunning(false)
+    } else {
+      val intent =
+          Intent(context, IPNService::class.java)
+              .setAction(IPNService.ACTION_STOP_VPN)
+              .putExtra(EXTRA_PAUSE, true)
+      context.startService(intent)
+    }
+  }
+
+  // The same expedited worker the CONNECT_VPN intent uses, so it works from the background.
+  private fun resume(context: Context) {
+    TSLog.d(TAG, "Resuming after leaving a trusted network")
+    val request =
+        OneTimeWorkRequest.Builder(StartVPNWorker::class.java)
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            .build()
+    WorkManager.getInstance(context)
+        .enqueueUniqueWork(RESUME_WORK, ExistingWorkPolicy.REPLACE, request)
+  }
+
+  // Wake-ups only while paused: a network that becomes available, and a periodic check for the
+  // move to mobile data that was already up (no new network then). Registering delivers the
+  // networks already up at once, so it happens once per pause and boot, never on every check.
+  private fun watch(context: Context) {
+    val paused = Libtailscale.trustedPaused(dir(context))
+    val prefs = context.getSharedPreferences("ztnet-trusted", Context.MODE_PRIVATE)
+    val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
+    val watching = prefs.getInt("watching-boot", -1)
+    if (paused == (watching == boot)) return
+    val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    val intent =
+        PendingIntent.getBroadcast(
+            context,
+            0,
+            Intent(context, TrustedNetworkReceiver::class.java),
+            // Mutable: Android adds the network to the intent.
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE,
+        )
+    val work = WorkManager.getInstance(context)
+    if (paused) {
+      val request =
+          NetworkRequest.Builder()
+              .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+              .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+              .build()
+      connectivity.registerNetworkCallback(request, intent)
+      work.enqueueUniquePeriodicWork(
+          PERIODIC_WORK,
+          ExistingPeriodicWorkPolicy.KEEP,
+          PeriodicWorkRequest.Builder(TrustedNetworkWorker::class.java, 15, TimeUnit.MINUTES)
+              .build(),
+      )
+      prefs.edit().putInt("watching-boot", boot).apply()
+    } else {
+      try {
+        connectivity.unregisterNetworkCallback(intent)
+      } catch (_: IllegalArgumentException) {
+        // Not registered.
+      }
+      work.cancelUniqueWork(PERIODIC_WORK)
+      prefs.edit().remove("watching-boot").apply()
+    }
+  }
+
+  private class Host(context: Context) : libtailscale.TrustedHost {
+    private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    private val network: Network? by lazy { underlying() }
+
+    override fun network(): String {
+      val caps = network?.let { connectivity.getNetworkCapabilities(it) } ?: return "none"
+      return if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) "mobile" else "local"
+    }
+
+    // Android gives the Wi-Fi name only with the location permission, which ZTNET does not ask
+    // for: the router check decides on its own.
+    override fun ssid(): String = ""
+
+    // The certificate is not verified on purpose: the pin of its key is the check.
+    override fun pin(check: String): String {
+      val net = network ?: return ""
+      return try {
+        val colon = check.lastIndexOf(':')
+        val host = check.substring(0, colon).removePrefix("[").removeSuffix("]")
+        val port = check.substring(colon + 1).toInt()
+        val address = net.getByName(host)
+        net.socketFactory.createSocket().use { raw ->
+          raw.soTimeout = CHECK_TIMEOUT_MS
+          raw.connect(InetSocketAddress(address, port), CHECK_TIMEOUT_MS)
+          val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(AnyKey), null) }
+          (tls.socketFactory.createSocket(raw, host, port, false) as SSLSocket).use { socket ->
+            socket.startHandshake()
+            val key = socket.session.peerCertificates.first().publicKey.encoded
+            val sum = MessageDigest.getInstance("SHA-256").digest(key)
+            "sha256//" + Base64.encodeToString(sum, Base64.NO_WRAP)
+          }
+        }
+      } catch (e: Exception) {
+        ""
+      }
+    }
+
+    private fun underlying(): Network? {
+      NetworkChangeCallback.cachedDefaultNetwork?.let {
+        return it
+      }
+      @Suppress("DEPRECATION")
+      val networks =
+          connectivity.allNetworks.filter { network ->
+            connectivity.getNetworkCapabilities(network)?.let {
+              it.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+                  it.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            } ?: false
+          }
+      return networks.firstOrNull { network ->
+        connectivity
+            .getNetworkCapabilities(network)
+            ?.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) == false
+      } ?: networks.firstOrNull()
+    }
+  }
+
+  @SuppressLint("CustomX509TrustManager", "TrustAllX509TrustManager")
+  private object AnyKey : X509TrustManager {
+    override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+
+    override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+
+    override fun getAcceptedIssuers(): Array<X509Certificate> = emptyArray()
+  }
+}
+
+/** Woken by Android when a network becomes available while paused. */
+class TrustedNetworkReceiver : BroadcastReceiver() {
+  override fun onReceive(context: Context, intent: Intent?) {
+    val result = goAsync()
+    Thread {
+      try {
+        TrustedNetworks.evaluateNow(context)
+      } finally {
+        result.finish()
+      }
+    }
+        .start()
+  }
+}
+
+/** The periodic check while paused; WorkManager keeps it across reboots. */
+class TrustedNetworkWorker(context: Context, params: WorkerParameters) : Worker(context, params) {
+  override fun doWork(): Result {
+    TrustedNetworks.evaluateNow(applicationContext)
+    return Result.success()
+  }
+}

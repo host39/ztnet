@@ -171,6 +171,11 @@
                 android:value="true" />
         </service>
 
+        <!-- ZTNET trusted networks: wakes the app while paused (#13). -->
+        <receiver
+            android:name="io.github.host39.ztnet.TrustedNetworkReceiver"
+            android:exported="false" />
+
         <!-- ZTNET firewall control path for adb until the screens exist (#33). -->
         <provider
             android:name="io.github.host39.ztnet.FirewallProvider"

@@ -9,9 +9,10 @@ The root builds two Rust apps, `ztnet-mcp` in `apps/mcp` ([docs/mcp.md](mcp.md))
 | `make lint-markdown` | markdownlint on the root Markdown and `.claude/` rules (`.markdownlint.json`, paths in `.markdownlint-cli2.jsonc`) | Node.js (`npx`) |
 | `make lint-shell` | shellcheck on `scripts/` and `hooks/`, and as BusyBox `sh` on `apps/openwrt/files/` | `shellcheck` |
 | `make lint-rust` | rustfmt, Clippy (`-D warnings`) and the `super::` part of `.claude/rules/rust-imports.md` on the Cargo workspace | Rust stable (`rust-toolchain.toml`) |
-| `make test` | `cargo test --workspace`, including the MCP server against a fake API, and `scripts/test-sync-upstream.sh` (the sync script against a throwaway upstream) | Rust stable, git |
+| `make test` | `cargo test --workspace`, including the MCP server against a fake API, `scripts/test-sync-upstream.sh` (the sync script against a throwaway upstream) and `scripts/test-trusted.sh --vectors-only` (the trusted network decisions in `ztnet`) | Rust stable, git, jq |
 | `scripts/test-linux-package.sh <agent.deb> <ztnet-firewalld> [image]` | The `ztnet` package in a clean Debian or Ubuntu container with a stand-in `tailscale` package and hub ([docs/linux.md](linux.md)) | Docker, a Headquarter agent `.deb`, a helper build |
 | `sudo scripts/test-openwrt.sh <ztnet x86_64 apk> <tailscaled> <headscale>` | The OpenWrt package in a booted OpenWrt 25.12 container with a local Headscale, a tailnet device and a LAN device ([docs/openwrt.md](openwrt.md)) | Root, Docker, `/dev/net/tun`, iproute2, a Headscale binary |
+| `sudo scripts/test-trusted.sh` | Pause on trusted networks in `ztnet` with stand-ins and a local TLS server as the router ([docs/trusted-networks.md](trusted-networks.md)) | Root, jq, openssl |
 | `sudo scripts/test-firewall.sh <ztnet-firewalld>` | The firewall helper in a network namespace with stand-in apps, LAN, tailnet and internet ([docs/firewall.md](firewall.md)) | Root, cgroup v2, kernel 5.13 or later, nftables, Python 3 |
 | `make lint` / `make check` | Markdown, shell and Rust lint; `check` adds the tests | All of the above |
 
@@ -23,7 +24,7 @@ GitHub reads workflows only from the root `.github/`, so upstream's `android/.gi
 
 | Workflow | When | What |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | Pull requests, pushes to `main`, manual | `make check`; in `android/`: `go mod tidy` is clean, Go vet and tests of every package but `libtailscale` (upstream's `make go-test` split), and a build of `libtailscale` for `android/arm64` with the runner's Android NDK |
+| `.github/workflows/ci.yml` | Pull requests, pushes to `main`, manual | `make check` and `sudo scripts/test-trusted.sh`; in `android/`: `go mod tidy` is clean, Go vet and tests of every package but `libtailscale` (upstream's `make go-test` split), and a build of `libtailscale` for `android/arm64` with the runner's Android NDK |
 | `.github/workflows/ci.yml`, job Linux package | The same events | Builds the firewall helper for musl and the Headquarter agent `.deb` from the commit in `HEADQUARTER_COMMIT`, and runs `scripts/test-linux-package.sh` on `debian:trixie` and `ubuntu:24.04` (`amd64`) and on `debian:trixie` on an `arm64` runner |
 | `.github/workflows/ci.yml`, job Firewall helper | The same events | Builds `ztnet-firewalld` and runs `scripts/test-firewall.sh` as root on `ubuntu-latest` |
 | `.github/workflows/ci.yml`, job OpenWrt router | The same events | Builds the router binary for every architecture and prints the sizes, runs the MIPS builds under QEMU, builds the `x86_64` package and runs `scripts/test-openwrt.sh` with Headscale 0.29.8 |

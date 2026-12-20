@@ -24,8 +24,8 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 | Configurable DNS, local-LAN reachability on by default | #6 (client DNS controls also assessed in #10) |
 | Copilot reads admin state through MCP | `ztnet-mcp` (#7, [ADR-002](../adr/002-read-only-admin-mcp.md), [docs/mcp.md](../mcp.md)): hosted Tailscale now; Headscale once 0.30 is stable |
 | Copilot writes through MCP | Deferred: a separate permission decision after #7 |
-| Pause on a trusted home network, resume on leaving, keep a manual disconnect | #13 |
-| Reliable, battery-efficient VPN and DNS background handling | #13 (battery and transition checks); #9 and #12 for the clients |
+| Pause on a trusted home network, resume on leaving, keep a manual disconnect | #13 ([ADR-007](../adr/007-pause-on-trusted-networks.md), [trusted-networks.md](../trusted-networks.md)): Android and Linux; or only the exit node off at home (owner, 2026-12-20) |
+| Reliable, battery-efficient VPN and DNS background handling | #13 (wake-ups only while paused; battery and real transitions checked on devices with the owner); #9 and #12 for the clients |
 | Trusted network automation on routers | Out of scope (requirements exclude stationary routers) |
 | Tailscale SSH and file sharing | Out of scope for the minimal client (#6) |
 

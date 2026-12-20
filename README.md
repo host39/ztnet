@@ -23,6 +23,7 @@ ZTNET is a simple private network for a homelab, built as a thin layer over the 
 | `android/` | The official Tailscale Android app, plus our custom changes. A vendored copy, synced by the script below. |
 | `apps/linux/` | The `ztnet` Linux package: one setup step for the network and, optionally, the Headquarter agent ([docs/linux.md](docs/linux.md)), and the firewall helper's service. |
 | `apps/openwrt/` | The `ztnet` OpenWrt package: upstream tailscaled slimmed with upstream's build tags, the `ztnet` command, the procd service and UCI config ([docs/openwrt.md](docs/openwrt.md)). |
+| `spec/trusted/`, `android/libtailscale/trusted/` | Pause on trusted networks: the decision test vectors Linux and Android share, and the Android side's decision in Go ([docs/trusted-networks.md](docs/trusted-networks.md)). |
 | `apps/firewall/` | `ztnet-firewalld`, the per-app firewall helper for Linux, shipped in the `ztnet` package ([docs/firewall.md](docs/firewall.md)). |
 | `spec/firewall/` | The firewall test vectors Linux and Android share. |
 | `android/libtailscale/firewall/`, `android/libtailscale/ztnet_firewall.go`, `android/android/src/main/java/io/github/host39/ztnet/` | The per-app firewall on Android, in the VPN service ([docs/firewall-android.md](docs/firewall-android.md)). New files of ours inside the upstream tree. |
@@ -78,3 +79,14 @@ The per-app firewall runs inside the inherited VPN service ([ADR-003](docs/adr/0
 | `go.mod` | `golang.org/x/net` and `gvisor.dev/gvisor` move from indirect to direct requirements, at the versions Tailscale already uses | The filter parses DNS answers and runs the forwarder's network stack |
 | `android/src/main/java/com/tailscale/ipn/IPNService.kt` | Loads the firewall in `onCreate`, keeps the service for the Always-on and lockdown status, and while the firewall is on keeps only ZTNET out of the VPN | Apps outside the VPN would be outside the firewall; the split tunnelling list means Skip Exit Node instead |
 | `android/src/main/AndroidManifest.xml` | Declares the firewall's control provider, guarded by the `DUMP` permission | An adb control path until the screens exist (#10) |
+
+### Trusted Networks (#13)
+
+On a trusted network the app pauses the tunnel, or only turns the exit node off, and undoes it on leaving ([ADR-007](docs/adr/007-pause-on-trusted-networks.md), [docs/trusted-networks.md](docs/trusted-networks.md)). The code is in new files (`android/libtailscale/trusted/`, `android/libtailscale/ztnet_trusted.go`, `TrustedNetworks.kt` beside the firewall's); upstream files get only these hooks, each marked with a `ZTNET` comment.
+
+| File under `android/` | Change | Reason |
+| --- | --- | --- |
+| `android/src/main/java/com/tailscale/ipn/NetworkChangeCallback.kt` | Tells `TrustedNetworks` when the default network changes | Arriving and leaving are default network changes |
+| `android/src/main/java/com/tailscale/ipn/IPNService.kt` | Reports start and stop requests to `TrustedNetworks`, except its own pause | A stop from the member stays a stop after leaving; a start at home is Connect Anyway |
+| `android/src/main/AndroidManifest.xml` | Declares `TrustedNetworkReceiver` (not exported) | Android wakes the app with it while paused |
+| `android/src/main/java/io/github/host39/ztnet/FirewallProvider.kt` | `trusted`, `set-trusted` and `trusted-pin` methods | The adb control path until the screens exist |

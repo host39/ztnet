@@ -36,6 +36,9 @@ jobs:
       - name: make check
         run: make check
 
+      - name: Trusted networks on Linux (stand-ins, local TLS router)
+        run: sudo bash scripts/test-trusted.sh
+
   android-go:
     name: Go (android/)
     runs-on: ubuntu-latest

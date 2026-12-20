@@ -2,9 +2,10 @@
 # Builds the `ztnet` Linux package (#27, #32): the setup command, the firewall helper with its
 # systemd unit and maintainer scripts, and the Headquarter agent pin. The helper is a compiled
 # binary, so the package is architecture-specific. It depends on the official `tailscale` package
-# and on `nftables`, and suggests `headquarter-agent`, so a plain install adds nothing of
-# Headquarter. File times follow SOURCE_DATE_EPOCH, the time of the current commit by default, so
-# the package rebuilds byte for byte.
+# and on `nftables`, `openssl` and `curl` (trusted networks), installs the NetworkManager hook
+# that pauses on trusted networks, and suggests `headquarter-agent`, so a plain install adds
+# nothing of Headquarter. File times follow SOURCE_DATE_EPOCH, the time of the current commit by
+# default, so the package rebuilds byte for byte.
 #
 #   scripts/linux-deb.sh <version> <amd64|arm64> <ztnet-firewalld> <output> [pin]
 #
@@ -37,6 +38,7 @@ install -D -m 0755 "$ROOT/apps/linux/ztnet" "$tree/usr/bin/ztnet"
 install -D -m 0755 "$helper" "$tree/usr/libexec/ztnet/ztnet-firewalld"
 install -D -m 0644 "$packaging/ztnet-firewalld.service" "$tree/usr/lib/systemd/system/ztnet-firewalld.service"
 install -D -m 0644 "$pin" "$tree/usr/share/ztnet/headquarter-agent.pin"
+install -D -m 0755 "$packaging/90-ztnet-trusted" "$tree/usr/lib/NetworkManager/dispatcher.d/90-ztnet-trusted"
 install -d -m 0755 "$tree/DEBIAN"
 for script in postinst prerm postrm; do
   install -m 0755 "$packaging/$script" "$tree/DEBIAN/$script"
@@ -48,8 +50,7 @@ Version: $version
 Architecture: $arch
 Maintainer: host39 <https://github.com/host39/ztnet/issues>
 Installed-Size: $size
-Depends: tailscale, nftables, iproute2, passwd
-Recommends: curl
+Depends: tailscale, nftables, iproute2, passwd, openssl, curl
 Suggests: headquarter-agent
 Section: net
 Priority: optional
@@ -59,6 +60,7 @@ Description: Private home lab network on the official Tailscale client
  \`ztnet setup\`, and optionally installs and enrolls the Headquarter device
  agent release it names in the same step. Its firewall helper enforces per-app
  rules (Allow Everything, Block Everything, Only These Sites) with nftables.
+ On a trusted home network it pauses the network and resumes it on leaving.
 CONTROL
 chmod 0644 "$tree/DEBIAN/control"
 

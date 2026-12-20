@@ -92,6 +92,13 @@ installed nftables || die "installing ztnet did not bring nftables"
 ! installed headquarter-agent || die "installing ztnet installed the agent"
 check "the package installs beside the tailscale package with nftables and leaves the agent out"
 
+hook=/usr/lib/NetworkManager/dispatcher.d/90-ztnet-trusted
+[[ -x "$hook" ]] || die "the trusted network hook is missing"
+installed openssl || die "installing ztnet did not bring openssl"
+grep -q "Pause On Trusted Networks: on" <<< "$(ztnet trusted)" || die "ztnet trusted does not list"
+"$hook" wlan0 up || die "the trusted network hook failed with no trusted network"
+check "the trusted network hook is installed and runs"
+
 getent group ztnet >/dev/null || die "the ztnet group was not created"
 [[ -f /usr/lib/systemd/system/ztnet-firewalld.service ]] || die "the firewall unit is missing"
 grep -q "Only These Sites" <<< "$(ztnet firewall help)" || die "ztnet firewall does not reach the helper"
@@ -178,4 +185,5 @@ check "a second setup keeps the enrollment"
 apt-get purge -qq --yes ztnet >/dev/null
 ! installed ztnet || die "ztnet is still installed"
 [[ ! -e /usr/libexec/ztnet/ztnet-firewalld && ! -e /etc/ztnet ]] || die "purge left firewall files behind"
+[[ ! -e "$hook" && ! -e /var/lib/ztnet ]] || die "purge left trusted network files behind"
 check "purge removes the firewall helper and its rules"

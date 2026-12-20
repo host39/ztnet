@@ -1,0 +1,23 @@
+{
+  "comment": "Trusted network decisions (#13, ADR-007). current: \"\" no network, \"-\" a network that is not trusted, otherwise the trusted network's name. action: \"\" nothing, \"down\" pause, \"up\" resume.",
+  "cases": [
+    { "name": "a running tunnel pauses on a trusted network", "state": {}, "event": { "kind": "network", "enabled": true, "current": "Home", "running": true }, "expect": { "state": { "paused": "Home" }, "action": "down" } },
+    { "name": "a stopped tunnel is not touched on a trusted network", "state": {}, "event": { "kind": "network", "enabled": true, "current": "Home", "running": false }, "expect": { "state": {}, "action": "" } },
+    { "name": "nothing pauses while the setting is off", "state": {}, "event": { "kind": "network", "enabled": false, "current": "Home", "running": true }, "expect": { "state": {}, "action": "" } },
+    { "name": "an untrusted network changes nothing", "state": {}, "event": { "kind": "network", "enabled": true, "current": "-", "running": true }, "expect": { "state": {}, "action": "" } },
+    { "name": "leaving resumes a paused tunnel", "state": { "paused": "Home" }, "event": { "kind": "network", "enabled": true, "current": "-", "running": false }, "expect": { "state": {}, "action": "up" } },
+    { "name": "no network at all waits", "state": { "paused": "Home" }, "event": { "kind": "network", "enabled": true, "current": "", "running": false }, "expect": { "state": { "paused": "Home" }, "action": "" } },
+    { "name": "another trusted network stays paused", "state": { "paused": "Home" }, "event": { "kind": "network", "enabled": true, "current": "Lab", "running": false }, "expect": { "state": { "paused": "Lab" }, "action": "" } },
+    { "name": "turning the setting off resumes", "state": { "paused": "Home" }, "event": { "kind": "network", "enabled": false, "current": "Home", "running": false }, "expect": { "state": {}, "action": "up" } },
+    { "name": "a tunnel someone started while paused means Connect Anyway", "state": { "paused": "Home" }, "event": { "kind": "network", "enabled": true, "current": "Home", "running": true }, "expect": { "state": { "anyway": "Home" }, "action": "" } },
+    { "name": "Connect Anyway keeps it on there", "state": { "anyway": "Home" }, "event": { "kind": "network", "enabled": true, "current": "Home", "running": true }, "expect": { "state": { "anyway": "Home" }, "action": "" } },
+    { "name": "Connect Anyway survives a moment without a network", "state": { "anyway": "Home" }, "event": { "kind": "network", "enabled": true, "current": "", "running": true }, "expect": { "state": { "anyway": "Home" }, "action": "" } },
+    { "name": "Connect Anyway ends on leaving", "state": { "anyway": "Home" }, "event": { "kind": "network", "enabled": true, "current": "-", "running": true }, "expect": { "state": {}, "action": "" } },
+    { "name": "back home after Connect Anyway ended pauses again", "state": {}, "event": { "kind": "network", "enabled": true, "current": "Home", "running": true }, "expect": { "state": { "paused": "Home" }, "action": "down" } },
+    { "name": "the member's switch on at a trusted network is Connect Anyway", "state": { "paused": "Home" }, "event": { "kind": "on", "enabled": true, "current": "Home", "running": true }, "expect": { "state": { "anyway": "Home" }, "action": "" } },
+    { "name": "the member's switch on elsewhere clears the pause", "state": { "paused": "Home" }, "event": { "kind": "on", "enabled": true, "current": "-", "running": true }, "expect": { "state": {}, "action": "" } },
+    { "name": "the member's switch off stays off after leaving", "state": { "paused": "Home" }, "event": { "kind": "off", "enabled": true, "current": "Home", "running": false }, "expect": { "state": {}, "action": "" } },
+    { "name": "then leaving does not resume", "state": {}, "event": { "kind": "network", "enabled": true, "current": "-", "running": false }, "expect": { "state": {}, "action": "" } },
+    { "name": "the member's switch off ends Connect Anyway", "state": { "anyway": "Home" }, "event": { "kind": "off", "enabled": true, "current": "Home", "running": false }, "expect": { "state": {}, "action": "" } }
+  ]
+}
