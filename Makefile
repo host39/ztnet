@@ -1,7 +1,9 @@
 # Root checks for ZTNET. android/ has its own upstream Makefile for building the app.
 
 MARKDOWNLINT := npx --yes markdownlint-cli2@0.25.0
-SHELL_SCRIPTS := apps/linux/ztnet apps/linux/packaging/postinst apps/linux/packaging/prerm apps/linux/packaging/postrm scripts/linux-deb.sh scripts/test-linux-package.sh scripts/test-firewall.sh scripts/android-emulator.sh scripts/test-android-firewall.sh scripts/sync-upstream.sh scripts/test-sync-upstream.sh scripts/delete-merged-branch hooks/pre-push
+SHELL_SCRIPTS := apps/linux/ztnet apps/linux/packaging/postinst apps/linux/packaging/prerm apps/linux/packaging/postrm scripts/linux-deb.sh scripts/test-linux-package.sh scripts/test-firewall.sh scripts/android-emulator.sh scripts/test-android-firewall.sh scripts/sync-upstream.sh scripts/test-sync-upstream.sh scripts/delete-merged-branch hooks/pre-push scripts/openwrt-tailscaled.sh scripts/openwrt-apk.sh scripts/test-openwrt.sh
+# Run by BusyBox ash on the router.
+OPENWRT_SCRIPTS := apps/openwrt/files/ztnet apps/openwrt/files/ztnet.init apps/openwrt/files/post-install apps/openwrt/files/post-upgrade apps/openwrt/files/pre-deinstall
 
 .PHONY: help lint lint-markdown lint-shell lint-rust test check
 
@@ -15,6 +17,7 @@ lint-markdown: ## markdownlint on the root docs and Claude rules (.markdownlint-
 
 lint-shell: ## shellcheck on the root scripts and hooks
 	shellcheck $(SHELL_SCRIPTS)
+	shellcheck --shell=busybox $(OPENWRT_SCRIPTS)
 
 lint-rust: ## rustfmt, Clippy and the rust-imports rule on the Cargo workspace (apps/)
 	cargo fmt --all --check

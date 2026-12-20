@@ -221,3 +221,41 @@ jobs:
 
       - name: Network namespace test
         run: sudo bash scripts/test-firewall.sh target/release/ztnet-firewalld
+
+  openwrt:
+    name: OpenWrt router
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: android/go.mod
+          cache-dependency-path: android/go.sum
+
+      - name: Build the router binary for each architecture
+        run: |
+          for arch in x86_64 aarch64_cortex-a53 arm_cortex-a7_neon-vfpv4 mipsel_24kc mips_24kc; do
+            bash scripts/openwrt-tailscaled.sh "$arch" "dist/tailscaled-$arch"
+          done
+
+      - name: MIPS builds start under QEMU
+        run: |
+          sudo apt-get install --yes --no-install-recommends qemu-user-static
+          qemu-mipsel-static dist/tailscaled-mipsel_24kc --version
+          qemu-mips-static dist/tailscaled-mips_24kc --version
+
+      - name: Build the x86_64 package
+        run: bash scripts/openwrt-apk.sh 0.0.0 x86_64 dist/tailscaled-x86_64 dist
+
+      - name: Build Headscale
+        env:
+          CGO_ENABLED: "0"
+          GOBIN: ${{ runner.temp }}/bin
+        run: go install github.com/juanfont/headscale/cmd/headscale@v0.29.8
+
+      - name: End-to-end test in an OpenWrt container
+        run: sudo bash scripts/test-openwrt.sh dist/ztnet_0.0.0_x86_64.apk dist/tailscaled-x86_64 "$RUNNER_TEMP/bin/headscale"

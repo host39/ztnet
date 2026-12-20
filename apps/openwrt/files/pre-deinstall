@@ -1,0 +1,10 @@
+#!/bin/sh
+# Takes the router off the network and removes the fw4 zone and the dnsmasq rule. The config and
+# the node key in /etc/ztnet stay, so `ztnet setup` after a reinstall needs no new approval.
+[ -s "${IPKG_INSTROOT}/lib/functions.sh" ] || exit 0
+[ -n "${IPKG_INSTROOT}" ] || /usr/sbin/ztnet off || true
+# shellcheck disable=SC1091 # OpenWrt's own helpers
+. "${IPKG_INSTROOT}/lib/functions.sh"
+export root="${IPKG_INSTROOT}"
+export pkgname=ztnet
+default_prerm
