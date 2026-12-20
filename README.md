@@ -82,7 +82,7 @@ The per-app firewall runs inside the inherited VPN service ([ADR-003](docs/adr/0
 
 ### Trusted Networks (#13)
 
-On a trusted network the app pauses the tunnel, or only turns the exit node off, and undoes it on leaving ([ADR-007](docs/adr/007-pause-on-trusted-networks.md), [docs/trusted-networks.md](docs/trusted-networks.md)). The code is in new files (`android/libtailscale/trusted/`, `android/libtailscale/ztnet_trusted.go`, `TrustedNetworks.kt` beside the firewall's); upstream files get only these hooks, each marked with a `ZTNET` comment.
+On a trusted network the app pauses the tunnel, or only turns the exit node off, and undoes it on leaving ([ADR-008](docs/adr/008-pause-on-trusted-networks.md), [docs/trusted-networks.md](docs/trusted-networks.md)). The code is in new files (`android/libtailscale/trusted/`, `android/libtailscale/ztnet_trusted.go`, `TrustedNetworks.kt` beside the firewall's); upstream files get only these hooks, each marked with a `ZTNET` comment.
 
 | File under `android/` | Change | Reason |
 | --- | --- | --- |

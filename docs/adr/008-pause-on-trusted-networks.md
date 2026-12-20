@@ -1,4 +1,4 @@
-# ADR-007: Pause on Trusted Networks
+# ADR-008: Pause on Trusted Networks
 
 ## Status
 

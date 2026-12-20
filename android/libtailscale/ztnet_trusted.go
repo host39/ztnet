@@ -1,7 +1,7 @@
 // Copyright (c) ZTNET contributors
 // SPDX-License-Identifier: BSD-3-Clause
 
-// ZTNET: pause on trusted networks (#13, ADR-007). The decision and the saved
+// ZTNET: pause on trusted networks (#13, ADR-008). The decision and the saved
 // state are in package trusted; Kotlin (io.github.host39.ztnet) reports the
 // network, runs the router check and starts or stops the tunnel.
 

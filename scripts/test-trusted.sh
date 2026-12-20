@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Checks Pause On Trusted Networks on Linux (#13, ADR-007).
+# Checks Pause On Trusted Networks on Linux (#13, ADR-008).
 #
 # - `ztnet trusted step` makes the decisions in spec/trusted/vectors.json, which the Android
 #   code (android/libtailscale/trusted) checks too;

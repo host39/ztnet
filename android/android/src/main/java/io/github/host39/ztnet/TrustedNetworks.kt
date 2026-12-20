@@ -43,7 +43,7 @@ import javax.net.ssl.X509TrustManager
 import libtailscale.Libtailscale
 
 /**
- * Pause On Trusted Networks (#13, ADR-007): pauses a running tunnel on a trusted network and
+ * Pause On Trusted Networks (#13, ADR-008): pauses a running tunnel on a trusted network and
  * resumes it on leaving, or with "home": "exit" only turns the exit node off there. The decision
  * and the saved state are in Go (`libtailscale/trusted`); this object reports the network, runs the
  * router check and starts or stops the tunnel.

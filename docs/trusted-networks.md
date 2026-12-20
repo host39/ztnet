@@ -1,6 +1,6 @@
 # Trusted Networks
 
-On a trusted home network that already reaches the lab, ZTNET pauses the tunnel and resumes it on leaving (#13). Or, with Exit Node Off, it keeps the tunnel and only turns the exit node off at home, so the exit node is used away from home only. Why it works this way: [ADR-007](adr/007-pause-on-trusted-networks.md). The screens (Trusted Networks, Paused At Home, Add Trusted Network) come with the clients (#9, #12) and follow the design in #17; until then Linux has the `ztnet` command and Android an adb control path.
+On a trusted home network that already reaches the lab, ZTNET pauses the tunnel and resumes it on leaving (#13). Or, with Exit Node Off, it keeps the tunnel and only turns the exit node off at home, so the exit node is used away from home only. Why it works this way: [ADR-008](adr/008-pause-on-trusted-networks.md). The screens (Trusted Networks, Paused At Home, Add Trusted Network) come with the clients (#9, #12) and follow the design in #17; until then Linux has the `ztnet` command and Android an adb control path.
 
 ## How a Network Is Trusted
 

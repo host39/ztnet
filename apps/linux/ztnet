@@ -4,7 +4,7 @@
 # this package names, writes its config and enrolls it. Secrets come from files or standard
 # input, never from arguments, so they stay out of shell history and process lists.
 # `ztnet firewall` hands over to the firewall helper (#32, ADR-003). `ztnet trusted` pauses the
-# network on trusted networks (#13, ADR-007); NetworkManager runs `ztnet trusted check`.
+# network on trusted networks (#13, ADR-008); NetworkManager runs `ztnet trusted check`.
 set -euo pipefail
 
 PIN=/usr/share/ztnet/headquarter-agent.pin

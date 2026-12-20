@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: BSD-3-Clause
 
 // Package trusted pauses the tunnel on a trusted network and resumes it on
-// leaving (#13, ADR-007). It holds the decision, the member's list and the
+// leaving (#13, ADR-008). It holds the decision, the member's list and the
 // saved state; the platform reports the network and runs the router check.
 // The Linux `ztnet` command makes the same decisions from the shared vectors
 // in spec/trusted/vectors.json.
