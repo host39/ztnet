@@ -2,15 +2,18 @@
 // SPDX-License-Identifier: BSD-3-Clause
 package io.github.host39.ztnet
 
+import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
+import android.net.wifi.WifiManager
 import android.provider.Settings
 import android.util.Base64
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -41,6 +44,7 @@ import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509TrustManager
 import libtailscale.Libtailscale
+import org.json.JSONObject
 
 /**
  * Pause On Trusted Networks (#13, ADR-008): pauses a running tunnel on a trusted network and
@@ -123,6 +127,9 @@ object TrustedNetworks {
     executor.execute { evaluate(app) }
   }
 
+  /** The current network's Wi-Fi name and default router check, as JSON. */
+  fun here(context: Context): String = Host(context.applicationContext).here()
+
   /** The router check: the pin of the TLS key at host:port on the current network. */
   fun pin(context: Context, check: String): String =
       Host(context.applicationContext).pin(check).ifEmpty {
@@ -198,8 +205,9 @@ object TrustedNetworks {
     }
   }
 
-  private class Host(context: Context) : libtailscale.TrustedHost {
+  private class Host(private val context: Context) : libtailscale.TrustedHost {
     private val connectivity = context.getSystemService(ConnectivityManager::class.java)
+    private val wifi = context.getSystemService(WifiManager::class.java)
     private val network: Network? by lazy { underlying() }
 
     override fun network(): String {
@@ -207,9 +215,36 @@ object TrustedNetworks {
       return if (caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)) "mobile" else "local"
     }
 
-    // Android gives the Wi-Fi name only with the location permission, which ZTNET does not ask
-    // for: the router check decides on its own.
-    override fun ssid(): String = ""
+    // Android gives the Wi-Fi name only with the location permission (in the background: Allow
+    // All The Time) and location turned on; without it the router check decides on its own.
+    override fun ssid(): String {
+      val caps = network?.let { connectivity.getNetworkCapabilities(it) } ?: return ""
+      if (!caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)) return ""
+      if (
+          context.checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) !=
+              PackageManager.PERMISSION_GRANTED
+      ) {
+        return ""
+      }
+      @Suppress("DEPRECATION") val ssid = wifi.connectionInfo?.ssid ?: return ""
+      return if (ssid == WifiManager.UNKNOWN_SSID) "" else ssid.removeSurrounding("\"")
+    }
+
+    /** The current network for the Add Trusted Network pop-up: its Wi-Fi name and gateway. */
+    fun here(): String {
+      val gateway =
+          network
+              ?.let { connectivity.getLinkProperties(it) }
+              ?.routes
+              ?.firstOrNull { it.isDefaultRoute && it.gateway != null }
+              ?.gateway
+              ?.hostAddress
+      return JSONObject()
+          .put("network", network())
+          .put("ssid", ssid())
+          .put("check", gateway?.let { if (it.contains(':')) "[$it]:443" else "$it:443" } ?: "")
+          .toString()
+    }
 
     // The certificate is not verified on purpose: the pin of its key is the check.
     override fun pin(check: String): String {

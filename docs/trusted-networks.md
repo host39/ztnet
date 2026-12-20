@@ -37,14 +37,17 @@ The list and the state live in `/var/lib/ztnet`. A plain `tailscale up` while pa
 
 ## Android
 
-The app notices network changes through upstream's network callback while it runs. While paused it may be stopped, so Android wakes it when a network becomes available, and a check every 15 minutes catches a move to mobile data that was already connected. Neither exists while not paused. ZTNET does not ask for the location permission, so it does not read the Wi-Fi name: the router check decides.
+The app notices network changes through upstream's network callback while it runs. While paused it may be stopped, so Android wakes it when a network becomes available, and a check every 15 minutes catches a move to mobile data that was already connected. Neither exists while not paused. It reads the Wi-Fi name with the location permission (Allow All The Time, because checks run in the background) and location turned on; without it, the router check decides alone. The screens will ask for it; until then grant it with adb.
 
 Until the screens exist, `adb shell content call` reaches the same control path as the firewall ([firewall-android.md](firewall-android.md)):
 
 ```sh
 pkg=io.github.host39.ztnet
+adb shell pm grant $pkg android.permission.ACCESS_FINE_LOCATION
+adb shell pm grant $pkg android.permission.ACCESS_BACKGROUND_LOCATION
+adb shell content call --uri content://$pkg.firewall --method trusted-here    # {"network","ssid","check"}
 adb shell content call --uri content://$pkg.firewall --method trusted-pin --arg 192.168.1.1:443
-adb shell "content call --uri content://$pkg.firewall --method set-trusted --arg '{\"enabled\":true,\"home\":\"pause\",\"networks\":[{\"name\":\"Home\",\"check\":\"192.168.1.1:443\",\"pin\":\"sha256//...\"}]}'"
+adb shell "content call --uri content://$pkg.firewall --method set-trusted --arg '{\"enabled\":true,\"home\":\"pause\",\"networks\":[{\"name\":\"Home\",\"ssid\":\"Lab39\",\"check\":\"192.168.1.1:443\",\"pin\":\"sha256//...\"}]}'"
 adb shell content call --uri content://$pkg.firewall --method trusted
 ```
 

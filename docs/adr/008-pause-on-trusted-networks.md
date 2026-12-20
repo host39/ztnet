@@ -45,7 +45,7 @@ One setting, `home`, chooses what happens on a trusted network:
 A trusted network is a name, an optional Wi-Fi name and a router check: an HTTPS server on that network (the gateway's port 443 by default) and the SHA-256 pin of its TLS public key, in curl's `sha256//<base64>` form. The pin is taken when the member adds the network and shown in the pop-up. On every network change the device connects to that host and port over the underlying network (never through the tunnel) and compares the key. The certificate itself is not verified: self-signed router certificates are the normal case, and the pin is the check.
 
 - A network that copies the Wi-Fi name, or answers on the gateway's address with another key, is not trusted.
-- The Wi-Fi name narrows the match where the device can read it. Android gives the name only with the location permission, which ZTNET does not ask for, so on Android the router check decides on its own; Linux reads it from NetworkManager.
+- The Wi-Fi name narrows the match. Linux reads it from NetworkManager. Android gives it only with the location permission and location turned on, and in the background only with Allow All The Time, so ZTNET declares `ACCESS_FINE_LOCATION` and `ACCESS_BACKGROUND_LOCATION` (owner, 2026-12-20: asking for location to read the Wi-Fi name is fine). The screens (#12) ask for it when the member adds a trusted network; until then `adb shell pm grant` gives it. Without the permission the router check decides on its own.
 - Mobile data is never trusted. A router check costs one TLS handshake, and only after a network change while the tunnel runs or is paused.
 - The router needs HTTPS. OpenWrt with LuCI over HTTPS has it; any other HTTPS server on the home network works as the check too.
 
@@ -56,7 +56,7 @@ A trusted network is a name, an optional Wi-Fi name and a router check: an HTTPS
 - **Noticing a change:** while the app runs, upstream's network callback reports default network changes. While paused, the app may be stopped, so a network request with a PendingIntent wakes it when a network becomes available, and a periodic check every 15 minutes (WorkManager, which also survives a reboot) catches a move to mobile data that was already up. Both exist only while paused. No polling otherwise.
 - **The member's switch:** IPNService reports its start and stop requests, except ZTNET's own pause.
 - **Exit node off:** upstream's `Client.setUseExitNode`, from the app's own scope.
-- **Control path until the screens exist:** `trusted`, `set-trusted` and `trusted-pin` on the existing adb-only provider.
+- **Control path until the screens exist:** `trusted`, `set-trusted`, `trusted-here` and `trusted-pin` on the existing adb-only provider.
 
 ### Linux
 
@@ -77,7 +77,7 @@ A trusted network is a name, an optional Wi-Fi name and a router check: an HTTPS
 
 - The same tested decision on both platforms; Connect Anyway and a manual disconnect behave as the design says.
 - The exit node can be used only away from home, with the lab reachable everywhere.
-- No location permission on Android, no daemon on Linux, wake-ups only while paused.
+- No daemon on Linux, wake-ups only while paused on Android.
 
 ### Negative
 
@@ -89,6 +89,6 @@ A trusted network is a name, an optional Wi-Fi name and a router check: an HTTPS
 
 - The router check must pass; a Wi-Fi name alone is never trusted (#17 open question).
 - The default check is the gateway's port 443.
-- Android does not read the Wi-Fi name.
+- Android asks for location to read the Wi-Fi name (owner confirmed), and still works without it.
 - Pause On Trusted Networks is on by default; the list starts empty; at home the tunnel pauses (`home` is `pause`) until the member picks Exit Node Off.
 - The periodic check while paused runs every 15 minutes, WorkManager's minimum.
