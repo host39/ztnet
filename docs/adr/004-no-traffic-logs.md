@@ -26,6 +26,6 @@ The requirements end with "an administrator can tell the difference between priv
 
 - An administrator cannot confirm from ZTNET that a router's chosen interface really leaves through the exit. #15 proves routing with its own test on the router instead.
 
-### Follow-Ups
+### Other Programs' Logs
 
-- System logs that the bundled Headquarter agent collects (the journal on Linux, `logread` on OpenWrt) can carry per-connection lines written by other programs, such as `tailscaled` connection messages or fw4 rules with logging turned on. Headquarter ADR-014 lists this as an open item.
+- The rule is that ZTNET never builds or turns on traffic logging itself. System logs that the bundled Headquarter agent collects (the journal on Linux, `logread` on OpenWrt) stay as they are, even when another program such as `tailscaled` writes a line about a connection there; the owner confirmed on 2026-12-20 that those lines are not filtered.
