@@ -10,6 +10,7 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 - [ADR-004](../adr/004-no-traffic-logs.md) records the owner's decision of 2026-12-20: neither ZTNET nor Headquarter collects network traffic logs anywhere (no per-connection, flow or traffic logs from routers or devices). The validation scenario about telling private from exit traffic is dropped (#22 closed as not planned).
 - [ADR-005](../adr/005-openwrt-router-component.md) settles the router component (#15), with the owner's answers of 2026-12-20: size comes first, 16 MB flash routers are the target and 8 MB routers are not supported for now; tailnet names may reach the LAN up to 15 minutes late rather than carry upstream's 3 MiB resolver, with Headquarter able to trigger a refresh (#28). Log upload and network flow logs are compiled out of the router binary.
 - [ADR-006](../adr/006-connectivity-access-dns-exit.md) settles #6: upstream clients and the control server already provide connectivity, access controls, exit permissions and DNS, so ZTNET adds a reference policy with its own tests (`spec/policy/policy.hujson`), a real-device test of it, and LAN access on by default while an exit node is in use. SSH and file sharing stay off.
+- [ADR-007](../adr/007-provider-exits.md) records the provider research (#14), proposed: no provider code in ZTNET; Mullvad through hosted Tailscale's add-on, everything else through a provider exit node.
 - ADR-001 also settles administration: ZTNET builds no admin UI and no admin phone client. Administrators use hosted Tailscale's console or Headscale's own tools (#8), and Copilot uses MCP (#7).
 
 ## Member and Administrator Journeys
@@ -40,8 +41,8 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 | Firewall on desktop | #10 and #32 on Linux. Windows (#34) parked for later, macOS (#35) parked, probably never (ADR-003) |
 | Firewall enforced by ZTNET with no manual UFW, nftables, iptables, pf or Windows Firewall setup; no lockout; rules kept across reboot | ADR-003 (#31), then #32 and #33 |
 | Firewall on the router | Out of scope (ADR-003): no per-device router firewall; #15 uses fw4 only for its own interface |
-| Mullvad and ProtonVPN as virtual exits that keep tailnet routes | #14 (feasibility decision before any build) |
-| Fastest server or country selection | #14, only if an integration proves viable |
+| Mullvad and ProtonVPN as virtual exits that keep tailnet routes | [ADR-007](../adr/007-provider-exits.md) (#14): Mullvad on hosted Tailscale through its add-on and upstream's picker (the only virtual exit today); otherwise a provider exit node in the lab, recipe is a follow-up; Headscale virtual exits wait for juanfont/headscale#1545 |
+| Fastest server or country selection | ADR-007: upstream's Mullvad country and city picker and exit node suggestion; proton-pack's country or fastest peer and rotation, one exit node per country |
 | IVPN | Out of scope (mentioned, not committed) |
 
 ## Router Experience and Scope
@@ -50,7 +51,7 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 | --- | --- |
 | Small OpenWrt router joins, advertises local routes, reaches private services | #15: `ztnet` OpenWrt package ([docs/openwrt.md](../openwrt.md)), tested end to end in an OpenWrt container with Headscale |
 | Measure real flash and RAM budgets | #15: measured from the builds and in a container (ADR-005); real router hardware still open |
-| Chosen interface uses an outbound exit without diverting private traffic | Not built (ADR-005): upstream's exit mode moves the whole router; OpenWrt's WireGuard and `pbr` cover one interface; providers in #14 |
+| Chosen interface uses an outbound exit without diverting private traffic | Not built (ADR-005): upstream's exit mode moves the whole router; OpenWrt's WireGuard and `pbr` cover one interface; for providers, proton-pack's OpenWrt package or a Mullvad WireGuard config (ADR-007) |
 | Router as an exit itself | Deferred (ADR-005): left out of the router binary |
 | Shared device component with Headquarter | #3 (decided, host39/headquarter ADR-006); bundle on Linux #27, on OpenWrt #28; network status in Headquarter host39/headquarter#105 |
 | System logs, not only application logs, from the bundled Headquarter agent | #27, #28 |
