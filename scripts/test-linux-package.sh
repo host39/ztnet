@@ -56,7 +56,7 @@ installed() {
 apt-get update -qq
 apt-get install -qq --yes --no-install-recommends python3 openssl >/dev/null
 
-# A stand-in `tailscale` package: `tailscale up` records its arguments and the auth key it was
+# A stand-in `tailscale` package: each call records its arguments, `tailscale up` the auth key it was
 # given, and a `tailscaled` exists, as with the official package.
 mkdir -p stub/DEBIAN stub/usr/bin stub/usr/sbin
 cat > stub/DEBIAN/control <<'CONTROL'
@@ -68,7 +68,7 @@ Description: Stand-in for the official tailscale package
 CONTROL
 cat > stub/usr/bin/tailscale <<'STUB'
 #!/bin/sh
-printf '%s\n' "$*" > /tmp/tailscale-args
+printf '%s\n' "$*" >> /tmp/tailscale-args
 for argument in "$@"; do
   case "$argument" in --auth-key=file:*) cat "${argument#--auth-key=file:}" > /tmp/tailscale-key ;; esac
 done
@@ -117,9 +117,11 @@ ztnet setup --login-server https://headscale.example.lan --auth-key-file - < aut
 grep -qx "up --auth-key=file:/tmp/[^ ]*/auth-key --login-server=https://headscale.example.lan" \
   /tmp/tailscale-args || die "unexpected tailscale arguments: $(cat /tmp/tailscale-args)"
 grep -qx tskey-auth-test /tmp/tailscale-key || die "tailscale did not get the auth key"
+grep -qx "set --exit-node-allow-lan-access=true" /tmp/tailscale-args ||
+  die "setup left LAN access off: $(cat /tmp/tailscale-args)"
 ! installed headquarter-agent || die "setup without --hub installed the agent"
 [[ ! -e /etc/headquarter-agent ]] || die "setup without --hub wrote agent config"
-check "setup without --hub joins the network and installs nothing of Headquarter"
+check "setup without --hub joins the network with LAN access on and installs nothing of Headquarter"
 
 if ztnet setup --auth-key-file - --hub 127.0.0.1:1 < auth-key 2>error; then
   die "setup accepted --hub without a token"

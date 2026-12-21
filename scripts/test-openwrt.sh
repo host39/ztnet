@@ -183,7 +183,12 @@ docker exec "$run-net" ping -c 2 -W 2 192.168.50.10 > /dev/null || fail "tailnet
 docker exec "$run-net" ping -c 2 -W 2 100.64.0.1 > /dev/null 2>&1 && fail "the router answers the tailnet"
 docker exec "$run-lan" ping -c 2 -W 2 172.30.0.2 > /dev/null || fail "LAN to the internet side (normal routing)"
 r 'ztnet apply > /dev/null 2>&1' || fail "ztnet apply"
-answer=$(docker exec "$run-lan" nslookup peer.tailnet.example 2>&1 || true)
+# `ztnet apply` returns while procd still restarts dnsmasq, which refuses queries until it is up.
+for _ in $(seq 20); do
+  answer=$(docker exec "$run-lan" nslookup peer.tailnet.example 2>&1 || true)
+  grep -q "100.64.0.2" <<< "$answer" && break
+  sleep 1
+done
 grep -q "100.64.0.2" <<< "$answer" || fail "LAN device cannot resolve the tailnet name: $answer"
 docker exec "$run-lan" nslookup unknown.tailnet.example > /dev/null 2>&1 &&
   fail "an unknown tailnet name resolved"

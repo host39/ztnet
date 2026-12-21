@@ -9,6 +9,8 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 - [ADR-003](../adr/003-firewall-enforcement.md) settles the firewall (#31), with the owner's answers of 2026-12-19: per-app modes only (Allow Everything, Block Everything, Only These Sites), no device-wide mode; blocking stays on when the firewall helper crashes; Linux and Android only, Windows parked for later and macOS parked, probably never (no paid Apple Developer account); the router stays simple and uses its built-in firewall (fw4) where needed, with no per-device router firewall; on Linux ZTNET writes nftables rules directly instead of UFW or firewalld.
 - [ADR-004](../adr/004-no-traffic-logs.md) records the owner's decision of 2026-12-20: neither ZTNET nor Headquarter collects network traffic logs anywhere (no per-connection, flow or traffic logs from routers or devices). The validation scenario about telling private from exit traffic is dropped (#22 closed as not planned).
 - [ADR-005](../adr/005-openwrt-router-component.md) settles the router component (#15), with the owner's answers of 2026-12-20: size comes first, 16 MB flash routers are the target and 8 MB routers are not supported for now; tailnet names may reach the LAN up to 15 minutes late rather than carry upstream's 3 MiB resolver, with Headquarter able to trigger a refresh (#28). Log upload and network flow logs are compiled out of the router binary.
+- [ADR-006](../adr/006-connectivity-access-dns-exit.md) settles #6: upstream clients and the control server already provide connectivity, access controls, exit permissions and DNS, so ZTNET adds a reference policy with its own tests (`spec/policy/policy.hujson`), a real-device test of it, and LAN access on by default while an exit node is in use. SSH and file sharing stay off.
+- [ADR-007](../adr/007-provider-exits.md) settles the provider exits (#14), with the owner's decision of 2026-12-20: ProtonVPN through a proton-pack container in the lab that is also a tailnet exit node, mostly configuration; Mullvad out of scope for now; client-side provider exits not chosen; a desktop with Proton's own app or CLI recorded as optional.
 - ADR-001 also settles administration: ZTNET builds no admin UI and no admin phone client. Administrators use hosted Tailscale's console or Headscale's own tools (#8), and Copilot uses MCP (#7).
 
 ## Member and Administrator Journeys
@@ -20,14 +22,14 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 | Ordinary users never see the rest of the topology or other devices | #9, #12 acceptance criteria; #8 for the admin side |
 | Hosted Tailscale and Headscale both supported | ADR-001 (Headscale from 0.29 stable); verified per client in #9 and #12 |
 | Administrator issues invites, approves devices, controls access and exit permissions | #8 (Headscale web UI evaluation), hosted Tailscale console; no ZTNET admin UI (ADR-001) |
-| Device-to-device reachability, access controls, exit use/advertise permissions | #6 |
-| Configurable DNS, local-LAN reachability on by default | #6 (client DNS controls also assessed in #10) |
+| Device-to-device reachability, access controls, exit use/advertise permissions | #6: upstream and the control server ([ADR-006](../adr/006-connectivity-access-dns-exit.md)); reference policy and roles in [access.md](../access.md), checked by `scripts/test-policy.sh` |
+| Configurable DNS, local-LAN reachability on by default | #6: DNS on the server ([access.md](../access.md)); LAN access through an exit on by default on Android and Linux. Client DNS controls also assessed in #10 |
 | Copilot reads admin state through MCP | `ztnet-mcp` (#7, [ADR-002](../adr/002-read-only-admin-mcp.md), [docs/mcp.md](../mcp.md)): hosted Tailscale now; Headscale once 0.30 is stable |
 | Copilot writes through MCP | Deferred: a separate permission decision after #7 |
 | Pause on a trusted home network, resume on leaving, keep a manual disconnect | #13 ([ADR-008](../adr/008-pause-on-trusted-networks.md), [trusted-networks.md](../trusted-networks.md)): Android and Linux; or only the exit node off at home (owner, 2026-12-20) |
 | Reliable, battery-efficient VPN and DNS background handling | #13 (wake-ups only while paused; battery and real transitions checked on devices with the owner); #9 and #12 for the clients |
 | Trusted network automation on routers | Out of scope (requirements exclude stationary routers) |
-| Tailscale SSH and file sharing | Out of scope for the minimal client (#6) |
+| Tailscale SSH and file sharing | Out of scope for the minimal client (#6): no `ssh` rules in the reference policy, file sharing turned off on the server ([access.md](../access.md)) |
 
 ## Optional Controls
 
@@ -39,8 +41,8 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 | Firewall on desktop | #10 and #32 on Linux. Windows (#34) parked for later, macOS (#35) parked, probably never (ADR-003) |
 | Firewall enforced by ZTNET with no manual UFW, nftables, iptables, pf or Windows Firewall setup; no lockout; rules kept across reboot | ADR-003 (#31), then #32 and #33 |
 | Firewall on the router | Out of scope (ADR-003): no per-device router firewall; #15 uses fw4 only for its own interface |
-| Mullvad and ProtonVPN as virtual exits that keep tailnet routes | #14 (feasibility decision before any build) |
-| Fastest server or country selection | #14, only if an integration proves viable |
+| Mullvad and ProtonVPN as virtual exits that keep tailnet routes | ADR-007: ProtonVPN through a lab exit node (an enrolled device, not a virtual exit), recipe in a follow-up issue; Mullvad out of scope for now; virtual exits on Headscale wait for juanfont/headscale#1545 |
+| Fastest server or country selection | ADR-007: proton-pack picks the fastest server and can rotate it; one exit node per country |
 | IVPN | Out of scope (mentioned, not committed) |
 
 ## Router Experience and Scope
@@ -49,7 +51,7 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 | --- | --- |
 | Small OpenWrt router joins, advertises local routes, reaches private services | #15: `ztnet` OpenWrt package ([docs/openwrt.md](../openwrt.md)), tested end to end in an OpenWrt container with Headscale |
 | Measure real flash and RAM budgets | #15: measured from the builds and in a container (ADR-005); real router hardware still open |
-| Chosen interface uses an outbound exit without diverting private traffic | Not built (ADR-005): upstream's exit mode moves the whole router; OpenWrt's WireGuard and `pbr` cover one interface; providers in #14 |
+| Chosen interface uses an outbound exit without diverting private traffic | Not built (ADR-005): upstream's exit mode moves the whole router; OpenWrt's WireGuard and `pbr` cover one interface; for ProtonVPN, proton-pack's OpenWrt package on one interface through a netifd rule (ADR-007) |
 | Router as an exit itself | Deferred (ADR-005): left out of the router binary |
 | Shared device component with Headquarter | #3 (decided, host39/headquarter ADR-006); bundle on Linux #27, on OpenWrt #28; network status in Headquarter host39/headquarter#105 |
 | System logs, not only application logs, from the bundled Headquarter agent | #27, #28 |
@@ -62,7 +64,7 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 | --- | --- |
 | Invited phone reaches a private lab service away from home | #9, #6 |
 | Saves power on the trusted home network and reconnects on leaving | #13 |
-| Restricted member cannot reach unauthorized devices | #6 acceptance criteria |
+| Restricted member cannot reach unauthorized devices | #6: `scripts/test-policy.sh` in CI, on Headscale with real devices |
 | Small router keeps its main workload | #15 acceptance criteria |
 | Administrator tells private traffic from internet exit traffic | Dropped by decision ([ADR-004](../adr/004-no-traffic-logs.md)): no traffic logs are collected; #22 closed as not planned |
 

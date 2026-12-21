@@ -40,7 +40,7 @@ Secrets are never arguments, so they stay out of shell history and process lists
 
 Setup runs these steps, stopping at the first failure:
 
-1. **Network.** `tailscale up --auth-key=file:<path> [--login-server=<url>]`, so the key never appears in `tailscale`'s arguments either. The network comes first because the hub may be reachable only over it.
+1. **Network.** `tailscale up --auth-key=file:<path> [--login-server=<url>]`, so the key never appears in `tailscale`'s arguments either, then `tailscale set --exit-node-allow-lan-access=true`, so the LAN stays reachable while an exit node is in use ([docs/access.md](access.md)). The network comes first because the hub may be reachable only over it.
 2. **Agent package**, only with `--hub`. It downloads `headquarter-agent_<version>_<arch>.deb` of the pinned release from Headquarter's GitHub release (or takes `--agent-package`), checks its SHA-256 against the pin for this machine's architecture and installs it with `apt-get`, which brings its dependencies.
 3. **Agent config.** Writes `/etc/headquarter-agent/config.json` with the hub (`0640 root:headquarter-agent`), or keeps an existing one.
 4. **Enrollment.** Runs `headquarter-agent enroll` as the agent's own user with the token on standard input, so the device key and state belong to the agent. An agent that is already enrolled is left as it is.

@@ -1,0 +1,53 @@
+// ZTNET reference access policy (#6, ADR-006). Paste it into the hosted Tailscale admin console
+// (Access controls) or point Headscale at it (`policy.path`), then replace the example addresses
+// and ports with your own. scripts/test-policy.sh checks every rule below against Headscale.
+{
+  // Who holds which role. A device belongs to the person who signed it in.
+  "groups": {
+    "group:admins": ["admin@example.com"],
+    "group:members": ["member@example.com"],
+    "group:restricted": ["guest@example.com"],
+  },
+
+  // Lab services and exit nodes are tagged devices that only admins may set up.
+  "tagOwners": {
+    "tag:lab": ["group:admins"],
+    "tag:exit": ["group:admins"],
+  },
+
+  "acls": [
+    // Admins reach every device and may use any exit node.
+    {"action": "accept", "src": ["group:admins"], "dst": ["*:*"]},
+    // Members reach their own devices and the lab services, and may use exit nodes.
+    {
+      "action": "accept",
+      "src": ["group:members"],
+      "dst": ["autogroup:self:*", "tag:lab:*", "autogroup:internet:*"],
+    },
+    // Restricted members reach one lab service and nothing else, and may not use an exit node.
+    {"action": "accept", "src": ["group:restricted"], "dst": ["tag:lab:443"]},
+  ],
+
+  // Only a tagged exit device may offer itself as an exit; its offer is approved on joining.
+  "autoApprovers": {
+    "exitNode": ["tag:exit"],
+  },
+
+  // Checked by the server on every save: a policy edit that breaks one of these is refused.
+  "tests": [
+    {
+      "src": "admin@example.com",
+      "accept": ["tag:lab:443", "tag:lab:8080", "member@example.com:22", "guest@example.com:22"],
+    },
+    {
+      "src": "member@example.com",
+      "accept": ["tag:lab:443", "tag:lab:8080"],
+      "deny": ["admin@example.com:22", "guest@example.com:22", "tag:exit:22"],
+    },
+    {
+      "src": "guest@example.com",
+      "accept": ["tag:lab:443"],
+      "deny": ["tag:lab:8080", "member@example.com:22", "admin@example.com:22", "tag:exit:22"],
+    },
+  ],
+}
