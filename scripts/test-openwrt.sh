@@ -9,7 +9,15 @@
 # upgrade keeps the config, `ztnet off` removes the fw4 zone and the names, and removal leaves the
 # node key.
 #
-#   sudo scripts/test-openwrt.sh <ztnet_<version>_x86_64.apk> <tailscaled for x86_64> <headscale>
+# With a Headquarter agent package (#28), `ztnet setup --hub` is checked too: it needs a token and
+# a pinned release, refuses a package that does not match the pin and a router without the RAM or flash, then installs the agent,
+# points it at a stand-in hub (scripts/test-linux-hub.py on the internet side), allows
+# tailnet.refresh and enrolls it with logs.logread and net.tailnet offered; the agent runs
+# `ztnet refresh` for tailnet.refresh, and a second setup keeps the enrollment. Prints the pair's
+# installed size and memory.
+#
+#   sudo scripts/test-openwrt.sh <ztnet_<version>_x86_64.apk> <tailscaled for x86_64> <headscale> \
+#     [headquarter-agent_<version>_x86_64.apk]
 #
 # The tailscaled build runs the tailnet device; headscale is a static Headscale binary
 # (go install github.com/juanfont/headscale/cmd/headscale@v0.29.8). The three namespaces are
@@ -20,8 +28,9 @@ set -euo pipefail
 package=${1-}
 peer_binary=${2-}
 headscale=${3-}
-if [[ ! -f "$package" || ! -f "$peer_binary" || ! -f "$headscale" ]]; then
-  echo "Usage: $0 <ztnet_<version>_x86_64.apk> <tailscaled> <headscale>" >&2
+agent=${4-}
+if [[ ! -f "$package" || ! -f "$peer_binary" || ! -f "$headscale" || ( -n "$agent" && ! -f "$agent" ) ]]; then
+  echo "Usage: $0 <ztnet_<version>_x86_64.apk> <tailscaled> <headscale> [headquarter-agent.apk]" >&2
   exit 2
 fi
 [[ $(id -u) -eq 0 ]] || { echo "run as root: the test links the namespaces with veth pairs" >&2; exit 2; }
@@ -30,7 +39,9 @@ openwrt=openwrt/rootfs@sha256:4371214a00430820c03d0274a074e6d63fe4575d7624d71c09
 alpine=alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2
 run=ztnet-test-$$
 work=$(mktemp -d)
+hub=
 cleanup() {
+  [[ -z "$hub" ]] || kill "$hub" 2> /dev/null || true
   docker rm -f "$run-router" "$run-net" "$run-lan" > /dev/null 2>&1 || true
   rm -rf -- "$work"
 }
@@ -212,6 +223,79 @@ for _ in $(seq 40); do
 done
 docker exec "$run-lan" ping -c 2 -W 2 100.64.0.2 > /dev/null || fail "LAN cannot reach the tailnet after a restart"
 echo "LAN reaches and resolves the tailnet; the tailnet reaches the LAN; normal routing works; a restart restores the names"
+
+if [[ -n "$agent" ]]; then
+  cp "$agent" "$work/agent.apk"
+  cp "$agent" "$work/tampered.apk"
+  printf x >> "$work/tampered.apk"
+  docker cp "$work/agent.apk" "$run-router:/root/"
+  docker cp "$work/tampered.apk" "$run-router:/root/"
+  put() { docker exec -i "$run-router" sh -c "cat > $1"; }
+  echo "$key" | put /root/auth-key
+  openssl genpkey -algorithm ed25519 -out "$work/hub.key" 2> /dev/null
+  openssl req -new -x509 -key "$work/hub.key" -out "$work/hub.crt" -subj /CN=hub -days 1 2> /dev/null
+  encode() { basenc --base64url | tr -d '=\n'; }
+  pin=$(openssl pkey -in "$work/hub.key" -pubout -outform DER | openssl dgst -sha256 -binary | encode)
+  printf 'hq1.%s.%s.%s\n' "$(head -c 9 /dev/urandom | encode)" "$(head -c 16 /dev/urandom | encode)" \
+    "$pin" | put /root/token
+  setup_hub() { r "ztnet setup --login-server http://172.30.0.2:8080 --auth-key-file /root/auth-key $1"; }
+
+  answer=$(setup_hub '--hub 172.30.0.2:1' 2>&1) && fail "setup took --hub without a token"
+  grep -q "go together" <<< "$answer" || fail "unexpected answer: $answer"
+  answer=$(setup_hub '--hub 172.30.0.2:1 --enroll-token-file /root/token' 2>&1) &&
+    fail "setup took --hub without a pinned release"
+  grep -q "names no Headquarter agent release yet" <<< "$answer" || fail "unexpected answer: $answer"
+  printf 'version=0.0.0\nsha256_x86_64=%s\n' "$(sha256sum "$agent" | cut -d' ' -f1)" |
+    put /usr/share/ztnet/headquarter-agent.pin
+  answer=$(setup_hub '--hub 172.30.0.2:1 --enroll-token-file /root/token --agent-package /root/tampered.apk' 2>&1) &&
+    fail "setup installed an agent package that does not match the pin"
+  grep -q "does not match the pinned release" <<< "$answer" || fail "unexpected answer: $answer"
+  # A router with 64 MB of RAM, then one with 1 MiB of flash left.
+  try_agent='--hub 172.30.0.2:1 --enroll-token-file /root/token --agent-package /root/agent.apk'
+  r 'echo "MemTotal:          59000 kB" > /tmp/meminfo && mount --bind /tmp/meminfo /proc/meminfo'
+  answer=$(setup_hub "$try_agent" 2>&1) && fail "setup installed the agent on a 64 MB router"
+  grep -q "59000 KiB of RAM" <<< "$answer" || fail "unexpected answer: $answer"
+  r 'umount /proc/meminfo && mv /bin/df /bin/df.real &&
+    printf "#!/bin/sh\necho header\necho overlay 9000 7976 1024 89%% /\n" > /bin/df && chmod +x /bin/df'
+  answer=$(setup_hub "$try_agent" 2>&1) && fail "setup installed the agent on a full router"
+  grep -q "1024 KiB of flash free" <<< "$answer" || fail "unexpected answer: $answer"
+  r 'mv /bin/df.real /bin/df'
+  r 'apk info -e headquarter-agent > /dev/null' && fail "a refused agent was installed"
+
+  port=$((20000 + RANDOM % 20000))
+  nsenter -t "$(pid net)" -n python3 -I "$(dirname "$0")/test-linux-hub.py" "$port" "$work/hub.crt" \
+    "$work/hub.key" "$pin" "$work/enroll.json" 172.30.0.2 2> "$work/hub.log" &
+  hub=$!
+  sleep 1
+  setup_hub "--hub 172.30.0.2:$port --enroll-token-file - --agent-package /root/agent.apk < /root/token" ||
+    fail "setup with --hub; hub: $(cat "$work/hub.log")"
+  [ "$(r 'uci get headquarter-agent.agent.hub')" = "172.30.0.2:$port" ] || fail "the agent config names no hub"
+  [ "$(r 'uci get headquarter-agent.agent.capability')" = tailnet.refresh ] || fail "tailnet.refresh not allowed"
+  r '[ -s /etc/headquarter-agent/state.json ] && ls /etc/rc.d/S99headquarter-agent > /dev/null' ||
+    fail "the agent is not enrolled and enabled"
+  python3 -I - "$work/enroll.json" << 'PYTHON' || fail "the enrollment policy lacks a source"
+import json, sys
+policy = json.load(open(sys.argv[1]))["policy"]
+for field in ("logs.logread", "net.tailnet"):
+    if field not in policy["fields"]:
+        sys.exit(f"{field} is not in the device policy: {policy}")
+if "tailnet.refresh" not in policy["capabilities"]:
+    sys.exit(f"tailnet.refresh is not in the device policy: {policy}")
+PYTHON
+  hs nodes rename --identifier 2 again > /dev/null
+  sleep 3
+  grep -qx '{"outcome":"applied"}' <<< "$(r 'headquarter-agent apply tailnet.refresh "{}"' 2> /dev/null)" ||
+    fail "the agent did not run tailnet.refresh"
+  grep -q "100.64.0.2" <<< "$(docker exec "$run-lan" nslookup again.tailnet.example 2>&1)" ||
+    fail "tailnet.refresh did not pick up a renamed device"
+  grep -q "already enrolled" <<< "$(setup_hub "--hub 172.30.0.2:$port --enroll-token-file /root/token")" ||
+    fail "a second setup enrolled again"
+  echo "setup --hub installs, configures and enrolls the pinned agent; tailnet.refresh runs ztnet refresh"
+  echo "installed: ztnet $(r 'apk info -s ztnet 2> /dev/null | sed -n 2p'), agent $(r 'apk info -s headquarter-agent 2> /dev/null | sed -n 2p')"
+  sleep 5
+  r 'pid=$(pidof headquarter-agent); echo "agent memory: $(grep -E "VmRSS|VmHWM" /proc/$pid/status | tr -s " \t" " " | tr "\n" " ")"' ||
+    true
+fi
 
 r 'pid=$(pidof tailscaled); echo "tailscaled memory: $(grep -E "VmRSS|VmHWM|RssAnon" /proc/$pid/status | tr -s " \t" " " | tr "\n" " ")"'
 

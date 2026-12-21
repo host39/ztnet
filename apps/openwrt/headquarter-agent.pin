@@ -1,0 +1,19 @@
+# The Headquarter agent release this ZTNET router package bundles (ADR-006 in host39/headquarter).
+# `ztnet setup --hub` installs exactly this version and refuses a package whose SHA-256 differs.
+# Fill in the version and each OpenWrt architecture's SHA-256 from the release's release.json
+# (the `apk` artifacts) when Headquarter publishes one; until then `ztnet setup --hub` says that
+# no release is named.
+version=
+sha256_x86_64=
+sha256_aarch64_generic=
+sha256_aarch64_cortex-a53=
+sha256_aarch64_cortex-a72=
+sha256_aarch64_cortex-a76=
+sha256_arm_cortex-a7_neon-vfpv4=
+sha256_arm_cortex-a7_vfpv4=
+sha256_arm_cortex-a9_vfpv3-d16=
+sha256_arm_cortex-a9_neon=
+sha256_arm_cortex-a15_neon-vfpv4=
+sha256_mipsel_24kc=
+sha256_mipsel_74kc=
+sha256_mips_24kc=

@@ -54,7 +54,7 @@ Memory, measured in the end-to-end test (x86_64 container, two tailnet devices, 
 
 ### Tailnet Names for the LAN
 
-dnsmasq answers tailnet names from a hosts file in RAM (`/tmp/hosts/ztnet`, in the directory OpenWrt's dnsmasq already reads) that `ztnet` writes from `tailscale status`, and never forwards names under the tailnet's suffix upstream. The service refreshes it every `names_refresh` minutes (15 by default) and `ztnet refresh` refreshes it at once, so Headquarter can trigger it on demand once it manages the router (#28). A new or renamed device may take up to one interval to resolve on the LAN; addresses reach it at once.
+dnsmasq answers tailnet names from a hosts file in RAM (`/tmp/hosts/ztnet`, in the directory OpenWrt's dnsmasq already reads) that `ztnet` writes from `tailscale status`, and never forwards names under the tailnet's suffix upstream. The service refreshes it every `names_refresh` minutes (15 by default) and `ztnet refresh` refreshes it at once; Headquarter can trigger that on demand through the agent's `tailnet.refresh` command (#28). A new or renamed device may take up to one interval to resolve on the LAN; addresses reach it at once.
 
 ### Routing and Firewall
 

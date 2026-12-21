@@ -229,9 +229,21 @@ jobs:
     name: OpenWrt router
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      # The Headquarter commit whose agent the end-to-end test installs, until a release exists
+      # and apps/openwrt/headquarter-agent.pin names it.
+      HEADQUARTER_COMMIT: fd4363fcabcdb1818fd565f13a4abc9a522f29ff
+      AGENT_TARGET: x86_64-unknown-linux-musl
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: host39/headquarter
+          ref: ${{ env.HEADQUARTER_COMMIT }}
+          path: headquarter
           persist-credentials: false
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
@@ -255,6 +267,24 @@ jobs:
       - name: Build the x86_64 package
         run: bash scripts/openwrt-apk.sh 0.0.0 x86_64 dist/tailscaled-x86_64 dist
 
+      - name: Install Rust
+        working-directory: headquarter
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add "$AGENT_TARGET"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: headquarter
+
+      # A plain static build is enough here; the size-tuned builds come from Headquarter's release.
+      - name: Build the Headquarter agent package
+        working-directory: headquarter
+        run: |
+          sudo apt-get install --yes --no-install-recommends musl-tools
+          cargo build --locked --release --target "$AGENT_TARGET" -p headquarter-agent
+          bash scripts/agent-apk.sh 0.0.0 "$AGENT_TARGET" "target/$AGENT_TARGET/release/headquarter-agent" ../dist
+
       - name: Build Headscale
         env:
           CGO_ENABLED: "0"
@@ -262,7 +292,7 @@ jobs:
         run: go install github.com/juanfont/headscale/cmd/headscale@v0.29.8
 
       - name: End-to-end test in an OpenWrt container
-        run: sudo bash scripts/test-openwrt.sh dist/ztnet_0.0.0_x86_64.apk dist/tailscaled-x86_64 "$RUNNER_TEMP/bin/headscale"
+        run: sudo bash scripts/test-openwrt.sh dist/ztnet_0.0.0_x86_64.apk dist/tailscaled-x86_64 "$RUNNER_TEMP/bin/headscale" dist/headquarter-agent_0.0.0_x86_64.apk
 
   policy:
     name: Access policy (Headscale and real devices)
