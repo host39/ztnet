@@ -41,8 +41,8 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 | Firewall on desktop | #10 and #32 on Linux. Windows (#34) parked for later, macOS (#35) parked, probably never (ADR-003) |
 | Firewall enforced by ZTNET with no manual UFW, nftables, iptables, pf or Windows Firewall setup; no lockout; rules kept across reboot | ADR-003 (#31), then #32 and #33 |
 | Firewall on the router | Out of scope (ADR-003): no per-device router firewall; #15 uses fw4 only for its own interface |
-| Mullvad and ProtonVPN as virtual exits that keep tailnet routes | ADR-007: ProtonVPN through a lab exit node (an enrolled device, not a virtual exit), recipe in a follow-up issue; Mullvad out of scope for now; virtual exits on Headscale wait for juanfont/headscale#1545 |
-| Fastest server or country selection | ADR-007: proton-pack picks the fastest server and can rotate it; one exit node per country |
+| Mullvad and ProtonVPN as virtual exits that keep tailnet routes | ADR-007: ProtonVPN through a lab exit node (an enrolled device, not a virtual exit), recipe in [exit-proton.md](../exit-proton.md) (#47), checked by `scripts/test-exit-proton.sh`; Mullvad out of scope for now; virtual exits on Headscale wait for juanfont/headscale#1545 |
+| Fastest server or country selection | ADR-007: proton-pack picks the fastest server and can rotate it; one exit node per country ([exit-proton.md](../exit-proton.md)) |
 | IVPN | Out of scope (mentioned, not committed) |
 
 ## Router Experience and Scope

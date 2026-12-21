@@ -34,11 +34,11 @@ The requirements ask for an optional exit provider for internet traffic that kee
 
 ## Decision
 
-- **ProtonVPN through a lab exit node (option A).** One proton-pack container in tunnel mode on the lab's Docker network, with upstream `tailscaled` joining its network namespace and advertising an exit node (`tag:exit`, approved by the policy from #6). A member picks it like any exit node; traffic goes to the lab device first and then out through ProtonVPN. LAN access stays on (#6) and tailnet traffic never uses the exit. Country choice means one exit node per country (for example `exit-proton-de`); proton-pack picks the fastest server and can rotate it. Works the same on hosted Tailscale and Headscale and on every client, routers included once they can use exits. The Compose file and its test are a follow-up issue.
+- **ProtonVPN through a lab exit node (option A).** One proton-pack container in tunnel mode on the lab's Docker network, with upstream `tailscaled` joining its network namespace and advertising an exit node (`tag:exit`, approved by the policy from #6). A member picks it like any exit node; traffic goes to the lab device first and then out through ProtonVPN. LAN access stays on (#6) and tailnet traffic never uses the exit. Country choice means one exit node per country (for example `exit-proton-de`); proton-pack picks the fastest server and can rotate it. Works the same on hosted Tailscale and Headscale and on every client, routers included once they can use exits. The Compose file is [`apps/exit`](../../apps/exit/compose.yaml), with its [guide](../exit-proton.md) and test (#47).
 - **No provider code in ZTNET.** Nothing changes in the Android app, the Linux package or the router package.
 - **Mullvad is out of scope for now.** The findings above stay for later: on hosted Tailscale the add-on needs no ZTNET code and the inherited Android screens already show it; the same exit node pattern works with a Mullvad WireGuard config.
 - **Client-side provider exits (option B) are not chosen.** They would be the only way to avoid the lab uplink without a control server that lists provider peers, but they patch upstream's engine on Android and routing on Linux.
-- **Desktop with Proton's app or CLI (option C) is optional and unbuilt.** A Linux desktop that already has Proton installed may use it directly, without the exit node; ZTNET does not wrap it until coexistence with `tailscaled` (kill switch, DNS, routing) is tested. Recorded in the follow-up issue.
+- **Desktop with Proton's app or CLI (option C) is optional and unbuilt.** A Linux desktop that already has Proton installed may use it directly, without the exit node; ZTNET does not wrap it until coexistence with `tailscaled` (kill switch, DNS, routing) is tested. Recorded under Follow-Ups.
 - **No ZTNET fork of Headscale.** If Headscale ships WireGuard-only peers (juanfont/headscale#1545), revisit: a control server that lists Proton servers as peers, with proton-pack registering each device's key, would give real virtual exits.
 - **Routers: ProtonVPN on one interface through proton-pack's OpenWrt package** (see Small OpenWrt Routers below). The `ztnet` router binary still gets no exit support (ADR-005).
 - **No traffic logs** (ADR-004). **IVPN stays out of scope.**
@@ -90,7 +90,7 @@ Option A: change proton-pack's OpenWrt package so the tunnel serves one chosen i
 
 ## Follow-Ups
 
-- #47: Compose recipe for the Proton exit node (proton-pack tunnel mode plus upstream `tailscaled` in its namespace) with a test in the style of `scripts/test-policy.sh`; note option C there for a later desktop check.
+- Check option C (a desktop with Proton's own app) for coexistence with `tailscaled` before building it.
 - #49: ProtonVPN on one router interface (option A below), tested beside the `ztnet` router package.
 - Watch juanfont/headscale#1545.
 - Verify on real devices: a phone using the Proton exit node with LAN access on.

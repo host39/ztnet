@@ -21,6 +21,8 @@ Lab services and exit nodes are tagged devices: sign them in with an auth key th
 
 An exit node carries internet traffic only: it never forwards to its own connected networks, and `autogroup:internet` leaves out private address ranges. To let members reach a LAN behind a router, the router advertises that subnet ([docs/openwrt.md](openwrt.md)); add the subnet as a destination for the roles that should reach it, and an `autoApprovers.routes` entry for the router's tag.
 
+An exit node that leaves through ProtonVPN: [docs/exit-proton.md](exit-proton.md).
+
 ## DNS
 
 DNS is set on the server, and clients accept it by default (upstream's "Use Tailscale DNS" switch on Android, `--accept-dns` on Linux; the router serves tailnet names to its LAN, [docs/openwrt.md](openwrt.md)).
