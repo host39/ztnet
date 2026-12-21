@@ -159,8 +159,15 @@ attach proton "$proton"
 attach lab 10.78.0.10
 attach member 10.78.0.11
 
-# The Proton server, and the internet behind it.
-wg genkey > "$work/proton.key"
+# The Proton server, and the internet behind it. A copy of wg, because Ubuntu's AppArmor profile
+# keeps /usr/bin/wg from reading a key in the work directory.
+mkdir "$work/bin"
+cp "$(command -v wg)" "$work/bin/wg"
+PATH="$work/bin:$PATH"
+(
+  umask 077
+  wg genkey > "$work/proton.key"
+)
 run_in proton ip link add wg0 type wireguard
 run_in proton wg set wg0 listen-port 51820 private-key "$work/proton.key"
 run_in proton ip link set wg0 up

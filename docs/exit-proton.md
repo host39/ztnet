@@ -53,9 +53,10 @@ Each country is its own exit node, so members choose a country by choosing the e
 
 - Traffic waits in the tunnel interface; it never falls back to the lab's own uplink. If the interface itself is gone, a firewall rule in the container drops the traffic.
 - About three minutes after Proton's last answer the exit is withdrawn, and it is offered again once the tunnel is back. A device that still has it selected has no internet until then, or until it picks another exit.
-- The exit joins the tailnet only after Proton first connects, also after a reboot.
+- The exit joins the tailnet only after Proton first connects.
+- Both containers come back by themselves after a crash or a reboot. After stopping `protonvpn` by hand, run `docker compose up -d`: Docker does not start the Tailscale container again while the network it joins is gone.
 
-`docker compose logs protonvpn` says why a connection fails; "session expired" means running `/server login` again.
+`docker compose logs protonvpn` says why a connection fails; an expired session means running `/server login` again.
 
 ## Logs
 
