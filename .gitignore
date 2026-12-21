@@ -19,5 +19,8 @@ Thumbs.db
 *.tmp
 *.temp
 
+# Package build output (scripts/openwrt-*.sh)
+/dist
+
 # Rust build output (apps/)
 /target

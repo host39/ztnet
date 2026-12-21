@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # Builds the router package (#15, ADR-005): one apk-tools 3 package for OpenWrt 25.12 holding the
 # slim tailscaled (scripts/openwrt-tailscaled.sh) with `tailscale` linked to it, the `ztnet`
-# command, the procd init script, the UCI config, the sysupgrade keep.d entry and the package lists
-# OpenWrt's default_postinst and sysupgrade read. File times follow SOURCE_DATE_EPOCH, the time of
-# the current commit by default.
+# command, the procd init script, the UCI config, the sysupgrade keep.d entry, the Headquarter
+# agent pin (apps/openwrt/headquarter-agent.pin) and the package lists OpenWrt's default_postinst
+# and sysupgrade read. File times follow SOURCE_DATE_EPOCH, the time of the current commit by
+# default.
 #
 #   scripts/openwrt-apk.sh <version> <OpenWrt package architecture> <tailscaled> <output>
 #
@@ -41,6 +42,7 @@ install -D -m 0755 "$files/ztnet" "$tree/usr/sbin/ztnet"
 install -D -m 0755 "$files/ztnet.init" "$tree/etc/init.d/ztnet"
 install -D -m 0600 "$files/ztnet.config" "$tree/etc/config/ztnet"
 install -D -m 0644 "$files/keep.d" "$tree/lib/upgrade/keep.d/ztnet"
+install -D -m 0644 "$ROOT/apps/openwrt/headquarter-agent.pin" "$tree/usr/share/ztnet/headquarter-agent.pin"
 lists="$tree/lib/apk/packages"
 install -d -m 0755 "$lists"
 (cd "$tree" && find . -type f -o -type l | sed 's|^\.||' | sort) > "$lists/ztnet.list"

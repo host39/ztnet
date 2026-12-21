@@ -1,6 +1,6 @@
 # ZTNET on OpenWrt
 
-The `ztnet` package joins an OpenWrt 25.12 router to the private network, advertises its LAN and lets LAN devices reach and resolve tailnet devices (#15). It is upstream `tailscaled` slimmed with upstream's own build tags, a `ztnet` command, a procd service and a UCI config. Why it looks like this, and what it measured: [ADR-005](adr/005-openwrt-router-component.md). There is no user interface; Headquarter bundling comes in #28.
+The `ztnet` package joins an OpenWrt 25.12 router to the private network, advertises its LAN and lets LAN devices reach and resolve tailnet devices (#15). It is upstream `tailscaled` slimmed with upstream's own build tags, a `ztnet` command, a procd service and a UCI config. Why it looks like this, and what it measured: [ADR-005](adr/005-openwrt-router-component.md). When the person asks for it, the same setup step adds the Headquarter device agent (#28). There is no user interface.
 
 ## What the Package Holds
 
@@ -11,6 +11,7 @@ The `ztnet` package joins an OpenWrt 25.12 router to the private network, advert
 | `/usr/sbin/ztnet` | The setup command, from `apps/openwrt/files/ztnet` |
 | `/etc/init.d/ztnet` | The procd service: `tailscaled` and the name refresh |
 | `/etc/config/ztnet` | The settings below (`0600`), kept by sysupgrade |
+| `/usr/share/ztnet/headquarter-agent.pin` | The Headquarter agent release this package bundles, from `apps/openwrt/headquarter-agent.pin` |
 | `/etc/ztnet/` | tailscaled's state, the node key included (`0700`), kept by sysupgrade |
 
 It depends on `kmod-tun`, `ca-bundle`, `firewall4`, `dnsmasq` and `jsonfilter`. It cannot be installed next to OpenWrt's own `tailscale` package, which uses the same paths.
@@ -33,13 +34,50 @@ Approve the advertised routes on the control server afterwards (Tailscale admin 
 
 | Command | What it does |
 | --- | --- |
-| `ztnet setup --auth-key-file <path\|-> [--login-server <url>]` | Joins the network (above) |
+| `ztnet setup --auth-key-file <path\|-> [--login-server <url>]` | Joins the network (above); with `--hub` it also adds the Headquarter agent (below) |
 | `ztnet apply` | Applies `/etc/config/ztnet` again; a config reload runs it |
 | `ztnet refresh` | Reads the tailnet's device names for the LAN now |
 | `ztnet status` | `tailscale status` |
 | `ztnet off` | `tailscale down`, stops and disables the service, removes the fw4 zone and the names; `ztnet setup` turns it on again |
 
 Removing the package runs `ztnet off` and keeps `/etc/config/ztnet` and `/etc/ztnet/`, so the router keeps its node identity.
+
+## With the Headquarter Agent
+
+```sh
+ztnet setup --login-server https://headscale.example.lan --auth-key-file auth-key \
+  --hub hub.example.lan:3443 --enroll-token-file - < token
+```
+
+| Option | Meaning |
+| --- | --- |
+| `--hub <host:port>` | The Headquarter hub's device listener |
+| `--enroll-token-file <path\|->` | The Headquarter enrollment token from the portal, from a file or standard input; only one of the two secrets can come from standard input |
+| `--agent-package <file>` | Install the agent from this `.apk` instead of downloading it; it must still match the pin |
+
+Without `--hub` nothing of Headquarter is installed. With it, setup joins the network first, because the hub may be reachable only over it, and then:
+
+1. Takes the pinned agent package for the router's architecture from Headquarter's GitHub release and checks its SHA-256. An agent that is already installed, for example built into the firmware image, is used as it is.
+2. Checks that the pair fits (below) and installs the package. A released package also brings Headquarter's signed feed, which carries later agent updates.
+3. Sets `hub` in `/etc/config/headquarter-agent` and allows the command `tailnet.refresh`. Every field stays allowed on the device, system logs included (`logs.logread`, which carries `tailscaled`'s own lines, and `net.tailnet`); the owner shares each one on the hub.
+4. Enrolls the agent, unless it is enrolled already, and starts it.
+
+`tailnet.refresh` makes the agent run `ztnet refresh`, so Headquarter can have the router read new device names at once. Like every Headquarter command it runs only after the owner turns it on for the router on the hub.
+
+`ztnet off` and removing the `ztnet` package leave the agent alone; remove it with `apk del headquarter-agent`.
+
+`apps/openwrt/headquarter-agent.pin` names the version and each OpenWrt architecture's SHA-256, taken from that release's `release.json`. Headquarter has not published a release yet, so the pin is empty and `ztnet setup --hub` joins the network and then stops with "this ZTNET package names no Headquarter agent release yet".
+
+### Where the Pair Fits
+
+Setup installs the agent only on a router with 128 MB of RAM or more (`MemTotal` of at least 100 MiB) and enough free flash: one and a half times the package's size, for what jffs2 and ubifs make of it, plus 512 KiB to spare. Otherwise it says so and leaves the router joined without the agent, which stays available on its own from Headquarter.
+
+| | ZTNET | Agent | Together |
+| --- | --- | --- | --- |
+| jffs2 overlay, `mips_24kc` (estimated) | 6.4 MiB | 0.9 MiB | 7.3 MiB |
+| Memory, x86_64 container, idle | 22 to 34 MiB | about 5 MiB | 27 to 39 MiB |
+
+The agent's flash figure is Headquarter's own estimate for its size-tuned build; the memory figure is a plain release build in the test below. Neither is from a real router yet.
 
 ## Settings
 
@@ -89,9 +127,10 @@ scripts/openwrt-apk.sh 0.1.0 mipsel_24kc dist/tailscaled-mipsel_24kc dist
 ## Test
 
 ```sh
-sudo scripts/test-openwrt.sh dist/ztnet_0.1.0_x86_64.apk dist/tailscaled-x86_64 headscale
+sudo scripts/test-openwrt.sh dist/ztnet_0.1.0_x86_64.apk dist/tailscaled-x86_64 headscale \
+  headquarter-agent_0.1.0_x86_64.apk
 ```
 
-Boots an OpenWrt 25.12 x86_64 container (procd, netifd, fw4, dnsmasq), runs a Headscale 0.29 server and a second tailnet device next to it, and a LAN device behind it, joined by veth pairs. It checks the install, `ztnet setup`, the advertised route, LAN to tailnet and tailnet to LAN, the router closed to the tailnet, the LAN's normal routing, tailnet names and `ztnet refresh`, a service restart, an upgrade that keeps the config, `ztnet off` and removal. It prints the installed size and tailscaled's memory. Get Headscale with `go install github.com/juanfont/headscale/cmd/headscale@v0.29.8` (`CGO_ENABLED=0`).
+Boots an OpenWrt 25.12 x86_64 container (procd, netifd, fw4, dnsmasq), runs a Headscale 0.29 server and a second tailnet device next to it, and a LAN device behind it, joined by veth pairs. It checks the install, `ztnet setup`, the advertised route, LAN to tailnet and tailnet to LAN, the router closed to the tailnet, the LAN's normal routing, tailnet names and `ztnet refresh`, a service restart, an upgrade that keeps the config, `ztnet off` and removal. With a Headquarter agent package as the last argument (Headquarter's `scripts/agent-apk.sh` builds one) it also checks `ztnet setup --hub` against a stand-in hub: no token, no pinned release, a package that does not match the pin, too little RAM and too little flash are each refused; then the agent is installed and enrolled with `logs.logread`, `net.tailnet` and `tailnet.refresh` in its device policy, `tailnet.refresh` brings a renamed device's name to the LAN, and a second setup keeps the enrollment. It prints the installed sizes and the memory of both. Get Headscale with `go install github.com/juanfont/headscale/cmd/headscale@v0.29.8` (`CGO_ENABLED=0`).
 
-Not covered: real router hardware (flash, RAM on MIPS, routing throughput), sysupgrade, hosted Tailscale and a reachable relay.
+Not covered: real router hardware (flash, RAM on MIPS, routing throughput), sysupgrade, hosted Tailscale, a reachable relay, a real hub, and the agent download from a Headquarter release, which waits for the first one.

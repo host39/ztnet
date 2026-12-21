@@ -53,7 +53,7 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 | Measure real flash and RAM budgets | #15: measured from the builds and in a container (ADR-005); real router hardware still open |
 | Chosen interface uses an outbound exit without diverting private traffic | Not built (ADR-005): upstream's exit mode moves the whole router; OpenWrt's WireGuard and `pbr` cover one interface; for ProtonVPN, proton-pack's OpenWrt package on one interface through a netifd rule (ADR-007) |
 | Router as an exit itself | Deferred (ADR-005): left out of the router binary |
-| Shared device component with Headquarter | #3 (decided, host39/headquarter ADR-006); bundle on Linux #27, on OpenWrt #28; network status in Headquarter host39/headquarter#105 |
+| Shared device component with Headquarter | #3 (decided, host39/headquarter ADR-006); bundle on Linux #27 ([docs/linux.md](../linux.md)), on OpenWrt #28 ([docs/openwrt.md](../openwrt.md)); network status in Headquarter host39/headquarter#105 |
 | System logs, not only application logs, from the bundled Headquarter agent | #27, #28 |
 | Align remaining identifiers with ZTNET | #4: application ID and app name done; README "Our Custom Changes" lists what stays upstream. Icons wait for #17 and #9 |
 | Verify whether Headscale has an admin UI before building one | #8 |

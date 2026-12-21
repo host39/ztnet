@@ -1,7 +1,8 @@
 #!/bin/sh
 # ZTNET on an OpenWrt router (#15, ADR-005): joins the private network with the slim upstream
 # tailscaled, advertises the LAN subnets, and lets LAN devices reach and resolve the tailnet
-# through fw4 and dnsmasq. Secrets come from files or standard input, never from arguments.
+# through fw4 and dnsmasq. With --hub it also installs the Headquarter agent release this package
+# names and enrolls it (#28). Secrets come from files or standard input, never from arguments.
 set -eu
 umask 022
 
@@ -9,10 +10,18 @@ SOCKET=/var/run/tailscale/tailscaled.sock
 ZONE=ztnet
 # dnsmasq on OpenWrt reads every file in /tmp/hosts and its jail mounts the directory.
 HOSTS=/tmp/hosts/ztnet
+PIN=/usr/share/ztnet/headquarter-agent.pin
+RELEASES=https://github.com/host39/headquarter/releases/download
+AGENT_STATE=/etc/headquarter-agent/state.json
+# The pair fits a router of 128 MB RAM (ADR-005, Headquarter ADR-007); the kernel keeps some, so
+# MemTotal reads lower. Flash: what the agent takes, estimated below, and this much to spare.
+MIN_MEMORY_KIB=102400
+SPARE_FLASH_KIB=512
 
 usage() {
 	cat <<'USAGE'
 Usage: ztnet setup --auth-key-file <path|-> [--login-server <url>]
+                   [--hub <host:port> --enroll-token-file <path|-> [--agent-package <file>]]
        ztnet apply
        ztnet refresh
        ztnet status
@@ -20,6 +29,9 @@ Usage: ztnet setup --auth-key-file <path|-> [--login-server <url>]
 
   setup   Joins this router to the private network: hosted Tailscale by default, a Headscale
           server with --login-server. The auth key comes from a file or standard input (-).
+          With --hub it also installs the Headquarter agent release this package names, sets
+          its hub and enrolls it with the token from the portal; --agent-package installs
+          from that .apk instead of downloading it, and it must match the pinned release.
   apply   Applies /etc/config/ztnet: advertised LAN subnets, accepted routes, the fw4 zone
           and the dnsmasq rule for tailnet names. setup and a config reload run it.
   refresh Reads the tailnet's device names for the LAN now instead of at the next
@@ -204,30 +216,113 @@ apply() {
 	apply_dns
 }
 
+# Prints a path holding the secret: the given file, or standard input copied into the private
+# work directory.
+secret() {
+	if [ "$1" = - ]; then
+		cat >"$work/$2"
+		echo "$work/$2"
+	else
+		[ -f "$1" ] && [ -r "$1" ] || fail "cannot read $1"
+		echo "$1"
+	fi
+}
+
+# Reads `key=value` from the pin file without running it.
+pinned() {
+	sed -n "s/^$1=//p" "$PIN" | head -n 1
+}
+
+# Downloads (or takes) the pinned agent package and checks its SHA-256 against the pin.
+agent_package() {
+	local version arch sum package
+	[ -r "$PIN" ] || fail "missing $PIN"
+	version=$(pinned version)
+	arch=$(cat /etc/apk/arch)
+	sum=$(pinned "sha256_$arch")
+	[ -n "$version" ] || fail "this ZTNET package names no Headquarter agent release yet"
+	echo "$sum" | grep -Eqx '[0-9a-f]{64}' || fail "this ZTNET package has no Headquarter agent for $arch"
+	package="$work/headquarter-agent_${version}_$arch.apk"
+	if [ -n "$1" ]; then
+		[ -f "$1" ] || fail "cannot read $1"
+		cp "$1" "$package"
+	else
+		uclient-fetch -q -O "$package" "$RELEASES/v$version/headquarter-agent_${version}_$arch.apk" ||
+			fail "could not download the Headquarter agent $version"
+	fi
+	echo "$sum  $package" | sha256sum -c -s ||
+		fail "the Headquarter agent package does not match the pinned release $version ($arch)"
+	echo "$package"
+}
+
+# Refuses a router where ZTNET and the agent do not fit together; the agent alone stays
+# available from Headquarter.
+agent_fits() {
+	local memory size need free
+	memory=$(sed -n 's/^MemTotal:[[:space:]]*\([0-9]*\) kB$/\1/p' /proc/meminfo)
+	[ "${memory:-0}" -ge "$MIN_MEMORY_KIB" ] ||
+		fail "the Headquarter agent does not fit beside ZTNET on this router: ${memory:-0} KiB of RAM, ZTNET with the agent needs a 128 MB router; install the agent alone from Headquarter instead"
+	# jffs2 and ubifs compress a little worse than the package does.
+	size=$(wc -c <"$1")
+	need=$((size * 3 / 2 / 1024 + SPARE_FLASH_KIB))
+	free=$(df -kP / | awk 'NR == 2 { print $4 }')
+	[ "${free:-0}" -ge "$need" ] ||
+		fail "the Headquarter agent does not fit beside ZTNET on this router: ${free:-0} KiB of flash free, the agent needs $need KiB; install the agent alone from Headquarter instead"
+}
+
+# Installs the pinned agent (unless it is in the firmware image already), points it at the hub,
+# allows tailnet.refresh and enrolls it. The SHA-256 pin is the trust anchor, so apk takes the
+# package without a signing key; the released package brings Headquarter's feed for its updates.
+setup_agent() {
+	local hub="$1" token="$2" local_package="$3" package
+	if apk info -e headquarter-agent >/dev/null 2>&1; then
+		echo "ztnet: the Headquarter agent is installed already"
+	else
+		package=$(agent_package "$local_package")
+		agent_fits "$package"
+		apk add --allow-untrusted --no-network "$package" >/dev/null || fail "could not install the Headquarter agent"
+	fi
+	uci set "headquarter-agent.agent.hub=$hub"
+	uci -q del_list headquarter-agent.agent.capability=tailnet.refresh || true
+	uci add_list headquarter-agent.agent.capability=tailnet.refresh
+	uci commit headquarter-agent
+	if [ -s "$AGENT_STATE" ]; then
+		echo "ztnet: the Headquarter agent is already enrolled; the token was not used"
+	else
+		/usr/sbin/headquarter-agent enroll <"$token" || fail "the Headquarter agent did not enroll"
+	fi
+	/etc/init.d/headquarter-agent enable
+	/etc/init.d/headquarter-agent restart
+}
+
 setup() {
-	local key_file='' login_server='' key
+	local key_file='' login_server='' hub='' token_file='' local_package='' key token=''
 	while [ $# -gt 0 ]; do
+		case "$1" in -h | --help) usage; exit 0 ;; esac
+		[ $# -ge 2 ] || fail "$1 needs a value"
 		case "$1" in
-			--auth-key-file) key_file=${2-}; shift 2 || fail "--auth-key-file needs a value" ;;
-			--login-server) login_server=${2-}; shift 2 || fail "--login-server needs a value" ;;
-			-h | --help) usage; exit 0 ;;
+			--auth-key-file) key_file=$2 ;;
+			--login-server) login_server=$2 ;;
+			--hub) hub=$2 ;;
+			--enroll-token-file) token_file=$2 ;;
+			--agent-package) local_package=$2 ;;
 			*) fail "unknown option $1" ;;
 		esac
+		shift 2
 	done
 	[ -n "$key_file" ] || fail "--auth-key-file is required"
+	[ -z "$hub$token_file$local_package" ] || { [ -n "$hub" ] && [ -n "$token_file" ]; } ||
+		fail "--hub and --enroll-token-file go together"
+	[ "$key_file" != - ] || [ "$token_file" != - ] || fail "only one secret can come from standard input"
+	[ -z "$hub" ] || echo "$hub" | grep -Eqx '[][A-Za-z0-9.:-]+:[0-9]{1,5}' || fail "--hub must be host:port"
 	[ "$(id -u)" = 0 ] || fail "run as root"
 
 	# Global, so the EXIT trap still sees it after setup returns.
 	work=$(mktemp -d)
 	trap 'rm -rf "$work"' EXIT
 	chmod 0700 "$work"
-	if [ "$key_file" = - ]; then
-		key="$work/auth-key"
-		cat >"$key"
-	else
-		[ -f "$key_file" ] && [ -r "$key_file" ] || fail "cannot read $key_file"
-		key=$key_file
-	fi
+	key=$(secret "$key_file" auth-key)
+	[ -z "$token_file" ] || token=$(secret "$token_file" enroll-token)
 
 	uci set ztnet.main.enabled=1
 	uci set "ztnet.main.login_server=$login_server"
@@ -240,6 +335,8 @@ setup() {
 	apply_firewall
 	apply_dns
 	echo "ztnet: joined; approve the advertised routes ($(advertised_routes)) on the control server"
+	# After the network: the hub may be reachable only over it.
+	[ -z "$hub" ] || setup_agent "$hub" "$token" "$local_package"
 }
 
 off() {

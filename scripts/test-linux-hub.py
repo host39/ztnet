@@ -1,7 +1,8 @@
-"""A stand-in Headquarter hub for scripts/test-linux-package.sh: accepts one enrollment over TLS,
-saves the agent's Enroll message and answers as a hub that awaits approval.
+"""A stand-in Headquarter hub for scripts/test-linux-package.sh and scripts/test-openwrt.sh:
+accepts enrollments over TLS, saves the agent's Enroll message and answers as a hub that awaits
+approval. It listens on 127.0.0.1 unless an address is given.
 
-    python3 -I scripts/test-linux-hub.py <port> <certificate> <key> <pin> <output>
+    python3 -I scripts/test-linux-hub.py <port> <certificate> <key> <pin> <output> [address]
 """
 
 import gzip
@@ -37,9 +38,10 @@ def read_request(tls):
 
 def main():
     port, certificate, key, pin, output = sys.argv[1:6]
+    address = sys.argv[6] if len(sys.argv) > 6 else "127.0.0.1"
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.load_cert_chain(certificate, key)
-    server = socket.create_server(("127.0.0.1", int(port)))
+    server = socket.create_server((address, int(port)))
     answer = json.dumps(
         {
             "device": "00000000-0000-4000-8000-000000000027",
