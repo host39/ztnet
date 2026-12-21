@@ -204,10 +204,14 @@ grep -q "100.64.0.2" <<< "$answer" || fail "LAN device cannot resolve the tailne
 docker exec "$run-lan" nslookup unknown.tailnet.example > /dev/null 2>&1 &&
   fail "an unknown tailnet name resolved"
 hs nodes rename --identifier 2 renamed > /dev/null
-sleep 3
-r 'ztnet refresh'
-grep -q "100.64.0.2" <<< "$(docker exec "$run-lan" nslookup renamed.tailnet.example 2>&1)" ||
-  fail "ztnet refresh did not pick up a renamed device"
+# The router learns of a rename, and dnsmasq rereads its hosts file, a moment later.
+resolves() { grep -q "100.64.0.2" <<< "$(docker exec "$run-lan" nslookup "$1.tailnet.example" 2>&1)"; }
+for _ in $(seq 10); do
+  r 'ztnet refresh'
+  resolves renamed && break
+  sleep 1
+done
+resolves renamed || fail "ztnet refresh did not pick up a renamed device"
 grep -q '^-rw-r--r-- ' <<< "$(r 'ls -l /tmp/hosts/ztnet')" || fail "hosts file mode"
 # After a reboot /tmp is empty: the service brings the names back without help. (A container
 # restart would lose the veth links, so the test empties /tmp/hosts and restarts the service.)
@@ -283,11 +287,13 @@ if "tailnet.refresh" not in policy["capabilities"]:
     sys.exit(f"tailnet.refresh is not in the device policy: {policy}")
 PYTHON
   hs nodes rename --identifier 2 again > /dev/null
-  sleep 3
-  grep -qx '{"outcome":"applied"}' <<< "$(r 'headquarter-agent apply tailnet.refresh "{}"' 2> /dev/null)" ||
-    fail "the agent did not run tailnet.refresh"
-  grep -q "100.64.0.2" <<< "$(docker exec "$run-lan" nslookup again.tailnet.example 2>&1)" ||
-    fail "tailnet.refresh did not pick up a renamed device"
+  for _ in $(seq 10); do
+    grep -qx '{"outcome":"applied"}' <<< "$(r 'headquarter-agent apply tailnet.refresh "{}"' 2> /dev/null)" ||
+      fail "the agent did not run tailnet.refresh"
+    resolves again && break
+    sleep 1
+  done
+  resolves again || fail "tailnet.refresh did not pick up a renamed device"
   grep -q "already enrolled" <<< "$(setup_hub "--hub 172.30.0.2:$port --enroll-token-file /root/token")" ||
     fail "a second setup enrolled again"
   echo "setup --hub installs, configures and enrolls the pinned agent; tailnet.refresh runs ztnet refresh"

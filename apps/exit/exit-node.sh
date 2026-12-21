@@ -17,10 +17,11 @@ until health /health/ready; do
 done
 
 # If proton0 ever goes away, traffic would leave through the lab's own uplink. The rule is in the
-# mangle table because tailscaled puts its own accept rules first in the filter table.
-for tables in iptables ip6tables; do
+# mangle table because tailscaled puts its own accept rules first in the filter table. It uses
+# the nftables variants because most hosts no longer load the legacy tables.
+for tables in iptables-nft ip6tables-nft; do
   # A host without IPv6 has nothing to guard there.
-  [ "$tables" = iptables ] || [ -e /proc/net/if_inet6 ] || continue
+  [ "$tables" = iptables-nft ] || [ -e /proc/net/if_inet6 ] || continue
   "$tables" -t mangle -C FORWARD -i tailscale0 ! -o proton0 -j DROP 2> /dev/null ||
     "$tables" -t mangle -A FORWARD -i tailscale0 ! -o proton0 -j DROP
 done

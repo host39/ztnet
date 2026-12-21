@@ -12,7 +12,7 @@
 # KEEP=1 leaves everything running for a look after a failure.
 #
 # Needs root, Docker with Compose, a `proton-pack` image (docs/exit-proton.md), kernel WireGuard,
-# wg, ip, nsenter, curl and python3. The binaries are the ones scripts/test-policy.sh uses.
+# wg, ip, iptables-nft, nsenter, curl and python3. The binaries are the ones scripts/test-policy.sh uses.
 #
 # The Docker network zt-lab (10.78.0.0/24) is the lab. Namespaces on it: zt-hub (Headscale), zt-lab
 # (a tagged lab device), zt-member and zt-proton, which is both the Proton server and the internet
@@ -287,7 +287,7 @@ check "the exit comes back with Proton"
 
 in_exit ip link del proton0
 for _ in 1 2 3; do no_internet "proton0 is gone"; done
-dropped=$(in_exit iptables-legacy -t mangle -L FORWARD -v -x -n | awk '/proton0/ { print $1 }')
+dropped=$(in_exit iptables-nft -t mangle -L FORWARD -v -x -n | awk '/proton0/ { print $1 }')
 ((dropped > 0)) || fail "the guard rule dropped nothing"
 check "without the tunnel interface the guard drops the traffic"
 
