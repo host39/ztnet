@@ -52,7 +52,7 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 | --- | --- |
 | Small OpenWrt router joins, advertises local routes, reaches private services | #15: `ztnet` OpenWrt package ([docs/openwrt.md](../openwrt.md)), tested end to end in an OpenWrt container with Headscale |
 | Measure real flash and RAM budgets | #15: measured from the builds and in a container (ADR-005); real router hardware still open |
-| Chosen interface uses an outbound exit without diverting private traffic | Not built (ADR-005): upstream's exit mode moves the whole router; OpenWrt's WireGuard and `pbr` cover one interface; for ProtonVPN, proton-pack's OpenWrt package (ADR-007) |
+| Chosen interface uses an outbound exit without diverting private traffic | Not built (ADR-005): upstream's exit mode moves the whole router; OpenWrt's WireGuard and `pbr` cover one interface; for ProtonVPN, proton-pack's OpenWrt package on one interface through a netifd rule (ADR-007) |
 | Router as an exit itself | Deferred (ADR-005): left out of the router binary |
 | Shared device component with Headquarter | #3 (decided, host39/headquarter ADR-006); bundle on Linux #27, on OpenWrt #28; network status in Headquarter host39/headquarter#105 |
 | System logs, not only application logs, from the bundled Headquarter agent | #27, #28 |

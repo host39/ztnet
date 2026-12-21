@@ -40,8 +40,39 @@ The requirements ask for an optional exit provider for internet traffic that kee
 - **Client-side provider exits (option B) are not chosen.** They would be the only way to avoid the lab uplink without a control server that lists provider peers, but they patch upstream's engine on Android and routing on Linux.
 - **Desktop with Proton's app or CLI (option C) is optional and unbuilt.** A Linux desktop that already has Proton installed may use it directly, without the exit node; ZTNET does not wrap it until coexistence with `tailscaled` (kill switch, DNS, routing) is tested. Recorded in the follow-up issue.
 - **No ZTNET fork of Headscale.** If Headscale ships WireGuard-only peers (juanfont/headscale#1545), revisit: a control server that lists Proton servers as peers, with proton-pack registering each device's key, would give real virtual exits.
-- **Routers stay as ADR-005 says.** One interface through Proton uses proton-pack's OpenWrt package or OpenWrt's WireGuard and `pbr`.
+- **Routers: ProtonVPN on one interface through proton-pack's OpenWrt package** (see Small OpenWrt Routers below). The `ztnet` router binary still gets no exit support (ADR-005).
 - **No traffic logs** (ADR-004). **IVPN stays out of scope.**
+
+## Small OpenWrt Routers
+
+The owner also wants ProtonVPN on the small OpenWrt routers, for a chosen interface (for example a guest Wi-Fi or one LAN), next to the `ztnet` router component. Size comes first (ADR-005: 16 MB flash, the router binary has no exit support).
+
+### What Exists
+
+atb00ker/proton-pack already ships an OpenWrt package: a shell script (`proton-pack`), a uci config and a procd service that keep a kernel WireGuard interface `proton` pointed at a Proton server the `protonvpn` container hands out (by country or fastest, with rotation). The router holds only its own WireGuard key and a client token, never Proton credentials. Dependencies: `kmod-wireguard`, `wireguard-tools`, plus `jsonfilter` and `uclient-fetch` from base OpenWrt. Today it routes the whole router: the peer gets `route_allowed_ips` for `0.0.0.0/0` in the main table, and the whole `lan` zone forwards into the `proton` zone. It is not yet run on a real router.
+
+### Options
+
+| Option | Extra flash | Extra RAM | Notes |
+| --- | --- | --- | --- |
+| A. Native WireGuard on the router, peer from proton-pack, one interface by a netifd source rule (recommended) | About 0.1 to 0.2 MiB (`kmod-wireguard`, `wireguard-tools`, the script); no `pbr` | Under 1 MiB | The `proton` interface puts its routes in its own table (`ip4table`), a netifd `rule` sends traffic coming in on the chosen interface to that table, and a blackhole route in that table keeps it from leaking when the tunnel is down. Uses only netifd and fw4, which every image has |
+| B. Same, with OpenWrt's `pbr` package for the per-interface routing | Several hundred KiB more (`pbr` and its dependencies) | A little more | More flexible (per domain, per device), not needed for one interface |
+| C. Route the interface to the lab exit node over the tailnet | Brings back exit node use in `tailscaled` | More | Upstream's exit mode moves the whole router, and ADR-005 compiled it out for size. Rejected |
+| D. Separate x86 box as the gateway for that network | None on the router | None | The box becomes a hard dependency for that network's internet; proton-pack's ADR-005 rejected it as the default |
+| E. Router signs in to Proton itself | About 25 MB (Python) | Tens of MiB | Does not fit. Rejected |
+
+Option A sizes are estimates from package sizes, not measured on a router.
+
+### How It Fits with ZTNET on the Same Router
+
+- `tailscaled` on the router runs with `--netfilter-mode=off` and adds its routes in table 52 with its own rules. The Proton rule only matches traffic coming in on the chosen interface and sits after tailscale's rules (a higher priority number), so tailnet addresses (`100.64.0.0/10`) and the router's own LANs never go into the Proton tunnel.
+- fw4 gets one forwarding, from the chosen interface's zone to `proton`, instead of `lan` to `proton`. The `ztnet` zone is untouched.
+- The broker is the same proton-pack container that runs the lab exit node, so one Proton session serves the exit node and every router. If the lab host is down, the router keeps its current tunnel until the certificate expires; only country changes and rotation stop.
+- No traffic logs (ADR-004).
+
+### Recommendation
+
+Option A: change proton-pack's OpenWrt package so the tunnel serves one chosen interface (a uci `source` setting, `lan` by default) through its own routing table, a netifd rule and a blackhole fallback, replacing today's whole-router default route (no compatibility path before 1.0). Test it beside the `ztnet` package in an OpenWrt container like `scripts/test-openwrt.sh`. The Proton code stays in proton-pack; ZTNET documents the combination. Filed as #49.
 
 ## Consequences
 
@@ -59,7 +90,8 @@ The requirements ask for an optional exit provider for internet traffic that kee
 
 ## Follow-Ups
 
-- New issue: Compose recipe for the Proton exit node (proton-pack tunnel mode plus upstream `tailscaled` in its namespace) with a test in the style of `scripts/test-policy.sh`; note option C there for a later desktop check.
+- #47: Compose recipe for the Proton exit node (proton-pack tunnel mode plus upstream `tailscaled` in its namespace) with a test in the style of `scripts/test-policy.sh`; note option C there for a later desktop check.
+- #49: ProtonVPN on one router interface (option A below), tested beside the `ztnet` router package.
 - Watch juanfont/headscale#1545.
 - Verify on real devices: a phone using the Proton exit node with LAN access on.
 
