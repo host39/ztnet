@@ -1,0 +1,212 @@
+#!/usr/bin/env bash
+# Checks Pause On Trusted Networks on Linux (#13, ADR-008).
+#
+# - `ztnet trusted step` makes the decisions in spec/trusted/vectors.json, which the Android
+#   code (android/libtailscale/trusted) checks too;
+# - with stand-ins for tailscale, ip, nmcli and logger and a local TLS server as the router:
+#   pause on the trusted network, resume on leaving, Connect Anyway, a manual `ztnet down` that
+#   stays down, a copied Wi-Fi name without the router's key, turning the setting off, and
+#   `home exit`, which only turns the exit node off at home.
+#
+#   scripts/test-trusted.sh --vectors-only   # no root needed (make test)
+#   sudo scripts/test-trusted.sh             # everything (CI)
+#
+# Needs jq and openssl; the full run needs root for the lock in /run. A stand-in curl stands for
+# tailscaled's local API.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ztnet="$ROOT/apps/linux/ztnet"
+
+fails=0
+check() {
+  if [[ "$2" == "$3" ]]; then
+    echo "ok   $1"
+  else
+    echo "FAIL $1: got [$2], want [$3]" >&2
+    fails=$((fails + 1))
+  fi
+}
+
+count=$(jq '.cases | length' "$ROOT/spec/trusted/vectors.json")
+[[ "$count" -gt 0 ]] || { echo "no vectors" >&2; exit 1; }
+for ((i = 0; i < count; i++)); do
+  mapfile -t v < <(jq -r --argjson i "$i" '.cases[$i] |
+    .name, (.state.paused // ""), (.state.anyway // ""), .event.kind,
+    (if .event.enabled then "yes" else "no" end), .event.current,
+    (if .event.running then "yes" else "no" end),
+    ((.expect.state.paused // "") + "\t" + (.expect.state.anyway // "") + "\t" + .expect.action)' \
+    "$ROOT/spec/trusted/vectors.json")
+  check "${v[0]}" "$(bash "$ztnet" trusted step "${v[@]:1:6}")" "${v[7]}"
+done
+
+if [[ "${1-}" == --vectors-only ]]; then
+  [[ $fails -eq 0 ]] || exit 1
+  exit 0
+fi
+[[ $EUID -eq 0 ]] || { echo "Run as root, or pass --vectors-only" >&2; exit 2; }
+
+work=$(mktemp -d)
+servers=()
+cleanup() {
+  for pid in "${servers[@]}"; do kill "$pid" 2> /dev/null || true; done
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
+mkdir -p "$work/bin" "$work/state"
+
+cat > "$work/bin/tailscale" <<STUB
+#!/usr/bin/env bash
+case "\$1" in
+  status)
+    exit_status=''
+    [[ "\$(cat "$work/exit")" == on ]] && exit_status=', "ExitNodeStatus": {"Online": true}'
+    printf '{"BackendState": "%s"%s}\n' "\$(cat "$work/backend")" "\$exit_status"
+    ;;
+  up) echo Running > "$work/backend" ;;
+  down) echo Stopped > "$work/backend" ;;
+esac
+STUB
+cat > "$work/bin/ip" <<STUB
+#!/usr/bin/env bash
+[[ -s "$work/dev" ]] && echo "default via 127.0.0.1 dev \$(cat "$work/dev") proto dhcp metric 600"
+exit 0
+STUB
+cat > "$work/bin/nmcli" <<STUB
+#!/usr/bin/env bash
+case "\$*" in
+  *GENERAL.CONNECTION*) echo wifi-profile ;;
+  *802-11-wireless.ssid*) cat "$work/ssid" ;;
+esac
+STUB
+cat > "$work/bin/curl" <<STUB
+#!/usr/bin/env bash
+case "\$*" in
+  *set-use-exit-node-enabled?enabled=true*) echo on > "$work/exit" ;;
+  *set-use-exit-node-enabled?enabled=false*) echo off > "$work/exit" ;;
+  *) exit 1 ;;
+esac
+STUB
+printf '#!/bin/sh\n' > "$work/bin/logger"
+chmod +x "$work/bin/"*
+
+serve() {
+  local name=$1 port=$2
+  openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj "/CN=$name" \
+    -keyout "$work/$name.key" -out "$work/$name.crt" 2> /dev/null
+  openssl s_server -quiet -www -accept "127.0.0.1:$port" -cert "$work/$name.crt" \
+    -key "$work/$name.key" > /dev/null 2>&1 &
+  servers+=($!)
+}
+serve router 18443
+serve copycat 18444
+sleep 1
+
+z() { PATH="$work/bin:$PATH" ZTNET_STATE_DIR="$work/state" bash "$ztnet" "$@"; }
+on_wifi() { echo wlan0 > "$work/dev"; echo "$1" > "$work/ssid"; }
+state() { tr '\n' ' ' < "$work/state/trusted-state"; }
+backend() { cat "$work/backend"; }
+
+echo Running > "$work/backend"
+echo off > "$work/exit"
+on_wifi Lab39
+z trusted add Home --check 127.0.0.1:18443 > /dev/null
+check "adding the current network pauses a running tunnel" "$(backend)" Stopped
+check "and remembers the pause" "$(state)" "paused=Home anyway= "
+check "the list holds the Wi-Fi name and the pin" "$(cut -f 1,2,3 "$work/state/trusted-networks")" \
+  "Home	Lab39	127.0.0.1:18443"
+
+on_wifi Cafe
+z trusted check
+check "leaving resumes" "$(backend)" Running
+check "and forgets the pause" "$(state)" "paused= anyway= "
+
+: > "$work/dev"
+on_wifi Lab39
+z trusted check
+check "back home pauses again" "$(backend)" Stopped
+
+z up
+check "ztnet up at home is Connect Anyway" "$(state)" "paused= anyway=Home "
+z trusted check
+check "Connect Anyway keeps it running there" "$(backend)" Running
+
+on_wifi Cafe
+z trusted check
+check "leaving ends Connect Anyway" "$(state)" "paused= anyway= "
+on_wifi Lab39
+z trusted check
+check "and back home pauses again" "$(backend)" Stopped
+
+z down
+on_wifi Cafe
+z trusted check
+check "ztnet down stays down after leaving" "$(backend)" Stopped
+
+z up
+z trusted remove Home
+z trusted add Home --check 127.0.0.1:18443 > /dev/null
+check "re-adding at a cafe changes the Wi-Fi name" "$(cut -f 2 "$work/state/trusted-networks")" Cafe
+z trusted remove Home
+on_wifi Lab39
+z trusted add Home --check 127.0.0.1:18443 > /dev/null
+z up
+on_wifi Cafe
+z trusted check
+sed -i 's/18443/18444/' "$work/state/trusted-networks"
+on_wifi Lab39
+z trusted check
+check "a copied Wi-Fi name without the router's key is not trusted" "$(backend)" Running
+sed -i 's/18444/18443/' "$work/state/trusted-networks"
+
+z trusted check
+check "the real router pauses" "$(backend)" Stopped
+z trusted off
+check "turning the setting off resumes" "$(backend)" Running
+z trusted check
+check "and nothing pauses while it is off" "$(backend)" Running
+z trusted on
+check "turning it on again pauses" "$(backend)" Stopped
+
+z trusted off
+z up
+on_wifi Cafe
+z trusted home exit
+z trusted on
+echo on > "$work/exit"
+on_wifi Lab39
+z trusted check
+check "home exit: the exit node goes off at home" "$(cat "$work/exit")" off
+check "home exit: the network stays on" "$(backend)" Running
+on_wifi Cafe
+z trusted check
+check "home exit: the exit node comes back elsewhere" "$(cat "$work/exit")" on
+on_wifi Lab39
+z trusted check
+echo on > "$work/exit"
+z trusted check
+check "home exit: choosing an exit at home is Connect Anyway" "$(state)" "paused= anyway=Home "
+z down
+z trusted check
+check "home exit: the switch is not about the exit node" "$(state)" "paused= anyway=Home "
+z up
+echo off > "$work/exit"
+on_wifi Cafe
+z trusted check
+on_wifi Lab39
+echo on > "$work/exit"
+z trusted check
+if z trusted home pause 2> /dev/null; then
+  check "the mode does not change while paused" changed kept
+else
+  check "the mode does not change while paused" kept kept
+fi
+
+if z trusted add Other --check 127.0.0.1:18999 > /dev/null 2>&1; then
+  check "a router check that does not answer is refused" accepted refused
+else
+  check "a router check that does not answer is refused" refused refused
+fi
+
+[[ $fails -eq 0 ]] || { echo "$fails failed" >&2; exit 1; }
+echo "all passed"

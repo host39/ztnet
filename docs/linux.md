@@ -1,6 +1,6 @@
 # ZTNET on Linux
 
-The `ztnet` package joins a Debian, Ubuntu or Raspberry Pi OS machine to the private network in one step and, when the person asks for it, adds the Headquarter device agent in the same step (#27). It follows [ADR-001](adr/001-upstream-and-headscale-compatibility.md) (the official Tailscale client is the network component) and Headquarter's [ADR-006](https://github.com/host39/headquarter/blob/main/docs/adr/006-shared-device-component-with-ztnet.md) (ZTNET owns the bundle, Headquarter owns the agent). Its firewall helper enforces per-app rules ([docs/firewall.md](firewall.md), #32). There is no user interface yet.
+The `ztnet` package joins a Debian, Ubuntu or Raspberry Pi OS machine to the private network in one step and, when the person asks for it, adds the Headquarter device agent in the same step (#27). It follows [ADR-001](adr/001-upstream-and-headscale-compatibility.md) (the official Tailscale client is the network component) and Headquarter's [ADR-006](https://github.com/host39/headquarter/blob/main/docs/adr/006-shared-device-component-with-ztnet.md) (ZTNET owns the bundle, Headquarter owns the agent). Its firewall helper enforces per-app rules ([docs/firewall.md](firewall.md), #32), and it pauses the network on trusted networks ([docs/trusted-networks.md](trusted-networks.md), #13). There is no user interface yet.
 
 ## What the Package Holds
 
@@ -9,9 +9,10 @@ The `ztnet` package joins a Debian, Ubuntu or Raspberry Pi OS machine to the pri
 | `/usr/bin/ztnet` | The setup command, from `apps/linux/ztnet` |
 | `/usr/libexec/ztnet/ztnet-firewalld` | The firewall helper, from `apps/firewall`; `ztnet firewall` runs it |
 | `/usr/lib/systemd/system/ztnet-firewalld.service` | The helper's service, from `apps/linux/packaging` |
+| `/usr/lib/NetworkManager/dispatcher.d/90-ztnet-trusted` | Runs `ztnet trusted check` after each connection change ([trusted-networks.md](trusted-networks.md), #13) |
 | `/usr/share/ztnet/headquarter-agent.pin` | The Headquarter agent release this package bundles, from `apps/linux/headquarter-agent.pin` |
 
-The helper is a compiled binary, so the package is built per architecture (`amd64` and `arm64`). Installing it creates the `ztnet` group, adds the user who ran `sudo apt install` to it and starts `ztnet-firewalld`; with no rules the firewall table is empty. It depends on the official `tailscale` package from Tailscale's own repository and on `nftables`, recommends `curl` for downloading the agent and only suggests `headquarter-agent`, so installing ZTNET adds nothing of Headquarter.
+The helper is a compiled binary, so the package is built per architecture (`amd64` and `arm64`). Installing it creates the `ztnet` group, adds the user who ran `sudo apt install` to it and starts `ztnet-firewalld`; with no rules the firewall table is empty. It depends on the official `tailscale` package from Tailscale's own repository, on `nftables`, and on `openssl` and `curl` (the trusted network check and the exit node switch; `curl` also downloads the agent), and only suggests `headquarter-agent`, so installing ZTNET adds nothing of Headquarter.
 
 ## Setup
 

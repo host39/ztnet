@@ -17,7 +17,10 @@ import libtailscale.Libtailscale
  * guards it with the DUMP permission, which only the shell and the system hold.
  *
  * Methods: `status`, `rules`, `set-rules` (the rule document as the argument), `activity`,
- * `start-vpn` and `stop-vpn`. The result is under `result`, or an error under `error`.
+ * `start-vpn` and `stop-vpn`. Trusted networks (#13) until their screens exist: `trusted`,
+ * `set-trusted` (`{"enabled","home","networks"}` as the argument), `trusted-here` (the current
+ * Wi-Fi name and gateway) and `trusted-pin` (a host:port, the router check on the current network).
+ * The result is under `result`, or an error under `error`.
  */
 class FirewallProvider : ContentProvider() {
   override fun onCreate(): Boolean = true
@@ -45,6 +48,18 @@ class FirewallProvider : ContentProvider() {
           App.get()
           UninitializedApp.get().startVPN()
           result("starting")
+        }
+        "trusted" -> result(Libtailscale.trustedStatus(TrustedNetworks.dir(context)))
+        "set-trusted" -> {
+          if (arg.isNullOrBlank()) return error("set-trusted needs the list as its argument")
+          Libtailscale.trustedSetConfig(TrustedNetworks.dir(context), arg)
+          TrustedNetworks.evaluateSoon(context)
+          result(Libtailscale.trustedStatus(TrustedNetworks.dir(context)))
+        }
+        "trusted-here" -> result(TrustedNetworks.here(context))
+        "trusted-pin" -> {
+          if (arg.isNullOrBlank()) return error("trusted-pin needs a host:port")
+          result(TrustedNetworks.pin(context, arg))
         }
         "stop-vpn" -> {
           UninitializedApp.get().stopVPN()

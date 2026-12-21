@@ -14,6 +14,7 @@ import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.util.TSLog
 import io.github.host39.ztnet.Firewall
+import io.github.host39.ztnet.TrustedNetworks
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -52,6 +53,10 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int =
       when (intent?.action) {
         ACTION_STOP_VPN -> {
+          // ZTNET trusted networks: a stop that is not a pause is the member's switch.
+          if (intent?.getBooleanExtra(TrustedNetworks.EXTRA_PAUSE, false) != true) {
+            TrustedNetworks.onMemberSwitch(this, false)
+          }
           app.setWantRunning(false)
           close()
           START_NOT_STICKY
@@ -72,6 +77,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
         }
         ACTION_START_VPN -> {
           showForegroundNotification()
+          TrustedNetworks.onMemberSwitch(this, true) // ZTNET trusted networks
           app.setWantRunning(true)
           Libtailscale.requestVPN(this)
           START_STICKY

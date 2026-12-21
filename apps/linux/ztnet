@@ -3,7 +3,8 @@
 # through the official Tailscale client and, when asked, installs the Headquarter agent release
 # this package names, writes its config and enrolls it. Secrets come from files or standard
 # input, never from arguments, so they stay out of shell history and process lists.
-# `ztnet firewall` hands over to the firewall helper (#32, ADR-003).
+# `ztnet firewall` hands over to the firewall helper (#32, ADR-003). `ztnet trusted` pauses the
+# network on trusted networks (#13, ADR-008); NetworkManager runs `ztnet trusted check`.
 set -euo pipefail
 
 PIN=/usr/share/ztnet/headquarter-agent.pin
@@ -11,12 +12,22 @@ FIREWALL=/usr/libexec/ztnet/ztnet-firewalld
 RELEASES=https://github.com/host39/headquarter/releases/download
 AGENT_CONFIG=/etc/headquarter-agent/config.json
 AGENT_STATE=/var/lib/headquarter-agent/state.json
+# ZTNET_STATE_DIR is for scripts/test-trusted.sh.
+STATE_DIR=${ZTNET_STATE_DIR:-/var/lib/ztnet}
+TRUSTED_LIST=$STATE_DIR/trusted-networks
+TRUSTED_STATE=$STATE_DIR/trusted-state
+TRUSTED_OFF=$STATE_DIR/trusted-off
+TRUSTED_EXIT=$STATE_DIR/trusted-exit-only
+TAILSCALED_SOCKET=/var/run/tailscale/tailscaled.sock
 
 usage() {
   cat <<'USAGE'
 Usage: ztnet setup --auth-key-file <path|-> [--login-server <url>]
                    [--hub <host:port> --enroll-token-file <path|-> [--agent-package <file>]]
        ztnet firewall <command>    (see `ztnet firewall help`)
+       ztnet up | down             The connect switch
+       ztnet trusted [list | add <name> [--ssid <name> | --any-ssid] [--check <host:port>]
+                     | remove <name> | on | off | home <pause|exit> | check]
 
 Joins this machine to the private network with the official Tailscale client: hosted
 Tailscale by default, a Headscale server with --login-server. The local network stays
@@ -31,6 +42,13 @@ the Headquarter agent release this package names, writes its config and enrolls 
                                 it must match the pinned release all the same
 
 Only one of the two secrets can come from standard input.
+
+`ztnet down` stays down on every network. On a trusted network ZTNET pauses a running
+network and resumes it on leaving; `ztnet up` there means Connect Anyway. `trusted add`
+trusts the current network: its Wi-Fi name (unless --any-ssid) and the router check, the
+TLS key of an HTTPS server on it (the gateway's port 443 unless --check). `on` and `off`
+turn Pause On Trusted Networks on or off. `home exit` keeps the network on at home and only
+turns the exit node off there, and on again elsewhere; `home pause` pauses it all (default).
 USAGE
 }
 
@@ -149,6 +167,276 @@ setup() {
   fi
 }
 
+# The decision, the same as android/libtailscale/trusted Step (spec/trusted/vectors.json).
+# current is "" without a network, "-" when it is not trusted, or the trusted network's name.
+# Sets next_paused, next_anyway and action ("", down or up).
+trusted_step() {
+  local paused=$1 anyway=$2 kind=$3 enabled=$4 current=$5 running=$6 trusted=no
+  if [[ -n "$current" && "$current" != - ]]; then trusted=yes; fi
+  action='' next_paused='' next_anyway=''
+  case "$kind" in
+    on)
+      if [[ $trusted == yes ]]; then next_anyway=$current; fi
+      return 0
+      ;;
+    off) return 0 ;;
+  esac
+  if [[ -n "$anyway" && -n "$current" && "$current" != "$anyway" ]]; then anyway=''; fi
+  next_paused=$paused next_anyway=$anyway
+  if [[ -n "$paused" ]]; then
+    if [[ $running == yes ]]; then
+      next_paused=''
+      if [[ $trusted == yes ]]; then next_anyway=$current; fi
+    elif [[ $enabled != yes || "$current" == - ]]; then
+      next_paused='' action=up
+    elif [[ $trusted == yes ]]; then
+      next_paused=$current
+    fi
+  elif [[ $enabled == yes && $trusted == yes && $running == yes && "$anyway" != "$current" ]]; then
+    next_paused=$current action=down
+  fi
+  return 0
+}
+
+trusted_lock() {
+  exec 9> /run/ztnet-trusted.lock
+  flock 9
+}
+
+trusted_load() {
+  paused='' anyway='' enabled=yes exit_only=no
+  if [[ -r "$TRUSTED_STATE" ]]; then
+    paused=$(sed -n 's/^paused=//p' "$TRUSTED_STATE")
+    anyway=$(sed -n 's/^anyway=//p' "$TRUSTED_STATE")
+  fi
+  if [[ -e "$TRUSTED_OFF" ]]; then enabled=no; fi
+  if [[ -e "$TRUSTED_EXIT" ]]; then exit_only=yes; fi
+}
+
+trusted_save() {
+  mkdir -p "${TRUSTED_STATE%/*}"
+  printf 'paused=%s\nanyway=%s\n' "$next_paused" "$next_anyway" > "$TRUSTED_STATE.tmp"
+  mv -f -- "$TRUSTED_STATE.tmp" "$TRUSTED_STATE"
+}
+
+# Prints yes when the tunnel runs (and, with `home exit`, uses an exit node).
+tunnel_running() {
+  local status
+  status=$(tailscale status --json --peers=false 2> /dev/null) || true
+  if [[ "$status" =~ \"BackendState\":\ *\"(Running|Starting)\" ]] &&
+    [[ $exit_only == no || "$status" == *'"ExitNodeStatus"'* ]]; then
+    echo yes
+  else
+    echo no
+  fi
+}
+
+# Upstream remembers the exit node it turns off and turns that one on again.
+use_exit_node() {
+  curl --fail --silent --show-error --unix-socket "$TAILSCALED_SOCKET" -X POST \
+    "http://local-tailscaled.sock/localapi/v0/set-use-exit-node-enabled?enabled=$1" > /dev/null
+}
+
+# Prints the interface and gateway of the default route, outside the tunnel.
+default_route() {
+  ip -o -4 route show default 2>/dev/null | awk '{
+    dev = ""; via = ""
+    for (i = 1; i < NF; i++) { if ($i == "dev") dev = $(i + 1); if ($i == "via") via = $(i + 1) }
+    if (dev != "" && dev != "tailscale0") { print dev, via; exit }
+  }'
+}
+
+wifi_ssid() {
+  local connection
+  command -v nmcli > /dev/null || return 0
+  connection=$(nmcli -g GENERAL.CONNECTION device show "$1" 2> /dev/null) || return 0
+  [[ -n "$connection" ]] || return 0
+  nmcli -g 802-11-wireless.ssid connection show "$connection" 2> /dev/null || true
+}
+
+# The router check: sha256//<base64> of the TLS public key at host:port, or nothing. The
+# certificate is not verified on purpose: the pin of its key is the check.
+pin_of() {
+  local key
+  key=$(timeout 5 openssl s_client -connect "$1" < /dev/null 2> /dev/null |
+    openssl x509 -pubkey -noout 2> /dev/null) || return 0
+  [[ -n "$key" ]] || return 0
+  printf 'sha256//%s\n' "$(openssl pkey -pubin -outform der <<< "$key" |
+    openssl dgst -sha256 -binary | base64 -w 0)"
+}
+
+# Prints the trusted network this machine is on, "-" for another network, nothing without one.
+trusted_current() {
+  local dev gateway ssid name want check pin
+  local -A pins=()
+  read -r dev gateway < <(default_route) || true
+  [[ -n "${dev-}" ]] || return 0
+  ssid=$(wifi_ssid "$dev")
+  if [[ -r "$TRUSTED_LIST" ]]; then
+    while IFS=$'\t' read -r name want check pin; do
+      [[ -n "$name" ]] || continue
+      if [[ -n "$want" && -n "$ssid" && "$want" != "$ssid" ]]; then continue; fi
+      [[ -v "pins[$check]" ]] || pins[$check]=$(pin_of "$check")
+      if [[ -n "${pins[$check]}" && "${pins[$check]}" == "$pin" ]]; then
+        echo "$name"
+        return 0
+      fi
+    done < "$TRUSTED_LIST"
+  fi
+  echo -
+}
+
+# After a network change: pauses or resumes.
+trusted_check() {
+  local running current
+  trusted_lock
+  trusted_load
+  running=$(tunnel_running)
+  # Nothing to pause or resume: no router check.
+  if [[ -z "$paused" && -z "$anyway" && ( $running != yes || $enabled != yes ) ]]; then return 0; fi
+  current=$(trusted_current)
+  trusted_step "$paused" "$anyway" network "$enabled" "$current" "$running"
+  trusted_save
+  case "$action/$exit_only" in
+    down/no) tailscale down ;;
+    up/no) tailscale up ;;
+    down/yes) use_exit_node false ;;
+    up/yes) use_exit_node true ;;
+  esac
+  case "$action" in
+    down) logger -t ztnet "paused on the trusted network $current" || true ;;
+    up) logger -t ztnet "resumed after leaving a trusted network" || true ;;
+  esac
+}
+
+# The member's connect switch: `up` on a trusted network is Connect Anyway, `down` stays down.
+switch() {
+  [[ $EUID -eq 0 ]] || fail "run as root"
+  trusted_lock
+  trusted_load
+  # With `home exit` the switch is not about the exit node.
+  if [[ $exit_only == yes ]]; then
+    if [[ "$1" == on ]]; then tailscale up; else tailscale down; fi
+    return 0
+  fi
+  if [[ "$1" == on ]]; then
+    tailscale up
+    trusted_step "$paused" "$anyway" on "$enabled" "$(trusted_current)" yes
+  else
+    trusted_step "$paused" "$anyway" off "$enabled" '' no
+    tailscale down
+  fi
+  trusted_save
+}
+
+trusted_list() {
+  local name want check pin
+  if [[ -e "$TRUSTED_OFF" ]]; then
+    echo "Pause On Trusted Networks: off"
+  else
+    echo "Pause On Trusted Networks: on"
+  fi
+  trusted_load
+  if [[ $exit_only == yes ]]; then
+    echo "At home: exit node off"
+  else
+    echo "At home: paused"
+  fi
+  [[ -z "$paused" ]] || echo "Paused on: $paused"
+  [[ -z "$anyway" ]] || echo "Connect Anyway on: $anyway"
+  [[ -r "$TRUSTED_LIST" ]] || return 0
+  while IFS=$'\t' read -r name want check pin; do
+    printf '%s\tWi-Fi %s\trouter check %s %s\n' "$name" "${want:-(any)}" "$check" "$pin"
+  done < "$TRUSTED_LIST"
+}
+
+trusted_add() {
+  local name=${1-} ssid='' any=no check='' dev='' gateway='' pin
+  [[ -n "$name" && "$name" != - && "$name" != *$'\t'* ]] || fail "trusted add needs a name"
+  shift
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --any-ssid)
+        any=yes
+        shift
+        ;;
+      --ssid | --check)
+        [[ $# -ge 2 ]] || fail "$1 needs a value"
+        if [[ "$1" == --ssid ]]; then ssid=$2; else check=$2; fi
+        shift 2
+        ;;
+      *) fail "unknown option $1" ;;
+    esac
+  done
+  read -r dev gateway < <(default_route) || true
+  [[ -n "${dev-}" ]] || fail "this machine has no network to trust"
+  if [[ $any == no && -z "$ssid" ]]; then ssid=$(wifi_ssid "$dev"); fi
+  if [[ -z "$check" ]]; then
+    [[ -n "${gateway-}" ]] || fail "the default route has no gateway; give --check <host:port>"
+    check="$gateway:443"
+  fi
+  [[ "$check" =~ ^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+):[0-9]{1,5}$ && "$ssid" != *$'\t'* ]] ||
+    fail "--check must be host:port"
+  pin=$(pin_of "$check")
+  [[ -n "$pin" ]] || fail "the router check $check does not answer with TLS on this network"
+  mkdir -p "${TRUSTED_LIST%/*}"
+  {
+    [[ ! -r "$TRUSTED_LIST" ]] || awk -F '\t' -v n="$name" '$1 != n' "$TRUSTED_LIST"
+    printf '%s\t%s\t%s\t%s\n' "$name" "$ssid" "$check" "$pin"
+  } > "$TRUSTED_LIST.tmp"
+  mv -f -- "$TRUSTED_LIST.tmp" "$TRUSTED_LIST"
+  echo "ztnet: trusted $name (Wi-Fi ${ssid:-any}, router check $check $pin)"
+}
+
+trusted() {
+  local command=${1:-list}
+  [[ $# -eq 0 ]] || shift
+  case "$command" in
+    list) trusted_list ;;
+    step)
+      # For scripts/test-trusted.sh: paused anyway kind enabled current running.
+      [[ $# -eq 6 ]] || fail "trusted step needs six values"
+      trusted_step "$@"
+      printf '%s\t%s\t%s\n' "$next_paused" "$next_anyway" "$action"
+      ;;
+    add | remove | on | off | home | check)
+      [[ $EUID -eq 0 ]] || fail "run as root"
+      case "$command" in
+        add) trusted_add "$@" ;;
+        remove)
+          if ! [[ -n "${1-}" && -r "$TRUSTED_LIST" ]] ||
+            ! awk -F '\t' -v n="$1" '$1 == n { found = 1 } END { exit !found }' "$TRUSTED_LIST"; then
+            fail "${1-} is not a trusted network"
+          fi
+          awk -F '\t' -v n="$1" '$1 != n' "$TRUSTED_LIST" > "$TRUSTED_LIST.tmp"
+          mv -f -- "$TRUSTED_LIST.tmp" "$TRUSTED_LIST"
+          ;;
+        on) rm -f -- "$TRUSTED_OFF" ;;
+        home)
+          trusted_load
+          [[ "${1-}" == pause || "${1-}" == exit ]] || fail "trusted home needs pause or exit"
+          local wanted=no
+          if [[ "$1" == exit ]]; then wanted=yes; fi
+          if [[ -n "$paused" && $wanted != "$exit_only" ]]; then
+            fail "change what happens at home after leaving the trusted network, or after Connect Anyway"
+          fi
+          mkdir -p "${TRUSTED_EXIT%/*}"
+          if [[ "$1" == exit ]]; then touch -- "$TRUSTED_EXIT"; else rm -f -- "$TRUSTED_EXIT"; fi
+          ;;
+        off)
+          mkdir -p "${TRUSTED_OFF%/*}"
+          touch -- "$TRUSTED_OFF"
+          ;;
+      esac
+      trusted_check
+      ;;
+    *)
+      usage >&2
+      exit 2
+      ;;
+  esac
+}
+
 case "${1-}" in
   setup)
     shift
@@ -158,6 +446,12 @@ case "${1-}" in
     shift
     [[ "${1-}" != daemon ]] || fail "the firewall helper runs as the ztnet-firewalld service"
     exec "$FIREWALL" "$@"
+    ;;
+  up) switch on ;;
+  down) switch off ;;
+  trusted)
+    shift
+    trusted "$@"
     ;;
   help | --help | -h) usage ;;
   *)

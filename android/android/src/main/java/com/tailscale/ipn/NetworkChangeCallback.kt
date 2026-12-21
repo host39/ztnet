@@ -9,6 +9,7 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.util.Log
 import com.tailscale.ipn.util.TSLog
+import io.github.host39.ztnet.TrustedNetworks
 import java.util.concurrent.locks.ReentrantLock
 import kotlin.concurrent.withLock
 import libtailscale.Libtailscale
@@ -196,6 +197,7 @@ object NetworkChangeCallback {
 
     if (newNetwork != oldNetwork) {
       underlyingNetworkListener?.invoke(newNetwork)
+      TrustedNetworks.onNetworkChanged() // ZTNET trusted networks
       return true
     }
 

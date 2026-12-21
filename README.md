@@ -23,6 +23,7 @@ ZTNET is a simple private network for a homelab, built as a thin layer over the 
 | `android/` | The official Tailscale Android app, plus our custom changes. A vendored copy, synced by the script below. |
 | `apps/linux/` | The `ztnet` Linux package: one setup step for the network and, optionally, the Headquarter agent ([docs/linux.md](docs/linux.md)), and the firewall helper's service. |
 | `apps/openwrt/` | The `ztnet` OpenWrt package: upstream tailscaled slimmed with upstream's build tags, the `ztnet` command, the procd service and UCI config ([docs/openwrt.md](docs/openwrt.md)). |
+| `spec/trusted/`, `android/libtailscale/trusted/` | Pause on trusted networks: the decision test vectors Linux and Android share, and the Android side's decision in Go ([docs/trusted-networks.md](docs/trusted-networks.md)). |
 | `apps/firewall/` | `ztnet-firewalld`, the per-app firewall helper for Linux, shipped in the `ztnet` package ([docs/firewall.md](docs/firewall.md)). |
 | `spec/firewall/` | The firewall test vectors Linux and Android share. |
 | `spec/policy/` | The reference access policy for hosted Tailscale and Headscale, with its own tests ([docs/access.md](docs/access.md)). |
@@ -89,3 +90,14 @@ ZTNET keeps the local network reachable while an exit node is in use; upstream t
 | `android/src/main/java/com/tailscale/ipn/ui/dataSource/LoginActionsDataSource.kt` | `login()` sets `ExitNodeAllowLANAccess = true` in the sign-in preferences | Every sign-in path (browser, auth key, custom server) goes through it |
 | `android/src/main/java/com/tailscale/ipn/IntegrationLoginWorker.kt` | The managed sign-in sets `ExitNodeAllowLANAccess = true` | The one sign-in path outside `login()` |
 | `android/src/main/java/com/tailscale/ipn/IPNReceiver.java` | The `USE_EXIT_NODE` intent's `allowLanAccess` defaults to `true` | An automation that selects an exit without the extra would otherwise turn LAN access off |
+
+### Trusted Networks (#13)
+
+On a trusted network the app pauses the tunnel, or only turns the exit node off, and undoes it on leaving ([ADR-008](docs/adr/008-pause-on-trusted-networks.md), [docs/trusted-networks.md](docs/trusted-networks.md)). The code is in new files (`android/libtailscale/trusted/`, `android/libtailscale/ztnet_trusted.go`, `TrustedNetworks.kt` beside the firewall's); upstream files get only these hooks, each marked with a `ZTNET` comment.
+
+| File under `android/` | Change | Reason |
+| --- | --- | --- |
+| `android/src/main/java/com/tailscale/ipn/NetworkChangeCallback.kt` | Tells `TrustedNetworks` when the default network changes | Arriving and leaving are default network changes |
+| `android/src/main/java/com/tailscale/ipn/IPNService.kt` | Reports start and stop requests to `TrustedNetworks`, except its own pause | A stop from the member stays a stop after leaving; a start at home is Connect Anyway |
+| `android/src/main/AndroidManifest.xml` | Declares `TrustedNetworkReceiver` (not exported), and `ACCESS_FINE_LOCATION` and `ACCESS_BACKGROUND_LOCATION` | Android wakes the app with it while paused; Android gives the Wi-Fi name only with location, also in the background |
+| `android/src/main/java/io/github/host39/ztnet/FirewallProvider.kt` | `trusted`, `set-trusted`, `trusted-here` and `trusted-pin` methods | The adb control path until the screens exist |

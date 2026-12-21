@@ -1,0 +1,9 @@
+#!/bin/sh
+# NetworkManager runs this after each connection change: pause on a trusted network, resume
+# on leaving (#13, ADR-008).
+case "$2" in
+  up | down | dhcp4-change | dhcp6-change | connectivity-change) ;;
+  *) exit 0 ;;
+esac
+[ "$1" != tailscale0 ] || exit 0
+exec /usr/bin/ztnet trusted check
