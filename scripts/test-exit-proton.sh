@@ -163,11 +163,8 @@ attach member 10.78.0.11
 wg genkey > "$work/proton.key"
 run_in proton ip link add wg0 type wireguard
 run_in proton wg set wg0 listen-port 51820 private-key "$work/proton.key"
-proton_up() {
-  run_in proton ip link set wg0 up
-  run_in proton ip route replace "$tunnel/32" dev wg0
-}
-proton_up
+run_in proton ip link set wg0 up
+run_in proton ip route add "$tunnel/32" dev wg0
 for address in "$internet" 9.9.9.9; do
   run_in proton ip addr add "$address/32" dev lo
   ip route add "$address/32" via "$proton" dev zt-lab
@@ -265,7 +262,9 @@ check "tailnet and home LAN traffic do not go through Proton"
 in_exit() { nsenter --net="/proc/$(docker inspect -f '{{.State.Pid}}' "$(compose ps -q protonvpn)")/ns/net" "$@"; }
 uplink=$(in_exit curl --noproxy "*" -s -m 3 --interface eth0 "http://$internet/" || true)
 [[ "$uplink" == 10.78.0.* ]] || fail "the test cannot see a leak: the lab uplink does not reach the internet"
-run_in proton ip link set wg0 down
+# Without its peer the server ignores the exit, like a server that is gone.
+peer=$(run_in proton wg show wg0 peers)
+run_in proton wg set wg0 peer "$peer" remove
 deadline=$((SECONDS + 300))
 until not_offered; do
   no_internet "Proton is down"
@@ -275,7 +274,7 @@ no_internet "the exit is gone"
 tailnet_direct || fail "the tailnet stopped working with the exit gone"
 check "with Proton down nothing leaks through the lab uplink and the exit is withdrawn"
 
-proton_up
+run_in proton wg set wg0 peer "$peer" allowed-ips "$tunnel/32"
 until_true 90 through_proton || fail "the exit does not come back with Proton"
 check "the exit comes back with Proton"
 
