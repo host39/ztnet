@@ -49,7 +49,7 @@ The owner also wants ProtonVPN on the small OpenWrt routers, for a chosen interf
 
 ### What Exists
 
-atb00ker/proton-pack already ships an OpenWrt package: a shell script (`proton-pack`), a uci config and a procd service that keep a kernel WireGuard interface `proton` pointed at a Proton server the `protonvpn` container hands out (by country or fastest, with rotation). The router holds only its own WireGuard key and a client token, never Proton credentials. Dependencies: `kmod-wireguard`, `wireguard-tools`, plus `jsonfilter` and `uclient-fetch` from base OpenWrt. Today it routes the whole router: the peer gets `route_allowed_ips` for `0.0.0.0/0` in the main table, and the whole `lan` zone forwards into the `proton` zone. It is not yet run on a real router.
+atb00ker/proton-pack already ships an OpenWrt package: a shell script (`proton-pack`), a uci config and a procd service that keep a kernel WireGuard interface `proton` pointed at a Proton server the `protonvpn` container hands out (by country or fastest, with rotation). The router holds only its own WireGuard key and a client token, never Proton credentials. Dependencies: `kmod-wireguard`, `wireguard-tools`, plus `jsonfilter` and `uclient-fetch` from base OpenWrt. Before #49 it routed the whole router: the peer got `route_allowed_ips` for `0.0.0.0/0` in the main table, and the whole `lan` zone forwarded into the `proton` zone. It has not run on a real router yet.
 
 ### Options
 
@@ -72,7 +72,7 @@ Option A sizes are estimates from package sizes, not measured on a router.
 
 ### Recommendation
 
-Option A: change proton-pack's OpenWrt package so the tunnel serves one chosen interface (a uci `source` setting, `lan` by default) through its own routing table, a netifd rule and a blackhole fallback, replacing today's whole-router default route (no compatibility path before 1.0). Test it beside the `ztnet` package in an OpenWrt container like `scripts/test-openwrt.sh`. The Proton code stays in proton-pack; ZTNET documents the combination. Filed as #49.
+Option A: change proton-pack's OpenWrt package so the tunnel serves one chosen interface (a uci `source` setting, `lan` by default) through its own routing table, a netifd rule and a blackhole fallback, replacing today's whole-router default route (no compatibility path before 1.0). Test it beside the `ztnet` package in an OpenWrt container like `scripts/test-openwrt.sh`. The Proton code stays in proton-pack; ZTNET documents the combination ([openwrt.md](../openwrt.md#one-network-through-protonvpn)). Built in #49; it also answers the network's DNS inside the tunnel and refuses its IPv6, which would otherwise leave through the uplink.
 
 ## Consequences
 
@@ -91,7 +91,7 @@ Option A: change proton-pack's OpenWrt package so the tunnel serves one chosen i
 ## Follow-Ups
 
 - Check option C (a desktop with Proton's own app) for coexistence with `tailscaled` before building it.
-- #49: ProtonVPN on one router interface (option A below), tested beside the `ztnet` router package.
+- Run ProtonVPN on one router interface (#49) on a real router.
 - Watch juanfont/headscale#1545.
 - Verify on real devices: a phone using the Proton exit node with LAN access on.
 

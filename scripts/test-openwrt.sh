@@ -7,7 +7,7 @@
 # the LAN through the advertised route, the router's own services stay closed to the tailnet, and
 # the LAN's normal routing still works. Prints the installed size and tailscaled's memory. Then an
 # upgrade keeps the config, `ztnet off` removes the fw4 zone and the names, and removal leaves the
-# node key.
+# node key. OpenWrt's own backup and restore brings the router back as the same device.
 #
 # With a Headquarter agent package (#28), `ztnet setup --hub` is checked too: it needs a token and
 # a pinned release, refuses a package that does not match the pin and a router without the RAM or flash, then installs the agent,
@@ -16,8 +16,16 @@
 # `ztnet refresh` for tailnet.refresh, and a second setup keeps the enrollment. Prints the pair's
 # installed size and memory.
 #
+# With proton-pack's OpenWrt files (#49), a second network, guest, is sent through a stand-in
+# Proton server (scripts/test-openwrt-proton.py): its internet traffic and DNS use the tunnel,
+# the LAN and the tailnet do not, and nothing of it leaves through the WAN while the tunnel is
+# down, IPv6 included. Then the same with the LAN as the chosen network, beside tailscaled's rules.
+#
 #   sudo scripts/test-openwrt.sh <ztnet_<version>_x86_64.apk> <tailscaled for x86_64> <headscale> \
-#     [headquarter-agent_<version>_x86_64.apk]
+#     [headquarter-agent_<version>_x86_64.apk or ''] [<proton-pack>/apps/openwrt/files <wireguard>]
+#
+# <wireguard> is a directory with a static `wg` and OpenWrt's netifd script `wireguard.sh`, and,
+# only where the kernel has no WireGuard, a static `wireguard-go`.
 #
 # The tailscaled build runs the tailnet device; headscale is a static Headscale binary
 # (go install github.com/juanfont/headscale/cmd/headscale@v0.29.8). The three namespaces are
@@ -29,8 +37,11 @@ package=${1-}
 peer_binary=${2-}
 headscale=${3-}
 agent=${4-}
-if [[ ! -f "$package" || ! -f "$peer_binary" || ! -f "$headscale" || ( -n "$agent" && ! -f "$agent" ) ]]; then
-  echo "Usage: $0 <ztnet_<version>_x86_64.apk> <tailscaled> <headscale> [headquarter-agent.apk]" >&2
+proton=${5-}
+wireguard=${6-}
+if [[ ! -f "$package" || ! -f "$peer_binary" || ! -f "$headscale" || ( -n "$agent" && ! -f "$agent" ) ||
+  ( -n "$proton" && ! ( -f "$proton/proton-pack" && -x "$wireguard/wg" && -f "$wireguard/wireguard.sh" ) ) ]]; then
+  echo "Usage: $0 <ztnet_<version>_x86_64.apk> <tailscaled> <headscale> [headquarter-agent.apk] [<proton-pack files> <wireguard>]" >&2
   exit 2
 fi
 [[ $(id -u) -eq 0 ]] || { echo "run as root: the test links the namespaces with veth pairs" >&2; exit 2; }
@@ -40,9 +51,13 @@ alpine=alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada1899
 run=ztnet-test-$$
 work=$(mktemp -d)
 hub=
+internet=
+server=
 cleanup() {
   [[ -z "$hub" ]] || kill "$hub" 2> /dev/null || true
-  docker rm -f "$run-router" "$run-net" "$run-lan" > /dev/null 2>&1 || true
+  [[ -z "$internet" ]] || kill "$internet" 2> /dev/null || true
+  [[ -z "$server" ]] || kill "$server" 2> /dev/null || true
+  docker rm -f "$run-router" "$run-net" "$run-lan" "$run-guest" > /dev/null 2>&1 || true
   rm -rf -- "$work"
 }
 trap cleanup EXIT
@@ -123,7 +138,10 @@ config interface 'wan'
 UCI
 
 wait_link() { echo "while ! [ -e /sys/class/net/$1 ]; do sleep 0.2; done"; }
-tun=(--cap-add NET_ADMIN --cap-add NET_RAW --device /dev/net/tun --network none)
+# A kernel without IPv6 runs the rest of the test.
+ipv6=()
+[[ ! -d /proc/sys/net/ipv6 ]] || ipv6=(--sysctl net.ipv6.conf.all.disable_ipv6=0)
+tun=("${ipv6[@]}" --cap-add NET_ADMIN --cap-add NET_RAW --device /dev/net/tun --network none)
 # The internet side: Headscale and a tailnet device share one namespace.
 docker run -d --name "$run-net" "${tun[@]}" -v "$work:/work:ro" "$alpine" sh -c "$(wait_link eth0)
   ip addr add 172.30.0.2/24 dev eth0 && ip link set eth0 up
@@ -132,7 +150,8 @@ docker run -d --name "$run-net" "${tun[@]}" -v "$work:/work:ro" "$alpine" sh -c 
   exec /work/tailscaled --state=/var/lib/ts/state --socket=/tmp/ts.sock --tun=tailscale0 > /tmp/ts.log 2>&1" > /dev/null
 # The router boots procd once its two links exist. Its ujail needs SYS_ADMIN and mounts that
 # seccomp and AppArmor (on Ubuntu hosts) would refuse.
-docker create --name "$run-router" "${tun[@]}" --cap-add SYS_ADMIN --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
+docker create --name "$run-router" "${tun[@]}" --cap-add SYS_ADMIN \
+  --security-opt seccomp=unconfined --security-opt apparmor=unconfined \
   "$openwrt" sh -c "$(wait_link eth1); exec /sbin/init" > /dev/null
 docker cp "$work/network" "$run-router:/etc/config/network"
 docker start "$run-router" > /dev/null
@@ -303,7 +322,149 @@ PYTHON
     true
 fi
 
+if [[ -n "$proton" ]]; then
+  # The guest network, open to the WAN like any other, so a leak would show.
+  docker run -d --name "$run-guest" --cap-add NET_ADMIN "${ipv6[@]}" --network none \
+    "$alpine" sh -c "$(wait_link eth0)
+    ip addr add 192.168.60.10/24 dev eth0 && ip link set eth0 up
+    ip route add default via 192.168.60.1
+    ip -6 addr add fd00:60::10/64 dev eth0 nodad && ip -6 route add default via fd00:60::1
+    echo nameserver 192.168.60.1 > /etc/resolv.conf
+    exec sleep infinity" > /dev/null
+  link router guest g eth2 eth0
+  docker exec -i "$run-router" uci batch > /dev/null << 'UCI'
+set network.guest=interface
+set network.guest.device=eth2
+set network.guest.proto=static
+set network.guest.ipaddr=192.168.60.1/24
+add_list network.guest.ip6addr=fd00:60::1/64
+add_list network.wan.ip6addr=fd00:30::10/64
+set firewall.guest=zone
+set firewall.guest.name=guest
+add_list firewall.guest.network=guest
+set firewall.guest.input=REJECT
+set firewall.guest.output=ACCEPT
+set firewall.guest.forward=REJECT
+set firewall.guest_wan=forwarding
+set firewall.guest_wan.src=guest
+set firewall.guest_wan.dest=wan
+commit
+UCI
+  r '/etc/init.d/network reload && /etc/init.d/firewall reload' > /dev/null 2>&1
+
+  # ProtonVPN and the internet on the internet side: 203.0.113.2 and fd00:30::2 answer with the
+  # address a request came from, so the WAN's address means a leak.
+  n() { nsenter -t "$(pid net)" -n "$@"; }
+  wg="$wireguard/wg"
+  (umask 077 && "$wg" genkey > "$work/proton.key")
+  if [[ -x "$wireguard/wireguard-go" ]]; then
+    nsenter -t "$(pid net)" -n "$wireguard/wireguard-go" -f wg0 > /dev/null 2>&1 &
+    server=$!
+    for _ in $(seq 20); do ! n ip link show wg0 > /dev/null 2>&1 || break; sleep 0.2; done
+    docker cp "$wireguard/wireguard-go" "$run-router:/usr/bin/wireguard-go"
+  else
+    n ip link add wg0 type wireguard
+  fi
+  n "$wg" set wg0 listen-port 51820 private-key "$work/proton.key"
+  n ip addr add 10.2.0.1/24 dev wg0
+  n ip link set wg0 up
+  n ip addr add 203.0.113.2/32 dev lo
+  if [[ ${#ipv6[@]} -gt 0 ]]; then
+    n ip -6 addr add fd00:30::2/64 dev eth0 nodad
+    n ip -6 route add fd00:60::/64 via fd00:30::10
+  fi
+  nsenter -t "$(pid net)" -n python3 -I "$(dirname "$0")/test-openwrt-proton.py" 172.30.0.2 router-token \
+    "$("$wg" pubkey < "$work/proton.key")" &
+  internet=$!
+  source_of() { docker exec "$run-$1" wget -qO- -T 2 "http://$2/" 2> /dev/null || true; }
+  name_of() { docker exec "$run-$1" nslookup -type=a example.com 2> /dev/null | sed -n 's/^Address: //p' || true; }
+  # reaches <network> <address> <expected source>: within a minute, the address sees that source.
+  reaches() {
+    local end=$((SECONDS + 60)) seen
+    until seen=$(source_of "$1" "$2") && [[ "$seen" == "$3" ]]; do
+      ((SECONDS < end)) ||
+        fail "$1 reaches $2 from '$seen', not $3: $(r 'ip rule; ip route show table 1000; proton-pack status' 2>&1)"
+      sleep 1
+    done
+  }
+  leaves() { reaches "$1" 203.0.113.2 "$2"; }
+  no_leak() {
+    local seen
+    for _ in 1 2 3; do
+      seen="$(source_of guest 203.0.113.2)$(source_of guest '[fd00:30::2]')$(name_of guest)"
+      [[ -z "$seen" ]] || fail "$1: the guest network reached $seen"
+    done
+  }
+  leaves guest 172.30.0.10
+  [[ ${#ipv6[@]} -eq 0 || "$(source_of guest '[fd00:30::2]')" == fd00:60::10 ]] || fail "the test cannot see an IPv6 leak"
+
+  # As proton-pack's README installs it without the SDK.
+  docker cp "$wireguard/wg" "$run-router:/usr/bin/wg"
+  docker cp "$wireguard/wireguard.sh" "$run-router:/lib/netifd/proto/wireguard.sh"
+  docker cp "$proton/proton-pack" "$run-router:/usr/sbin/proton-pack"
+  docker cp "$proton/proton-pack.config" "$run-router:/etc/config/proton-pack"
+  docker cp "$proton/proton-pack.init" "$run-router:/etc/init.d/proton-pack"
+  docker cp "$proton/proton-pack.defaults" "$run-router:/root/90-proton-pack"
+  [[ ! -x "$wireguard/wireguard-go" ]] ||
+    r "sed -i 's/ip link add dev \(.*\) type wireguard/wireguard-go \1/' /lib/netifd/proto/wireguard.sh"
+  r 'chmod +x /usr/bin/wg /lib/netifd/proto/wireguard.sh /usr/sbin/proton-pack /etc/init.d/proton-pack
+     chown -R 0:0 /usr/sbin/proton-pack /etc/config/proton-pack /etc/init.d/proton-pack
+     sh /root/90-proton-pack && /etc/init.d/network restart' > /dev/null 2>&1 || fail "proton-pack install"
+  for _ in $(seq 30); do lan_up && break; sleep 1; done
+  leaves guest 172.30.0.10
+  peer=$(r 'proton-pack key')
+  n "$wg" set wg0 peer "$peer" allowed-ips 10.2.0.2/32
+  r 'uci set proton-pack.main.broker=http://172.30.0.2:3000
+     uci set proton-pack.main.token=router-token
+     uci set proton-pack.main.source=guest
+     uci set proton-pack.main.enabled=1
+     uci commit proton-pack
+     /etc/init.d/proton-pack enable && /etc/init.d/proton-pack start' > /dev/null 2>&1 || fail "proton-pack start"
+  leaves guest 10.2.0.2
+  [[ "$(name_of guest)" == 10.2.0.2 ]] || fail "guest DNS did not use the tunnel: '$(name_of guest)'"
+  [[ -z "$(source_of guest '[fd00:30::2]')" ]] || fail "the guest network's IPv6 leaves through the WAN"
+  leaves lan 172.30.0.10
+  reaches lan 100.64.0.2 100.64.0.1
+  echo "the chosen network and its DNS leave through Proton; the LAN and the tailnet do not"
+  r 'for pid in $(pgrep -f "proton-pack watch"); do echo "proton-pack memory: $(grep -E "VmRSS|RssAnon" /proc/$pid/status | tr -s " \t" " " | tr "\n" " ")"; done'
+
+  n "$wg" set wg0 peer "$peer" remove
+  no_leak "Proton does not answer"
+  r 'ifdown proton'
+  no_leak "the tunnel interface is down"
+  r '/etc/init.d/proton-pack stop && /etc/init.d/network reload && /etc/init.d/firewall reload' > /dev/null 2>&1
+  no_leak "proton-pack is stopped"
+  leaves lan 172.30.0.10
+  echo "with the tunnel down nothing of the chosen network leaves through the WAN"
+
+  # The default choice, the whole LAN, whose devices also use the tailnet.
+  n "$wg" set wg0 peer "$peer" allowed-ips 10.2.0.2/32
+  r 'uci set proton-pack.main.source=lan && uci commit proton-pack && ifup proton && /etc/init.d/proton-pack start' \
+    > /dev/null 2>&1
+  leaves lan 10.2.0.2
+  leaves guest 172.30.0.10
+  reaches lan 100.64.0.2 100.64.0.1
+  docker exec "$run-net" ping -c 2 -W 2 192.168.50.10 > /dev/null || fail "the tailnet does not reach the LAN beside Proton"
+  r 'uci set proton-pack.main.enabled=0 && uci commit proton-pack && /etc/init.d/proton-pack restart' > /dev/null 2>&1
+  leaves lan 172.30.0.10
+  r 'uci show network; uci show firewall' | grep protonpack_ | grep -v protonpack_server && fail "turning it off left settings"
+  echo "with the LAN chosen, the tailnet still bypasses Proton; turning it off restores the WAN"
+fi
+
 r 'pid=$(pidof tailscaled); echo "tailscaled memory: $(grep -E "VmRSS|VmHWM|RssAnon" /proc/$pid/status | tr -s " \t" " " | tr "\n" " ")"'
+
+# OpenWrt's own backup carries the settings and the node key (#52): after a wipe and a restore the
+# router is the same tailnet device with the same settings. Docker's own /etc/hosts mount is in the
+# way of a restore, which a router does not have.
+r 'uci set ztnet.main.names_refresh=7 && uci commit ztnet && sysupgrade -b /tmp/backup.tar.gz' > /dev/null 2>&1 ||
+  fail "sysupgrade -b"
+r 'umount /etc/hosts; /etc/init.d/ztnet stop; rm -rf /etc/ztnet /etc/config/ztnet; sysupgrade -r /tmp/backup.tar.gz' > /dev/null 2>&1 ||
+  fail "sysupgrade -r"
+[ "$(r 'uci get ztnet.main.names_refresh')" = 7 ] || fail "the backup lost the settings"
+r '/etc/init.d/ztnet start'
+for _ in $(seq 30); do r '[ "$(tailscale ip -4 2> /dev/null)" = 100.64.0.1 ]' && break; sleep 1; done
+r '[ "$(tailscale ip -4)" = 100.64.0.1 ] && tailscale status > /dev/null' || fail "the restored router is not the same device"
+echo "OpenWrt's backup restores the settings and the node key"
 
 # An upgrade (the same package again) keeps the config; off undoes the router changes.
 r 'uci set ztnet.main.router_access=1 && uci commit ztnet'

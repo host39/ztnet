@@ -100,6 +100,37 @@ Change a setting with `uci set ztnet.main.<option>=<value> && uci commit ztnet &
 
 The binary leaves out upstream's MagicDNS resolver to save 3 MiB. Instead `ztnet` writes `/tmp/hosts/ztnet` (RAM) from `tailscale status`, dnsmasq answers from it, and names under the tailnet's suffix never go to the upstream resolver. The service rewrites the file every `names_refresh` minutes, so a new or renamed device can take that long to resolve on the LAN; `ztnet refresh` reads it at once. Only full names resolve (`nas.tailnet.example`), not bare ones.
 
+## Backup and Restore
+
+OpenWrt's own backup covers ZTNET, with no code of ours: `/etc/config/ztnet` and `/etc/ztnet/` are on its keep list. In LuCI use System, Backup / Flash Firmware, or on the command line:
+
+```sh
+sysupgrade -b /tmp/router-backup.tar.gz   # copy it off the router
+sysupgrade -r /tmp/router-backup.tar.gz   # on the same router after a reset, with the ztnet package installed, then reboot
+```
+
+The restored router is the same tailnet device with the same settings. Keep the file private: it holds the router's node key, so whoever has it can join the network as this router. It also holds the router's other secrets, such as Wi-Fi passwords. Do not restore it to a second router while the first one is in use. Phones and computers have their own backup, without keys (#52).
+
+## One Network Through ProtonVPN
+
+One network of the router, for example guest Wi-Fi, can use ProtonVPN while the rest keeps the normal uplink (#49, [ADR-007](adr/007-provider-exits.md)). The code is proton-pack's [OpenWrt package](https://github.com/atb00ker/proton-pack/blob/main/apps/openwrt/README.md), installed next to `ztnet`. The router keeps a WireGuard tunnel to a Proton server handed out by the same proton-pack container that runs the lab's exit node ([exit-proton.md](exit-proton.md)), and never holds the Proton account.
+
+Install and register it as its README describes, then choose the network:
+
+```sh
+uci set proton-pack.main.source='guest'   # lan by default
+uci set proton-pack.main.enabled='1'
+uci commit proton-pack
+/etc/init.d/proton-pack enable
+/etc/init.d/proton-pack restart
+```
+
+- Tailnet addresses and the router's other networks never go into the tunnel: its rules come after `tailscaled`'s.
+- While the tunnel is down the chosen network has no internet. Its IPv6 internet traffic is always refused, because Proton carries IPv4 only.
+- DNS of the chosen network is answered inside the tunnel, so its devices do not resolve tailnet or local names. If the chosen network is the LAN and needs those names, set `proton-pack.main.dns` to `0`; its DNS queries then leave through the normal uplink.
+
+@SIZES@
+
 ## Logs
 
 tailscaled's own lines go to `logread` (`logread -e tailscaled`). Log upload to Tailscale and network flow logs are compiled out, so the router sends neither.
@@ -128,9 +159,9 @@ scripts/openwrt-apk.sh 0.1.0 mipsel_24kc dist/tailscaled-mipsel_24kc dist
 
 ```sh
 sudo scripts/test-openwrt.sh dist/ztnet_0.1.0_x86_64.apk dist/tailscaled-x86_64 headscale \
-  headquarter-agent_0.1.0_x86_64.apk
+  headquarter-agent_0.1.0_x86_64.apk ../proton-pack/apps/openwrt/files wireguard
 ```
 
-Boots an OpenWrt 25.12 x86_64 container (procd, netifd, fw4, dnsmasq), runs a Headscale 0.29 server and a second tailnet device next to it, and a LAN device behind it, joined by veth pairs. It checks the install, `ztnet setup`, the advertised route, LAN to tailnet and tailnet to LAN, the router closed to the tailnet, the LAN's normal routing, tailnet names and `ztnet refresh`, a service restart, an upgrade that keeps the config, `ztnet off` and removal. With a Headquarter agent package as the last argument (Headquarter's `scripts/agent-apk.sh` builds one) it also checks `ztnet setup --hub` against a stand-in hub: no token, no pinned release, a package that does not match the pin, too little RAM and too little flash are each refused; then the agent is installed and enrolled with `logs.logread`, `net.tailnet` and `tailnet.refresh` in its device policy, `tailnet.refresh` brings a renamed device's name to the LAN, and a second setup keeps the enrollment. It prints the installed sizes and the memory of both. Get Headscale with `go install github.com/juanfont/headscale/cmd/headscale@v0.29.8` (`CGO_ENABLED=0`).
+Boots an OpenWrt 25.12 x86_64 container (procd, netifd, fw4, dnsmasq), runs a Headscale 0.29 server and a second tailnet device next to it, and a LAN device behind it, joined by veth pairs. It checks the install, `ztnet setup`, the advertised route, LAN to tailnet and tailnet to LAN, the router closed to the tailnet, the LAN's normal routing, tailnet names and `ztnet refresh`, a service restart, OpenWrt's backup and restore after a wipe, an upgrade that keeps the config, `ztnet off` and removal. With a Headquarter agent package as the last argument (Headquarter's `scripts/agent-apk.sh` builds one) it also checks `ztnet setup --hub` against a stand-in hub: no token, no pinned release, a package that does not match the pin, too little RAM and too little flash are each refused; then the agent is installed and enrolled with `logs.logread`, `net.tailnet` and `tailnet.refresh` in its device policy, `tailnet.refresh` brings a renamed device's name to the LAN, and a second setup keeps the enrollment. It prints the installed sizes and the memory of both. With proton-pack's OpenWrt files and a directory holding a static `wg` and OpenWrt's `wireguard.sh` (CI builds and downloads both) it adds a guest network and a stand-in Proton server, and checks that only the chosen network and its DNS use the tunnel, that nothing of it leaves through the uplink with the server silent, the interface down or the service stopped, and the same with the LAN chosen. A kernel without WireGuard needs a static `wireguard-go` in that directory; a kernel without IPv6 skips the IPv6 leak check. Get Headscale with `go install github.com/juanfont/headscale/cmd/headscale@v0.29.8` (`CGO_ENABLED=0`).
 
-Not covered: real router hardware (flash, RAM on MIPS, routing throughput), sysupgrade, hosted Tailscale, a reachable relay, a real hub, and the agent download from a Headquarter release, which waits for the first one.
+Not covered: real router hardware (flash, RAM on MIPS, routing throughput), a firmware upgrade with sysupgrade, a real Proton server, hosted Tailscale, a reachable relay, a real hub, and the agent download from a Headquarter release, which waits for the first one.
