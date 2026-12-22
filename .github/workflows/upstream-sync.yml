@@ -28,7 +28,8 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The job pushes the sync branch with the checkout's credentials.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1 # zizmor: ignore[artipacked]
         with:
           ref: main
 
@@ -102,7 +103,7 @@ jobs:
           echo "Opened $url"
 
           # Pull requests opened with GITHUB_TOKEN start no workflows, so run CI here.
-          gh workflow run ci.yml --repo "$REPO" --ref "$BRANCH"
+          gh workflow run code-quality.yml --repo "$REPO" --ref "$BRANCH"
 
           # Close older sync pull requests that this one supersedes (closing, not deleting).
           gh pr list --repo "$REPO" --state open --json number,headRefName \
