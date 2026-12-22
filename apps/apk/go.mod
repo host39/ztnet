@@ -1,6 +1,6 @@
 module github.com/tailscale/tailscale-android
 
-go 1.27.5
+go 1.27.4
 
 require (
 	github.com/tailscale/wireguard-go v0.0.0-20261204003109-5d2f71d36889
