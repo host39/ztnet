@@ -329,7 +329,7 @@ if [[ -n "$proton" ]]; then
     "$alpine" sh -c "$(wait_link eth0)
     ip addr add 192.168.60.10/24 dev eth0 && ip link set eth0 up
     ip route add default via 192.168.60.1
-    ip -6 addr add fd00:60::10/64 dev eth0 nodad && ip -6 route add default via fd00:60::1
+    ip -6 addr add fd00:60::10/64 dev eth0 && ip -6 route add default via fd00:60::1
     echo nameserver 192.168.60.1 > /etc/resolv.conf
     exec sleep infinity" > /dev/null
   link router guest g eth2 eth0
