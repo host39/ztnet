@@ -72,6 +72,7 @@ shows() {
     at=$(find_text "$1") && return
     sleep 1
   done
+  adb exec-out uiautomator dump /dev/tty 2> /dev/null | grep -oE '(text|content-desc)="[^"]+"' >&2 || true
   fail "the screen does not show \"$1\""
 }
 tap() {

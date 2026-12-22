@@ -90,6 +90,8 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
       val trusted: Trusted = Trusted(),
       val nameInBackground: Boolean = true,
       val latency: Map<String, Int> = emptyMap(),
+      /** Whether an account is saved on the device; null until read. */
+      val signedIn: Boolean? = null,
       val joining: Boolean = false,
       val requestedAt: Long = 0,
       val firewallOnly: Boolean = false,
@@ -160,6 +162,7 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
       Ipn.State.Stopping -> if (backend > Ipn.State.NeedsMachineAuth) backend = state
       else -> backend = state
     }
+    if (state == Ipn.State.NoState) readSignedIn()
     if (state == Ipn.State.NeedsMachineAuth && local.value.requestedAt == 0L) requested(true)
     if (state in Ipn.State.Stopped..Ipn.State.Running) {
       requested(false)
@@ -171,6 +174,13 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
     publish()
   }
 
+  /** The backend stays in NoState until the server answers, which it never does offline. */
+  private fun readSignedIn() {
+    Client(viewModelScope).currentProfile { result ->
+      result.onSuccess { profile -> local.update { it.copy(signedIn = profile.ID.isNotEmpty()) } }
+    }
+  }
+
   private fun publish() {
     val local = local.value
     val prefs = Notifier.prefs.value
@@ -178,30 +188,26 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
     val self = netmap?.SelfNode
     val profile = main.loggedInUser.value
     val name = self?.nameWithoutTrailingDot.orEmpty()
-    val joined = backend > Ipn.State.NeedsMachineAuth
+    val unanswered = backend == Ipn.State.NoState
+    val joined = backend > Ipn.State.NeedsMachineAuth || unanswered && local.signedIn == true
     val control = prefs?.ControlURL.orEmpty()
     val exitOff = local.trusted.exitOnly && local.trusted.paused.isNotEmpty()
     _state.value =
         MemberState(
             phase =
-                when (backend) {
-                  Ipn.State.NoState -> Phase.Loading
-                  Ipn.State.NeedsMachineAuth -> Phase.Waiting
-                  Ipn.State.NeedsLogin,
-                  Ipn.State.InUseOtherUser ->
-                      when {
-                        local.requestedAt > 0 -> Phase.Waiting
-                        local.firewallOnly -> Phase.Ready
-                        else -> Phase.Join
-                      }
-                  else -> Phase.Ready
+                when {
+                  unanswered && local.signedIn == null -> Phase.Loading
+                  backend == Ipn.State.NeedsMachineAuth -> Phase.Waiting
+                  joined || local.firewallOnly && local.requestedAt == 0L -> Phase.Ready
+                  local.requestedAt > 0 -> Phase.Waiting
+                  else -> Phase.Join
                 },
             link =
                 when {
                   !joined -> Link.NotJoined
                   backend == Ipn.State.Running && main.isVpnActive.value -> Link.Connected
                   !local.trusted.exitOnly && local.trusted.paused.isNotEmpty() -> Link.Paused
-                  backend == Ipn.State.Starting -> Link.Connecting
+                  backend == Ipn.State.Starting || unanswered -> Link.Connecting
                   else -> Link.Off
                 },
             network = profile?.NetworkProfile?.tailnetNameForDisplay().orEmpty(),

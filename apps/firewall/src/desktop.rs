@@ -219,7 +219,7 @@ fn network(status: &Value, preferences: &Value) -> Value {
         .collect();
     exits.sort_by(|one, other| text(&one["name"]).cmp(text(&other["name"])));
     json!({
-        "state": status["BackendState"],
+        "state": backend_state(status),
         "sign_in": text(&status["AuthURL"]),
         "health": status["Health"].as_array().cloned().unwrap_or_default(),
         "server": text(&preferences["ControlURL"]),
@@ -314,7 +314,7 @@ fn join(server: &str, token: &str, device: &str) -> Result<Value, String> {
         return Err("the server address must start with https:// or http://".into());
     }
     let status = local_api("GET", "status", None)?;
-    if !matches!(text(&status["BackendState"]), "NoState" | "NeedsLogin") {
+    if !matches!(backend_state(&status), "NoState" | "NeedsLogin") {
         return Err("this device already belongs to a network".into());
     }
     let mut preferences = local_api("GET", "prefs", None)?;
@@ -412,6 +412,15 @@ fn ztnet(arguments: &[&str]) -> Result<Value, String> {
     Err(last.strip_prefix("ztnet: ").unwrap_or(last).into())
 }
 
+/// tailscaled stays in `NoState` until the server answers. With a key the device belongs to a
+/// network all the same and is on its way to it.
+fn backend_state(status: &Value) -> &str {
+    match text(&status["BackendState"]) {
+        "NoState" if status["HaveNodeKey"] == true => "Starting",
+        state => state,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -439,6 +448,14 @@ mod tests {
                 },
             },
         })
+    }
+
+    #[test]
+    fn a_device_with_a_key_is_connecting_while_the_server_is_out_of_reach() {
+        let mut status = json!({ "BackendState": "NoState" });
+        assert_eq!(backend_state(&status), "NoState");
+        status["HaveNodeKey"] = json!(true);
+        assert_eq!(backend_state(&status), "Starting");
     }
 
     #[test]
