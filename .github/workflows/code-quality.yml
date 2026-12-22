@@ -1,10 +1,11 @@
-name: CI
+name: Code quality
 
 # GitHub reads workflows only from the root .github/, so upstream's
 # android/.github/ workflows never run here. This workflow covers the root
-# checks (make check) and the Go side of android/.
+# checks and the Go side of android/.
 on:
   pull_request:
+  # Pushes to main run too: GitHub shares only the default branch's caches with other branches.
   push:
     branches: ["main"]
   # The upstream sync workflow dispatches this on its pull request branch,
@@ -19,34 +20,93 @@ permissions:
   contents: read
 
 jobs:
+  scope:
+    name: CI scope
+    runs-on: ubuntu-slim
+    timeout-minutes: 3
+    outputs:
+      code: ${{ steps.scope.outputs.code }}
+      android: ${{ steps.scope.outputs.android }}
+      markdown: ${{ steps.scope.outputs.markdown }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Select checks
+        id: scope
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          bash scripts/test-ci-scope.sh
+          bash scripts/ci-scope.sh "$EVENT" "$BASE" >> "$GITHUB_OUTPUT"
+
   check:
     name: Root checks
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true' || needs.scope.outputs.markdown == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - name: Require a successful scope check
+        if: needs.scope.result != 'success'
+        run: exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
+      - name: Run markdownlint
+        if: needs.scope.outputs.markdown == 'true'
+        run: npx --yes markdownlint-cli2@0.25.0
+
       - name: Install Rust
+        if: needs.scope.outputs.code == 'true'
         run: rustup show active-toolchain || rustup toolchain install
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        if: needs.scope.outputs.code == 'true'
 
-      - name: make check
-        run: make check
+      - name: Check Rust formatting
+        if: needs.scope.outputs.code == 'true'
+        run: cargo fmt --all --check
+
+      - name: Run shellcheck
+        if: needs.scope.outputs.code == 'true'
+        run: bash scripts/lint-shell.sh
+
+      - name: Run Clippy
+        if: needs.scope.outputs.code == 'true'
+        run: cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
+
+      - name: Check Rust import paths
+        if: needs.scope.outputs.code == 'true'
+        run: bash scripts/lint-rust-imports.sh
+
+      - name: Run tests
+        if: needs.scope.outputs.code == 'true'
+        run: make test
 
       - name: Trusted networks on Linux (stand-ins, local TLS router)
+        if: needs.scope.outputs.code == 'true'
         run: sudo bash scripts/test-trusted.sh
 
   android-go:
     name: Go (android/)
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.android == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
       run:
         working-directory: android
     steps:
+      - name: Require a successful scope check
+        if: needs.scope.result != 'success'
+        run: exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -87,9 +147,15 @@ jobs:
 
   android-app:
     name: Android app and firewall smoke test
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.android == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 75
     steps:
+      - name: Require a successful scope check
+        if: needs.scope.result != 'success'
+        run: exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -141,6 +207,8 @@ jobs:
 
   linux-package:
     name: Linux package (${{ matrix.image }}, ${{ matrix.arch }})
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 30
     strategy:
@@ -156,6 +224,10 @@ jobs:
       HEADQUARTER_COMMIT: c66ea0953c1486017173b6a6db56dcaecbfeb31d
       TARGET: ${{ matrix.target }}
     steps:
+      - name: Require a successful scope check
+        if: needs.scope.result != 'success'
+        run: exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -199,9 +271,15 @@ jobs:
 
   firewall:
     name: Firewall helper (network namespace)
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - name: Require a successful scope check
+        if: needs.scope.result != 'success'
+        run: exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -230,6 +308,8 @@ jobs:
 
   openwrt:
     name: OpenWrt router
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -243,6 +323,10 @@ jobs:
       OPENWRT_COMMIT: 28b2ec11ef18b9db015c31c58c1f1b9693b3ed73
       AGENT_TARGET: x86_64-unknown-linux-musl
     steps:
+      - name: Require a successful scope check
+        if: needs.scope.result != 'success'
+        run: exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -325,9 +409,15 @@ jobs:
 
   policy:
     name: Access policy (Headscale and real devices)
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - name: Require a successful scope check
+        if: needs.scope.result != 'success'
+        run: exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -351,12 +441,18 @@ jobs:
 
   exit-proton:
     name: ProtonVPN exit node (stand-in Proton server)
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
       # The proton-pack commit whose image the recipe runs; it has no published image.
       PROTON_PACK_COMMIT: 1ebcdab0c1c90e594bd7b264161e78865f29593a5e39c7799a432a98ed606028
     steps:
+      - name: Require a successful scope check
+        if: needs.scope.result != 'success'
+        run: exit 1
+
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
