@@ -101,7 +101,12 @@ private fun StatusCard(state: MemberState, nav: Navigator, actions: MemberAction
         if (state.joined) {
           Box(
               Modifier.clip(CircleShape)
-                  .toggleable(on, !state.switchLocked, Role.Switch, actions::connect)
+                  .toggleable(
+                      on,
+                      !state.switchLocked,
+                      Role.Switch,
+                      onValueChange = actions::connect,
+                  )
                   .semantics { contentDescription = "Connect" }
                   .alpha(if (state.switchLocked) 0.5f else 1f)
                   .padding(4.dp)
@@ -377,7 +382,7 @@ private fun ExitRow(
 ) {
   Row(
       Modifier.fillMaxWidth()
-          .selectable(chosen, enabled, Role.RadioButton, onChoose)
+          .selectable(chosen, enabled, Role.RadioButton, onClick = onChoose)
           .alpha(if (enabled) 1f else 0.5f)
           .heightIn(min = 56.dp)
           .padding(horizontal = 4.dp, vertical = 8.dp),

@@ -188,7 +188,7 @@ fun SwitchRow(
 ) {
   Row(
       Modifier.fillMaxWidth()
-          .toggleable(on, enabled, Role.Switch, onChange)
+          .toggleable(on, enabled, Role.Switch, onValueChange = onChange)
           .alpha(if (enabled) 1f else 0.5f)
           .heightIn(min = 56.dp)
           .padding(horizontal = 14.dp, vertical = 9.dp),
