@@ -4,6 +4,7 @@
 #
 # - Block Everything cuts an app off the internet while the LAN and the tailnet stay open;
 # - Only These Sites reaches a listed domain and a listed CIDR and nothing else;
+# - a rule for a path applies to that program, and one for an AppImage to what runs inside it;
 # - other apps and system services are unaffected; blocked attempts reach Activity;
 # - a user outside the ztnet group cannot change rules;
 # - a change from a remote session rolls back unless confirmed, a confirmed one is saved;
@@ -79,7 +80,10 @@ start_helper() {
   done
   die "the helper did not start"
 }
-# Runs the stand-in client as the app with this application ID, in its own unit's cgroup.
+# Runs the stand-in client as the app with this application ID, in its own unit's cgroup, with
+# the interpreter in $python and the variables in $environment.
+python=$(realpath "$(command -v python3)")
+environment=()
 app() {
   local id=$1
   shift
@@ -87,7 +91,8 @@ app() {
   mkdir -p "$unit"
   # shellcheck disable=SC2016 # expanded by the inner shell
   dev sh -c 'echo $$ > "$1/cgroup.procs" && shift && exec "$@"' sh "$unit" \
-    setpriv --reuid "$APP_UID" --regid "$APP_UID" --clear-groups python3 -I "$NET" "$@"
+    setpriv --reuid "$APP_UID" --regid "$APP_UID" --clear-groups \
+    env PYTHONHOME="$(python3 -c 'import sys; print(sys.prefix)')" "${environment[@]}" "$python" "$NET" "$@"
 }
 allowed() {
   app "$@" || die "$1 could not: ${*:2}"
@@ -121,10 +126,12 @@ for _ in $(seq 50); do
   sleep 0.1
 done
 
-cat > "$work/rules.json" <<'RULES'
+cat > "$work/rules.json" <<RULES
 {
   "apps": [
     { "app": "test.blocked", "mode": "block" },
+    { "app": "$work/tool", "mode": "block" },
+    { "app": "$work/Paint.AppImage", "mode": "block" },
     { "app": "test.limited", "mode": "limit", "sites": ["site.test", "203.0.113.9/32"] }
   ]
 }
@@ -141,6 +148,22 @@ allowed test.blocked connect 10.9.0.1 8080
 allowed test.blocked connect 100.64.0.1 8080
 allowed test.blocked resolve site.test
 check "Block Everything cuts the internet and keeps the LAN, the tailnet and DNS"
+
+# The programs are copies of the interpreter, so the helper sees their own paths.
+mkdir -p "$work/mount/usr/bin"
+install -m 0755 "$python" "$work/tool"
+install -m 0755 "$python" "$work/mount/usr/bin/paint"
+stock=$python
+python=$work/tool
+refused test.tool connect 203.0.113.1 8080
+python=$work/mount/usr/bin/paint
+allowed test.unpacked connect 203.0.113.1 8080
+environment=("APPIMAGE=$work/Paint.AppImage" "APPDIR=$work/mount")
+refused test.paint connect 203.0.113.1 8080
+python=$stock
+allowed test.opened connect 203.0.113.1 8080
+environment=()
+check "a rule for a path applies to that program, and one for an AppImage only to what runs inside it"
 
 allowed test.limited fetch site.test 8080
 allowed test.limited connect 203.0.113.9 8080

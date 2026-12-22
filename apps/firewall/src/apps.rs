@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 
 use crate::packet::{Flow, ICMP, ICMPV6, TCP, UDP};
 
+/// How many processes to ask for the AppImage they run from.
+const MAX_PARENTS: usize = 8;
+
 /// A cgroup the helper has seen sockets in.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Cgroup {
@@ -44,16 +47,38 @@ impl Processes {
             .find_map(|line| line.strip_prefix("0::/"))?
             .trim_end()
             .to_string();
-        let executable = fs::read_link(process.join("exe")).ok().map(|path| {
-            path.to_string_lossy()
-                .trim_end_matches(" (deleted)")
-                .to_string()
-        });
         Some(Cgroup {
             app_id: app_id(&path),
             path,
-            executable,
+            executable: self.executable(pid),
         })
+    }
+
+    /// The program a process runs. A program inside an AppImage counts as the AppImage's file.
+    fn executable(&self, pid: u32) -> Option<String> {
+        let path = fs::read_link(self.root.join(pid.to_string()).join("exe")).ok()?;
+        let path = path.to_string_lossy();
+        let path = path.trim_end_matches(" (deleted)");
+        Some(
+            self.app_image(pid, path)
+                .unwrap_or_else(|| path.to_string()),
+        )
+    }
+
+    /// The AppImage a running program came from. An AppImage mounts itself on a new directory
+    /// at every start and tells its programs both paths. Some programs write over their own
+    /// environment, so the ones that started them are asked too.
+    fn app_image(&self, pid: u32, executable: &str) -> Option<String> {
+        let mut pid = pid;
+        for _ in 0..MAX_PARENTS {
+            let process = self.root.join(pid.to_string());
+            let environment = fs::read(process.join("environ")).unwrap_or_default();
+            if let Some(image) = image_of(&environment, executable) {
+                return Some(image);
+            }
+            pid = parent(&fs::read_to_string(process.join("stat")).ok()?)?;
+        }
+        None
     }
 
     /// The inode of the local socket bound to the flow's source.
@@ -103,6 +128,25 @@ impl Processes {
         }
         None
     }
+}
+
+/// `APPIMAGE` of a process environment, when `executable` lies in that image's `APPDIR`.
+fn image_of(environment: &[u8], executable: &str) -> Option<String> {
+    let value = |name: &str| {
+        environment.split(|byte| *byte == 0).find_map(|entry| {
+            let entry = std::str::from_utf8(entry).ok()?;
+            entry.strip_prefix(name)?.strip_prefix('=')
+        })
+    };
+    let (image, directory) = (value("APPIMAGE")?, value("APPDIR")?);
+    let mounted = directory.len() > 1 && Path::new(executable).starts_with(directory);
+    (mounted && image.starts_with('/')).then(|| image.to_string())
+}
+
+/// The parent in `/proc/<pid>/stat`. The name before it may hold spaces and parentheses.
+fn parent(stat: &str) -> Option<u32> {
+    let (_, fields) = stat.rsplit_once(')')?;
+    fields.split_whitespace().nth(1)?.parse().ok()
 }
 
 /// Finds the inode in a `/proc/net/{tcp,udp,icmp}{,6}` table for a local address and port. A
@@ -265,6 +309,49 @@ mod tests {
         }
         assert_eq!(app_id("user.slice/user-1000.slice/session-2.scope"), None);
         assert_eq!(app_id("system.slice/sshd.service"), None);
+    }
+
+    #[test]
+    fn finds_the_app_image_of_a_program() {
+        let environment = b"HOME=/home/sam\0APPDIR=/tmp/.mount_PaintXYZ\0APPIMAGE=/home/sam/Apps/Paint.AppImage\0";
+        let image = |executable| image_of(environment, executable);
+        assert_eq!(
+            image("/tmp/.mount_PaintXYZ/usr/bin/paint").as_deref(),
+            Some("/home/sam/Apps/Paint.AppImage")
+        );
+        // A browser the AppImage opened inherits its environment, but is not part of it.
+        assert_eq!(image("/usr/bin/firefox"), None);
+        assert_eq!(image("/tmp/.mount_PaintXYZ2/paint"), None);
+        assert_eq!(image_of(b"APPDIR=/\0APPIMAGE=/a\0", "/usr/bin/curl"), None);
+        assert_eq!(image_of(b"APPIMAGE=/a\0", "/usr/bin/curl"), None);
+        assert_eq!(parent("42 (a) b (c) S 7 42 42 0"), Some(7));
+    }
+
+    #[test]
+    fn asks_the_parent_when_a_program_wrote_over_its_environment() {
+        let root = std::env::temp_dir().join(format!("ztnet-proc-{}", std::process::id()));
+        for (pid, parent, executable, environment) in [
+            (
+                "7",
+                "1",
+                "/tmp/.mount_P1/paint",
+                "APPDIR=/tmp/.mount_P1\0APPIMAGE=/opt/P.AppImage\0",
+            ),
+            ("8", "7", "/tmp/.mount_P1/paint", "--type=utility"),
+            ("9", "7", "/usr/bin/curl (deleted)", ""),
+        ] {
+            let process = root.join(pid);
+            fs::create_dir_all(&process).expect("process");
+            std::os::unix::fs::symlink(executable, process.join("exe")).expect("exe");
+            fs::write(process.join("environ"), environment).expect("environ");
+            fs::write(process.join("stat"), format!("{pid} (x) S {parent} 0")).expect("stat");
+        }
+        let processes = Processes { root: root.clone() };
+        assert_eq!(processes.executable(7).as_deref(), Some("/opt/P.AppImage"));
+        assert_eq!(processes.executable(8).as_deref(), Some("/opt/P.AppImage"));
+        assert_eq!(processes.executable(9).as_deref(), Some("/usr/bin/curl"));
+        assert_eq!(processes.executable(10), None);
+        fs::remove_dir_all(&root).expect("clean");
     }
 
     #[test]

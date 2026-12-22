@@ -9,6 +9,8 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::Serialize;
 
+use crate::origin::Origins;
+
 const SIZES: [&str; 5] = ["48x48", "64x64", "scalable", "128x128", "256x256"];
 /// Larger icons are left out; the page shows a letter instead.
 const MAX_ICON: u64 = 256 * 1024;
@@ -19,11 +21,14 @@ pub struct App {
     name: String,
     /// A data URL, or empty.
     icon: String,
+    /// It came with the system; the others the member installed.
+    system: bool,
 }
 
 #[tauri::command(async)]
 pub fn apps() -> Vec<App> {
     let data = data_directories();
+    let origins = Origins::read();
     let mut found: BTreeMap<String, App> = BTreeMap::new();
     // Earlier directories win, as in the desktop's own menu.
     for directory in &data {
@@ -40,7 +45,14 @@ pub fn apps() -> Vec<App> {
             };
             let icon = icon(&entry.icon, &data).unwrap_or_default();
             let name = entry.name;
-            found.insert(id.clone(), App { id, name, icon });
+            let system = origins.system(&path);
+            let app = App {
+                id,
+                name,
+                icon,
+                system,
+            };
+            found.insert(app.id.clone(), app);
         }
     }
     found.into_values().collect()

@@ -12,7 +12,7 @@ Each app has one of three modes. An app without a rule is allowed.
 | Block Everything | `ztnet firewall block <app>` | The app loses the internet; the LAN, the tailnet and DNS stay open |
 | Only These Sites | `ztnet firewall limit <app> <site>...` | The app reaches the listed domains (with their subdomains) and CIDRs, and the LAN, the tailnet and DNS |
 
-`--skip-exit` on `allow` or `limit` sends the app's internet traffic outside the exit node. `<app>` is a desktop application ID (the `.desktop` file name without the suffix, such as `org.mozilla.firefox` or `firefox`) or an absolute executable path.
+`--skip-exit` on `allow` or `limit` sends the app's internet traffic outside the exit node. `<app>` is a desktop application ID (the `.desktop` file name without the suffix, such as `org.mozilla.firefox` or `firefox`) or an absolute executable path: the real file, not a link to it. For an AppImage that is the path of the `.AppImage` file; a new version under another file name needs its rule again.
 
 | Command | Does |
 | --- | --- |
@@ -63,7 +63,7 @@ The helper owns `table inet ztnet` and replaces it as a whole with one `nft -f` 
 | `chain dns` | DNS answers (UDP and TCP from port 53) go to queue 1 with `bypass`, only while some app lists domains |
 | `chain route`, `chain postrouting` | Skip Exit Node, only while some app uses it: tailscaled's bypass mark `0x80000` on the app's packets to anything but the tailnet and the LAN, so they use the main routing table instead of table 52, and masquerading for such packets that leave a non-Tailscale interface with a tailnet source address |
 
-Queue 0 (classification). The helper finds the socket behind the packet in `/proc/net`, the process holding it in `/proc/<pid>/fd`, and that process's cgroup and executable. The application ID comes from the unit name below the user's `app.slice` (`app-<launcher>-<id>-<random>.scope`, `.service` or `.slice`). The rule for the ID wins, then the rule for the executable. The helper adds the cgroup to the verdict map and answers the waiting packet, so only an app's first packet waits.
+Queue 0 (classification). The helper finds the socket behind the packet in `/proc/net`, the process holding it in `/proc/<pid>/fd`, and that process's cgroup and executable. The application ID comes from the unit name below the user's `app.slice` (`app-<launcher>-<id>-<random>.scope`, `.service` or `.slice`). The rule for the ID wins, then the rule for the executable. A program inside an AppImage runs from a mount with a new name at every start, so its `APPDIR` and `APPIMAGE` variables, or those of the process that started it, lead back to the AppImage's file. They count only while the executable lies in `APPDIR`, so a browser that an AppImage opens keeps its own rule. The helper adds the cgroup to the verdict map and answers the waiting packet, so only an app's first packet waits.
 
 Queue 1 (domains). The helper reads each answer, takes every A and AAAA record of the answer section (CNAME chains included) for the asked name, and adds them to the sets of the apps that list that name, before the answer reaches the app.
 
@@ -100,6 +100,8 @@ One JSON request per line on the socket, one JSON response per line: `{"ok":true
 - A cgroup is matched once, by the first process the helper sees in it, so an executable rule applies to programs in a unit of their own (`ztnet firewall run`), not to one program inside a terminal's unit.
 - Addresses learned from DNS go to every app that lists the name, because answers reach systemd-resolved before the app.
 - The LAN is always open to the firewall. Whether LAN traffic goes through the exit node stays tailscaled's Local Network Access setting.
+
+- A script has no executable of its own: its connections belong to its interpreter. Start it with `ztnet firewall run` under a name with a rule.
 
 ## Checks
 

@@ -486,7 +486,19 @@ tr.chosen td {
   display: flex;
   flex-wrap: wrap;
   gap: 7px;
+}
+.filters {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px 14px;
   margin-bottom: 14px;
+}
+.program {
+  display: grid;
+  gap: 8px;
+  padding: 11px 15px;
+  overflow-wrap: anywhere;
 }
 .chips button {
   padding: 4px 13px;

@@ -5,6 +5,8 @@
 mod apps;
 mod helper;
 mod options;
+mod origin;
+mod program;
 mod state;
 mod tray;
 
@@ -61,6 +63,8 @@ fn main() {
             network,
             firewall,
             apps::apps,
+            program::program,
+            program::pick_program,
             copy,
             open_sign_in,
             save_backup,

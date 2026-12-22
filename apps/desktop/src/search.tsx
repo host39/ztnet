@@ -1,7 +1,7 @@
 import { type Page, type Popup, useApp, wallOf } from "@app/context";
 import { AllowButton } from "@app/firewall-page";
 import { Icon, type IconName } from "@app/icons";
-import { appName, explain, plural, targetOf } from "@app/model";
+import { appName, explain, listApps, plural, targetOf } from "@app/model";
 import { Button, Dialog } from "@app/parts";
 import { Fragment, useEffect, useRef, useState } from "react";
 
@@ -28,7 +28,8 @@ export function Search({ onClose }: { onClose: () => void }) {
   useEffect(() => input.current?.focus(), []);
   const words = query.trim().toLowerCase();
   const wall = wallOf(state);
-  const answer = words.length < 3 ? null : explain(words, apps, wall);
+  const listed = listApps(apps, wall);
+  const answer = words.length < 3 ? null : explain(words, listed, wall);
   const leave = (open: () => void) => () => {
     onClose();
     open();
@@ -59,7 +60,7 @@ export function Search({ onClose }: { onClose: () => void }) {
                 },
               ]
             : []),
-          ...apps
+          ...listed
             .filter((app) => has(app.name))
             .slice(0, 6)
             .map((app) => ({

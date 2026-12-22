@@ -1,7 +1,7 @@
 import { type AppContext, useApp } from "@app/context";
 import { Icon, type IconName } from "@app/icons";
 import type { App } from "@app/state";
-import { type ReactNode, useEffect, useRef } from "react";
+import { type ReactNode, useEffect, useLayoutEffect, useRef } from "react";
 
 export function Button({
   children,
@@ -243,7 +243,8 @@ export function Dialog({
   bare?: boolean;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
-  useEffect(() => ref.current?.showModal(), []);
+  // Before a field in the dialog asks for the focus, which the dialog gives to its first button.
+  useLayoutEffect(() => ref.current?.showModal(), []);
   return (
     // biome-ignore lint/a11y/useKeyWithClickEvents: Esc closes a modal dialog by itself.
     <dialog

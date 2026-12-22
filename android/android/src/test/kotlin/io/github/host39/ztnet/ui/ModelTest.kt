@@ -137,6 +137,27 @@ class ModelTest {
   }
 
   @Test
+  fun appsWithRulesComeFirstAndThenTheMembersOwn() {
+    val firewall =
+        FirewallState(
+            rules =
+                listOf(AppRule("org.example.phone", "block"), AppRule("org.example.gone", "block")),
+            apps =
+                listOf(
+                    AppInfo("org.example.browser", "Browser", system = true),
+                    AppInfo("org.example.phone", "Phone", system = true),
+                    AppInfo("org.example.game", "Game"),
+                ),
+        )
+    val listed = firewall.listed()
+    assertEquals(
+        listOf("org.example.gone", "org.example.phone", "org.example.game", "org.example.browser"),
+        listed.map { it.id },
+    )
+    assertEquals(listOf(false, true, false, true), listed.map { it.system })
+  }
+
+  @Test
   fun searchExplainsAnApp() {
     val firewall =
         FirewallState(
