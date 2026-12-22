@@ -323,7 +323,8 @@ PYTHON
 fi
 
 if [[ -n "$proton" ]]; then
-  # The guest network, open to the WAN like any other, so a leak would show.
+  # The guest network, open to the WAN like any other, so a leak would show. Its zone takes no input,
+  # so IPv6 needs the ICMPv6 rule to find the router at all.
   docker run -d --name "$run-guest" --cap-add NET_ADMIN "${ipv6[@]}" --network none \
     "$alpine" sh -c "$(wait_link eth0)
     ip addr add 192.168.60.10/24 dev eth0 && ip link set eth0 up
@@ -348,6 +349,11 @@ set firewall.guest.forward=REJECT
 set firewall.guest_wan=forwarding
 set firewall.guest_wan.src=guest
 set firewall.guest_wan.dest=wan
+set firewall.guest_nd=rule
+set firewall.guest_nd.src=guest
+set firewall.guest_nd.family=ipv6
+set firewall.guest_nd.proto=icmp
+set firewall.guest_nd.target=ACCEPT
 commit
 UCI
   r '/etc/init.d/network reload && /etc/init.d/firewall reload' > /dev/null 2>&1
@@ -383,7 +389,7 @@ UCI
     local end=$((SECONDS + 60)) seen
     until seen=$(source_of "$1" "$2") && [[ "$seen" == "$3" ]]; do
       ((SECONDS < end)) ||
-        fail "$1 reaches $2 from '$seen', not $3: $(r 'ip rule; ip route show table 1000; proton-pack status' 2>&1)"
+        fail "$1 reaches $2 from '$seen', not $3: $(r 'ip rule; ip route show table 1000; ip -6 rule; ip -6 addr; ip -6 route; ip -6 neigh; proton-pack status' 2>&1)"
       sleep 1
     done
   }
