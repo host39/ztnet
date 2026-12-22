@@ -125,7 +125,7 @@ jobs:
       # <android/log.h>, so it is built below against the Android NDK.
       - name: Go vet and tests (host)
         run: |
-          pkgs="$(go list ./... | grep -v '^github.com/tailscale/tailscale-apps/apk/libtailscale$')"
+          pkgs="$(go list ./... | grep -v '^github.com/tailscale/tailscale-android/libtailscale$')"
           # shellcheck disable=SC2086
           go vet $pkgs
           # shellcheck disable=SC2086
