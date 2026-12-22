@@ -129,7 +129,7 @@ uci commit proton-pack
 - While the tunnel is down the chosen network has no internet. Its IPv6 internet traffic is always refused, because Proton carries IPv4 only.
 - DNS of the chosen network is answered inside the tunnel, so its devices do not resolve tailnet or local names. If the chosen network is the LAN and needs those names, set `proton-pack.main.dns` to `0`; its DNS queries then leave through the normal uplink.
 
-@SIZES@
+On top of the `ztnet` package this takes about 0.1 MiB of flash: 98 KB of packages (`kmod-wireguard` with its dependencies 72 KB, `wireguard-tools` 26 KB, sizes of the OpenWrt 25.12.0 packages for `mips_24kc` and `mipsel_24kc`) and 11.5 KB of script. The watcher uses about 1.1 MB of memory, nearly all of it BusyBox shared with the router's other shells (measured in the `x86_64` container; a small router is not measured yet).
 
 ## Logs
 

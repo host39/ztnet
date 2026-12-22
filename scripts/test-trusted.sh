@@ -202,6 +202,15 @@ else
   check "the mode does not change while paused" kept kept
 fi
 
+z up
+on_wifi Cafe
+z trusted check
+z trusted home pause
+z trusted remove Home
+on_wifi Lab39
+z trusted add Home --any-ssid --check 127.0.0.1:18443 > /dev/null
+check "a network without a Wi-Fi name pauses too" "$(backend)" Stopped
+
 if z trusted add Other --check 127.0.0.1:18999 > /dev/null 2>&1; then
   check "a router check that does not answer is refused" accepted refused
 else

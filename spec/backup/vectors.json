@@ -1,0 +1,51 @@
+{
+  "comment": "The backup file (docs/backup.md). `valid` is complete except for the platform, which each implementation fills in. Each refused case sets the value at `path` (a JSON pointer) of the valid document.",
+  "valid": {
+    "format": "ztnet-backup",
+    "version": 1,
+    "created": "2026-12-22 08:00:00 UTC",
+    "firewall": {
+      "apps": [
+        { "app": "org.example.limited", "mode": "limit", "sites": ["example.com", "192.0.2.0/24"] },
+        { "app": "org.example.blocked", "mode": "block" },
+        { "app": "org.example.chat", "mode": "allow", "networks": { "wifi": true, "mobile": false }, "skip_exit": true }
+      ]
+    },
+    "trusted": {
+      "enabled": true,
+      "home": "exit",
+      "networks": [
+        { "name": "Home", "ssid": "Example Wi-Fi", "check": "192.168.1.1:443", "pin": "sha256//47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=" },
+        { "name": "Wired", "check": "[fd00::1]:8443", "pin": "sha256//47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=" }
+      ]
+    },
+    "network": {
+      "control_url": "https://headscale.example.lan",
+      "exit_node": "exit.tailnet.example",
+      "exit_node_lan_access": true,
+      "accept_dns": true,
+      "accept_routes": false
+    }
+  },
+  "refused": [
+    { "name": "another file", "path": "/format", "value": "other" },
+    { "name": "an unknown version", "path": "/version", "value": 2 },
+    { "name": "a version that is no number", "path": "/version", "value": "1" },
+    { "name": "an unknown platform", "path": "/platform", "value": "windows" },
+    { "name": "an unknown field", "path": "/node_key", "value": "x" },
+    { "name": "an unknown field in a part", "path": "/network/auth_key", "value": "x" },
+    { "name": "rules that are no rules", "path": "/firewall", "value": [] },
+    { "name": "rules without the list", "path": "/firewall", "value": {} },
+    { "name": "a missing part", "path": "/trusted", "value": null },
+    { "name": "a limit rule without sites", "path": "/firewall/apps", "value": [{ "app": "a.b", "mode": "limit" }] },
+    { "name": "an unknown mode", "path": "/firewall/apps", "value": [{ "app": "a.b", "mode": "maybe" }] },
+    { "name": "an unknown setting at home", "path": "/trusted/home", "value": "off" },
+    { "name": "a network without a name", "path": "/trusted/networks", "value": [{ "name": "", "check": "192.168.1.1:443", "pin": "sha256//47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=" }] },
+    { "name": "a network name with a line break", "path": "/trusted/networks", "value": [{ "name": "a\nb", "check": "192.168.1.1:443", "pin": "sha256//47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=" }] },
+    { "name": "a router check without a port", "path": "/trusted/networks", "value": [{ "name": "Home", "check": "192.168.1.1", "pin": "sha256//47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU=" }] },
+    { "name": "a short pin", "path": "/trusted/networks", "value": [{ "name": "Home", "check": "192.168.1.1:443", "pin": "sha256//AAAA" }] },
+    { "name": "a control server that is no URL", "path": "/network/control_url", "value": "headscale.example.lan" },
+    { "name": "a control server with a password", "path": "/network/control_url", "value": "https://user:secret@headscale.example.lan" },
+    { "name": "an exit node with a space", "path": "/network/exit_node", "value": "exit node" }
+  ]
+}

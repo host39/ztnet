@@ -5,6 +5,7 @@
 # input, never from arguments, so they stay out of shell history and process lists.
 # `ztnet firewall` hands over to the firewall helper (#32, ADR-003). `ztnet trusted` pauses the
 # network on trusted networks (#13, ADR-008); NetworkManager runs `ztnet trusted check`.
+# `ztnet backup` and `ztnet restore` are part of the helper's program (#52, docs/backup.md).
 set -euo pipefail
 
 PIN=/usr/share/ztnet/headquarter-agent.pin
@@ -25,6 +26,8 @@ usage() {
 Usage: ztnet setup --auth-key-file <path|-> [--login-server <url>]
                    [--hub <host:port> --enroll-token-file <path|-> [--agent-package <file>]]
        ztnet firewall <command>    (see `ztnet firewall help`)
+       ztnet backup <file|->       Save this device's configuration to a new file
+       ztnet restore [--yes] <file|->   Replace the configuration with a saved one
        ztnet up | down             The connect switch
        ztnet trusted [list | add <name> [--ssid <name> | --any-ssid] [--check <host:port>]
                      | remove <name> | on | off | home <pause|exit> | check]
@@ -265,6 +268,12 @@ pin_of() {
     openssl dgst -sha256 -binary | base64 -w 0)"
 }
 
+# Prints the trusted networks, split by a character that `read` keeps empty fields for: with a
+# tab it would drop the empty Wi-Fi name of a network that accepts any.
+trusted_networks() {
+  [[ ! -r "$TRUSTED_LIST" ]] || tr '\t' '\037' < "$TRUSTED_LIST"
+}
+
 # Prints the trusted network this machine is on, "-" for another network, nothing without one.
 trusted_current() {
   local dev gateway ssid name want check pin
@@ -272,17 +281,15 @@ trusted_current() {
   read -r dev gateway < <(default_route) || true
   [[ -n "${dev-}" ]] || return 0
   ssid=$(wifi_ssid "$dev")
-  if [[ -r "$TRUSTED_LIST" ]]; then
-    while IFS=$'\t' read -r name want check pin; do
-      [[ -n "$name" ]] || continue
-      if [[ -n "$want" && -n "$ssid" && "$want" != "$ssid" ]]; then continue; fi
-      [[ -v "pins[$check]" ]] || pins[$check]=$(pin_of "$check")
-      if [[ -n "${pins[$check]}" && "${pins[$check]}" == "$pin" ]]; then
-        echo "$name"
-        return 0
-      fi
-    done < "$TRUSTED_LIST"
-  fi
+  while IFS=$'\037' read -r name want check pin; do
+    [[ -n "$name" ]] || continue
+    if [[ -n "$want" && -n "$ssid" && "$want" != "$ssid" ]]; then continue; fi
+    [[ -v "pins[$check]" ]] || pins[$check]=$(pin_of "$check")
+    if [[ -n "${pins[$check]}" && "${pins[$check]}" == "$pin" ]]; then
+      echo "$name"
+      return 0
+    fi
+  done < <(trusted_networks)
   echo -
 }
 
@@ -344,10 +351,9 @@ trusted_list() {
   fi
   [[ -z "$paused" ]] || echo "Paused on: $paused"
   [[ -z "$anyway" ]] || echo "Connect Anyway on: $anyway"
-  [[ -r "$TRUSTED_LIST" ]] || return 0
-  while IFS=$'\t' read -r name want check pin; do
+  while IFS=$'\037' read -r name want check pin; do
     printf '%s\tWi-Fi %s\trouter check %s %s\n' "$name" "${want:-(any)}" "$check" "$pin"
-  done < "$TRUSTED_LIST"
+  done < <(trusted_networks)
 }
 
 trusted_add() {
@@ -446,6 +452,11 @@ case "${1-}" in
     shift
     [[ "${1-}" != daemon ]] || fail "the firewall helper runs as the ztnet-firewalld service"
     exec "$FIREWALL" "$@"
+    ;;
+  backup) exec "$FIREWALL" "$@" ;;
+  restore)
+    "$FIREWALL" "$@"
+    trusted_check
     ;;
   up) switch on ;;
   down) switch off ;;

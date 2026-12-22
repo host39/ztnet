@@ -28,6 +28,7 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 | Copilot writes through MCP | Deferred: a separate permission decision after #7 |
 | Pause on a trusted home network, resume on leaving, keep a manual disconnect | #13 ([ADR-008](../adr/008-pause-on-trusted-networks.md), [trusted-networks.md](../trusted-networks.md)): Android and Linux; or only the exit node off at home (owner, 2026-12-20) |
 | Reliable, battery-efficient VPN and DNS background handling | #13 (wake-ups only while paused; battery and real transitions checked on devices with the owner); #9 and #12 for the clients |
+| Back up and restore the whole configuration on the device, without an account or a server | #52 ([backup.md](../backup.md)): Android and Linux; the file picker and screens come with #9 and #12. Routers use OpenWrt's own backup ([openwrt.md](../openwrt.md)) |
 | Trusted network automation on routers | Out of scope (requirements exclude stationary routers) |
 | Tailscale SSH and file sharing | Out of scope for the minimal client (#6): no `ssh` rules in the reference policy, file sharing turned off on the server ([access.md](../access.md)) |
 

@@ -2,7 +2,8 @@
 # Smoke test of the Android firewall (#33) on a running emulator or a phone with adb: installs the
 # APK, grants VPN consent, sets rules through the adb control path, starts the VPN in
 # firewall-only mode without a tailnet, and checks that traffic passes the filter and the
-# forwarder and that rules survive the app being killed.
+# forwarder and that rules survive the app being killed. Then backup and restore (#52): what a
+# backup holds comes back after the app was uninstalled, and a refused file changes nothing.
 #
 #   scripts/test-android-firewall.sh <apk>
 #
@@ -58,9 +59,13 @@ head_line() {
   adb shell "printf 'HEAD / HTTP/1.0\r\n\r\n' | toybox nc -w 10 $host $port" 2> /dev/null | tr -d '\r' | head -1 || true
 }
 
+install() {
+  adb install -r -g "$apk" > /dev/null
+  adb shell appops set "$pkg" ACTIVATE_VPN allow
+}
+
 echo "Installing $apk"
-adb install -r -g "$apk" > /dev/null
-adb shell appops set "$pkg" ACTIVATE_VPN allow
+install
 # Exempts the app from background limits on starting the VPN's foreground service.
 adb shell cmd deviceidle whitelist "+$pkg" > /dev/null
 
@@ -132,4 +137,26 @@ done
 [[ $(field .mode "$status") == firewall-only ]] || fail "the VPN did not start again with the saved rules: $status"
 call stop-vpn > /dev/null
 echo "ok: the firewall starts again from the saved rules"
+
+list='{"enabled":false,"home":"exit","networks":[{"name":"Home","ssid":"Example Wi-Fi","check":"192.168.1.1:443","pin":"sha256//47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="}]}'
+call set-trusted "$list" > /dev/null || fail "set-trusted"
+backup=$(call backup) || fail "backup"
+jq -e '.format == "ztnet-backup" and .platform == "android"' <<< "$backup" > /dev/null || fail "not a backup: $backup"
+if grep -qi 'privkey\|nodekey' <<< "$backup"; then fail "the backup holds a key"; fi
+adb uninstall "$pkg" > /dev/null
+install
+[[ $(jq -c .apps <<< "$(call rules)") == "[]" ]] || fail "rules survived the uninstall"
+for change in '.version = 2' '.platform = "linux"' '.trusted.networks[0].pin = "x"'; do
+  if call restore "$(jq -c "$change" <<< "$backup")" 2> /dev/null; then fail "restore accepted $change"; fi
+done
+if call restore "${backup:0:200}" 2> /dev/null; then fail "restore accepted a damaged file"; fi
+[[ $(jq -c .apps <<< "$(call rules)") == "[]" ]] || fail "a refused file changed the rules"
+preview=$(call restore-preview "$backup") || fail "restore-preview"
+[[ $(jq '.current.firewall.apps | length' <<< "$preview") == 0 ]] || fail "unexpected preview: $preview"
+call restore "$backup" > /dev/null || fail "restore"
+again=$(call backup) || fail "backup after the restore"
+[[ $(jq -cS 'del(.created)' <<< "$again") == "$(jq -cS 'del(.created)' <<< "$backup")" ]] ||
+  fail "after a restore the configuration differs: $again"
+[[ $(jq -c . <<< "$(call rules)") == "$(jq -c . <<< "$rules")" ]] || fail "the rules did not come back"
+echo "ok: a backup brings the configuration back after a reinstall; a refused file changes nothing"
 echo "Android firewall smoke test passed"

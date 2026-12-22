@@ -20,7 +20,8 @@ import libtailscale.Libtailscale
  * `start-vpn` and `stop-vpn`. Trusted networks (#13) until their screens exist: `trusted`,
  * `set-trusted` (`{"enabled","home","networks"}` as the argument), `trusted-here` (the current
  * Wi-Fi name and gateway) and `trusted-pin` (a host:port, the router check on the current network).
- * The result is under `result`, or an error under `error`.
+ * Backup and restore (#52) until their screens exist: `backup`, `restore-preview` and `restore`,
+ * both with the backup as the argument. The result is under `result`, or an error under `error`.
  */
 class FirewallProvider : ContentProvider() {
   override fun onCreate(): Boolean = true
@@ -61,6 +62,17 @@ class FirewallProvider : ContentProvider() {
           if (arg.isNullOrBlank()) return error("trusted-pin needs a host:port")
           result(TrustedNetworks.pin(context, arg))
         }
+        "backup" -> result(Libtailscale.backupCreate(tailscale(), TrustedNetworks.dir(context)))
+        "restore-preview" -> {
+          if (arg.isNullOrBlank()) return error("restore-preview needs the backup as its argument")
+          result(Libtailscale.backupPreview(tailscale(), TrustedNetworks.dir(context), arg))
+        }
+        "restore" -> {
+          if (arg.isNullOrBlank()) return error("restore needs the backup as its argument")
+          val restored = Libtailscale.backupRestore(tailscale(), TrustedNetworks.dir(context), arg)
+          TrustedNetworks.evaluateSoon(context)
+          result(restored)
+        }
         "stop-vpn" -> {
           UninitializedApp.get().stopVPN()
           result("stopping")
@@ -71,6 +83,8 @@ class FirewallProvider : ContentProvider() {
       error(e.message ?: e.toString())
     }
   }
+
+  private fun tailscale() = App.get().getLibtailscaleApp()
 
   private fun result(value: String) = Bundle().apply { putString("result", value) }
 

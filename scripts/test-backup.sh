@@ -1,0 +1,170 @@
+#!/usr/bin/env bash
+# Checks `ztnet backup` and `ztnet restore` (#52, docs/backup.md) with the real firewall helper in
+# a network namespace and a stand-in for tailscaled's local API:
+#
+# - a backup restored after a wipe brings back the same configuration;
+# - the file is new, private and holds no key;
+# - a damaged file, an unknown version and another platform's file change nothing;
+# - a restore that fails halfway brings the previous configuration back;
+# - what this network does not have is named and skipped;
+# - nothing is replaced without a yes, or while the change would touch what is paused.
+#
+#   sudo scripts/test-backup.sh <ztnet-firewalld>
+#
+# Needs root, cgroup v2 at /sys/fs/cgroup, nft, ip, nsenter, jq and python3. Uses the namespace
+# zt-backup and removes it again.
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+helper=${1-}
+[[ -x "$helper" && $EUID -eq 0 ]] || {
+  echo "Usage: sudo $0 <ztnet-firewalld>" >&2
+  exit 2
+}
+helper=$(realpath "$helper")
+work=$(mktemp -d)
+export ZTNET_FIREWALL_SOCKET=$work/firewall.sock
+export ZTNET_TAILSCALED_SOCKET=$work/tailscaled.sock
+export ZTNET_STATE_DIR=$work/state
+pids=()
+
+cleanup() {
+  for pid in "${pids[@]}"; do kill "$pid" 2> /dev/null || true; done
+  ip netns del zt-backup 2> /dev/null || true
+  rm -rf -- "$work"
+}
+trap cleanup EXIT
+die() {
+  echo "FAILED: $*" >&2
+  sed 's/^/helper: /' "$work/daemon.log" >&2
+  exit 1
+}
+same() {
+  [[ "$2" == "$3" ]] || die "$1: got [$2], want [$3]"
+  echo "ok: $1"
+}
+holds() {
+  [[ "$2" == *"$3"* ]] || die "$1: [$2] does not hold [$3]"
+  echo "ok: $1"
+}
+
+ip netns add zt-backup
+ip -n zt-backup link set lo up
+nsenter --net=/run/netns/zt-backup "$helper" daemon --rules "$work/rules.json" \
+  --state "$work/firewall" --socket "$ZTNET_FIREWALL_SOCKET" > "$work/daemon.log" 2>&1 &
+pids+=($!)
+python3 -I "$ROOT/scripts/test-backup-tailscaled.py" "$ZTNET_TAILSCALED_SOCKET" "$work/tailscaled.json" &
+pids+=($!)
+
+# A device: its preferences on top of the defaults, and its connection state.
+device() {
+  jq -n --argjson prefs "$1" --arg state "$2" '{
+    prefs: ({ ControlURL: "", ExitNodeID: "", ExitNodeIP: "", AutoExitNode: "",
+      InternalExitNodePrior: "", ExitNodeAllowLANAccess: false, CorpDNS: true, RouteAll: false,
+      Config: { PrivateNodeKey: "privkey:secret" } } + $prefs),
+    status: { BackendState: $state, Peer: {
+      a: { ID: "n1", DNSName: "nas.tailnet.example." },
+      b: { ID: "n2", DNSName: "exit.tailnet.example.", ExitNodeOption: true } } } }' \
+    > "$work/tailscaled.json"
+}
+rules() {
+  "$helper" list | jq -cS .
+}
+# Everything a backup covers, as the parts store it.
+everything() {
+  rules
+  cat "$work/state/trusted-networks" 2> /dev/null || true
+  find "$work/state" \( -name trusted-off -o -name trusted-exit-only \) -printf '%f\n' | sort
+  jq -cS '.prefs | del(.InternalExitNodePrior)' "$work/tailscaled.json"
+}
+# Runs a restore that must fail, prints what it says, and checks that nothing changed.
+refused() {
+  local before out
+  before=$(everything)
+  if out=$("$helper" restore "$@" 2>&1); then die "restore $* was accepted"; fi
+  [[ "$(everything)" == "$before" ]] || die "restore $* changed the configuration: $out"
+  echo "$out"
+}
+
+headscale='{"ControlURL":"https://headscale.example.lan","ExitNodeID":"n2","ExitNodeAllowLANAccess":true,"RouteAll":true}'
+device "$headscale" Running
+mkdir -p "$work/state"
+for _ in $(seq 50); do
+  if [[ -S "$ZTNET_FIREWALL_SOCKET" && -S "$ZTNET_TAILSCALED_SOCKET" ]]; then break; fi
+  sleep 0.1
+done
+
+# The rules come in through a restore too: a hand-written file is as good as a saved one.
+jq '.valid + { platform: "linux" }' "$ROOT/spec/backup/vectors.json" > "$work/written"
+"$helper" restore --yes "$work/written" > "$work/out" || die "the shared example is refused"
+same "the rules arrive at the helper" "$(rules | jq '.apps | length')" 3
+same "the trusted networks arrive" "$(cut -f 1 "$work/state/trusted-networks" | tr '\n' ' ')" "Home Wired "
+same "Exit Node Off arrives" "$(find "$work/state" -name trusted-exit-only | wc -l)" 1
+
+saved=$(everything)
+"$helper" backup "$work/backup" > /dev/null
+same "the file is private" "$(stat -c %a "$work/backup")" 600
+if grep -qi 'privkey\|secret' "$work/backup"; then die "the backup holds a key"; fi
+echo "ok: the file holds no key"
+if "$helper" backup "$work/backup" 2> /dev/null; then die "an existing file was overwritten"; fi
+echo "ok: an existing file is kept"
+same "standard output gives the same" "$("$helper" backup - | jq -cS 'del(.created)')" \
+  "$(jq -cS 'del(.created)' "$work/backup")"
+holds "a matching device says so" "$("$helper" restore "$work/backup")" "already matches"
+
+# A reinstall, signed in to the same network again.
+wipe() {
+  jq '.valid + { platform: "linux", firewall: { apps: [] },
+    trusted: { enabled: true, home: "pause", networks: [] } }' "$ROOT/spec/backup/vectors.json" \
+    > "$work/empty"
+  "$helper" restore --yes "$work/empty" > /dev/null
+  rm -f -- "$work/state/"*
+  device '{"ControlURL":"https://headscale.example.lan"}' Running
+}
+wipe
+same "the wiped device has no rules" "$(rules)" '{"apps":[]}'
+holds "without a terminal it needs --yes" "$(refused "$work/backup")" "--yes"
+out=$("$helper" restore --yes "$work/backup")
+holds "the changes are shown" "$out" "Exit node: none -> exit.tailnet.example"
+same "a restore after a wipe brings everything back" "$(everything)" "$saved"
+wipe
+"$helper" restore --yes - < "$work/backup" > /dev/null
+same "from standard input too" "$(everything)" "$saved"
+
+wipe
+"$helper" restore --yes "$work/written" > /dev/null
+head -c 400 "$work/backup" > "$work/damaged"
+holds "a damaged file is refused" "$(refused --yes "$work/damaged")" "cannot be restored"
+jq '.version = 2' "$work/backup" > "$work/newer"
+holds "an unknown version is refused" "$(refused --yes "$work/newer")" "unknown format version 2"
+jq '.platform = "android"' "$work/backup" > "$work/android"
+holds "another platform's file is refused" "$(refused --yes "$work/android")" "made on"
+jq '.firewall.apps[0].sites = ["not a site"]' "$work/backup" > "$work/bad-rule"
+holds "a file with one bad rule is refused" "$(refused --yes "$work/bad-rule")" "neither a domain"
+
+wipe
+touch "$work/tailscaled.json.refuse"
+holds "a restore that fails halfway is undone" "$(refused --yes "$work/backup")" \
+  "the previous configuration is back"
+rm -- "$work/tailscaled.json.refuse"
+
+device '{}' Running
+out=$("$helper" restore --yes "$work/backup")
+holds "another control server is named and skipped" "$out" "Skipped: the control server"
+same "and kept" "$(jq -r .prefs.ControlURL "$work/tailscaled.json")" ""
+device '{}' NeedsLogin
+"$helper" restore --yes "$work/backup" > /dev/null
+same "before the sign-in the control server is restored" \
+  "$(jq -r .prefs.ControlURL "$work/tailscaled.json")" "https://headscale.example.lan"
+device "$headscale" Running
+jq '.network.exit_node = "gone.tailnet.example"' "$work/backup" > "$work/gone"
+holds "a missing exit node is named and skipped" "$("$helper" restore --yes "$work/gone")" \
+  "Skipped: the exit node gone.tailnet.example"
+
+printf 'paused=Home\nanyway=\n' > "$work/state/trusted-state"
+device '{"ControlURL":"https://headscale.example.lan","InternalExitNodePrior":"n2","ExitNodeAllowLANAccess":true,"RouteAll":true}' Running
+same "the exit node paused at home is in the backup" \
+  "$("$helper" backup - | jq -r .network.exit_node)" exit.tailnet.example
+holds "the mode does not change while paused" "$(refused --yes "$work/empty")" "paused right now"
+
+echo "all passed"

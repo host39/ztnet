@@ -25,6 +25,7 @@ ZTNET is a simple private network for a homelab, built as a thin layer over the 
 | `apps/openwrt/` | The `ztnet` OpenWrt package: upstream tailscaled slimmed with upstream's build tags, the `ztnet` command, the procd service and UCI config ([docs/openwrt.md](docs/openwrt.md)). |
 | `apps/exit/` | A lab exit node that leaves through ProtonVPN: a Compose file around proton-pack and the official Tailscale container ([docs/exit-proton.md](docs/exit-proton.md)). |
 | `spec/trusted/`, `android/libtailscale/trusted/` | Pause on trusted networks: the decision test vectors Linux and Android share, and the Android side's decision in Go ([docs/trusted-networks.md](docs/trusted-networks.md)). |
+| `spec/backup/`, `android/libtailscale/backup/` | Backup and restore on the device: the file format cases Linux and Android share, and the Android side in Go ([docs/backup.md](docs/backup.md)); the Linux side is in `apps/firewall/`. |
 | `apps/firewall/` | `ztnet-firewalld`, the per-app firewall helper for Linux, shipped in the `ztnet` package ([docs/firewall.md](docs/firewall.md)). |
 | `spec/firewall/` | The firewall test vectors Linux and Android share. |
 | `spec/policy/` | The reference access policy for hosted Tailscale and Headscale, with its own tests ([docs/access.md](docs/access.md)). |
@@ -102,3 +103,7 @@ On a trusted network the app pauses the tunnel, or only turns the exit node off,
 | `android/src/main/java/com/tailscale/ipn/IPNService.kt` | Reports start and stop requests to `TrustedNetworks`, except its own pause | A stop from the member stays a stop after leaving; a start at home is Connect Anyway |
 | `android/src/main/AndroidManifest.xml` | Declares `TrustedNetworkReceiver` (not exported), and `ACCESS_FINE_LOCATION` and `ACCESS_BACKGROUND_LOCATION` | Android wakes the app with it while paused; Android gives the Wi-Fi name only with location, also in the background |
 | `android/src/main/java/io/github/host39/ztnet/FirewallProvider.kt` | `trusted`, `set-trusted`, `trusted-here` and `trusted-pin` methods | The adb control path until the screens exist |
+
+### Backup and Restore (#52)
+
+Only new files: `android/libtailscale/backup/` and `android/libtailscale/ztnet_backup.go`, reached through `FirewallProvider.kt` until the screens exist ([docs/backup.md](docs/backup.md)).

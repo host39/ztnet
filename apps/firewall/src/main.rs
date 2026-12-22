@@ -1,9 +1,11 @@
 //! `ztnet-firewalld`: the ZTNET firewall helper for Linux (ADR-003, `docs/firewall.md`). One
 //! binary: `daemon` is the root service, every other command talks to it over the local API
-//! and is what `ztnet firewall` runs.
+//! and is what `ztnet firewall` runs. `backup` and `restore` are `ztnet backup` and
+//! `ztnet restore`.
 
 mod activity;
 mod apps;
+mod backup;
 mod control;
 mod daemon;
 mod netlink;
@@ -56,20 +58,25 @@ fn complain(text: &str) {
 
 fn main() -> ExitCode {
     let arguments: Vec<String> = std::env::args().skip(1).collect();
-    let result = if arguments.first().map(String::as_str) == Some("daemon") {
+    let command = arguments.first().map(String::as_str);
+    let mut name = "ztnet firewall";
+    let result = if command == Some("daemon") {
         tracing_subscriber::fmt()
             .with_writer(std::io::stderr)
             .without_time()
             .with_max_level(tracing::Level::INFO)
             .init();
         daemon_options(&arguments[1..]).and_then(daemon::run)
+    } else if matches!(command, Some("backup" | "restore")) {
+        name = "ztnet";
+        backup::run(&arguments)
     } else {
         client(&arguments)
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
-            complain(&format!("ztnet firewall: {error}"));
+            complain(&format!("{name}: {error}"));
             ExitCode::FAILURE
         }
     }
