@@ -43,10 +43,10 @@ export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
 }
 
 /** The brand kit's mark, Node Z on its tile. */
-export function Mark({ size = 30 }: { size?: number }) {
+export function Mark({ size = 30, className }: { size?: number; className?: string }) {
   const nodes = [34, 94].flatMap((x) => [38, 90].map((y) => [x, y] as const));
   return (
-    <svg aria-hidden="true" width={size} height={size} viewBox="0 0 128 128">
+    <svg aria-hidden="true" className={className} width={size} height={size} viewBox="0 0 128 128">
       <rect width="128" height="128" rx="28" fill="#b4532a" />
       <path
         d="M34 38H94L34 90H94"
@@ -55,6 +55,7 @@ export function Mark({ size = 30 }: { size?: number }) {
         strokeWidth="10"
         strokeLinecap="round"
         strokeLinejoin="round"
+        pathLength={1}
       />
       {nodes.map(([x, y]) => (
         <g key={`${x} ${y}`}>

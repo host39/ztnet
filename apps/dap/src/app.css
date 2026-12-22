@@ -157,6 +157,60 @@ kbd {
   margin: auto;
   color: var(--muted);
 }
+/* The mark connects its devices one after the other. */
+.loading {
+  display: grid;
+  justify-items: center;
+  gap: 16px;
+  animation: appear 300ms 150ms both;
+}
+.loading path {
+  stroke-dasharray: 1;
+  animation: connect 2.8s ease-in-out infinite;
+}
+.loading g {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: join 2.8s ease-out infinite;
+}
+.loading g:nth-of-type(3) {
+  animation-delay: 0.42s;
+}
+.loading g:nth-of-type(2) {
+  animation-delay: 0.84s;
+}
+.loading g:nth-of-type(4) {
+  animation-delay: 1.26s;
+}
+@keyframes appear {
+  from {
+    opacity: 0;
+  }
+}
+@keyframes connect {
+  0% {
+    stroke-dashoffset: 1;
+    opacity: 1;
+  }
+  45%,
+  85% {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  100% {
+    stroke-dashoffset: 0;
+    opacity: 0;
+  }
+}
+@keyframes join {
+  0%,
+  24% {
+    transform: scale(1);
+  }
+  8% {
+    transform: scale(1.35);
+  }
+}
 nav {
   position: relative;
   display: flex;
@@ -834,6 +888,7 @@ dialog::backdrop {
 }
 @media (prefers-reduced-motion: reduce) {
   * {
+    animation: none !important;
     transition: none !important;
   }
 }

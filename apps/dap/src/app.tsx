@@ -107,7 +107,14 @@ export function AppView() {
     };
   }, [state, apps, now, page, rule, ask]);
 
-  if (!context) return <div className="loading">Reading The Network</div>;
+  if (!context) {
+    return (
+      <div className="loading" role="status">
+        <Mark size={88} />
+        Reading The Network
+      </div>
+    );
+  }
   if (context.state.network && linkOf(context.state) === "waiting") {
     return (
       <Context value={context}>
