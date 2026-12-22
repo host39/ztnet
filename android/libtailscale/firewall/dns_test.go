@@ -103,6 +103,9 @@ func TestParsePackets(t *testing.T) {
 func TestActivityFolds(t *testing.T) {
 	now := time.Unix(1_800_000_000, 0)
 	a := loadActivity("", now)
+	if a.List(now) == nil {
+		t.Error("no attempts must be an empty list, not null")
+	}
 	dst := netip.MustParseAddr("198.51.100.1")
 	a.record("a.b", dst, "", ReasonApp, now)
 	a.record("a.b", dst, "example.com", ReasonApp, now.Add(time.Second))

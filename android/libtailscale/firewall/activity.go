@@ -84,12 +84,12 @@ func (a *Activity) trimLocked(now time.Time) {
 	}
 }
 
-// List returns the entries, most recent first.
+// List returns the entries, most recent first, and never nil: the app reads a JSON list.
 func (a *Activity) List(now time.Time) []Entry {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.trimLocked(now)
-	out := slices.Clone(a.entries)
+	out := append([]Entry{}, a.entries...)
 	slices.SortStableFunc(out, func(x, y Entry) int { return int(y.Last - x.Last) })
 	return out
 }
