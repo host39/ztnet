@@ -122,6 +122,10 @@ pub fn dns(flow: &Flow, payload: &[u8]) -> Option<Answer> {
     }
     let answers = port(message, 6)?;
     let (name, mut at) = read_name(message, 12)?;
+    // The name reaches Activity and so a terminal; a host name has no other characters.
+    if !name.bytes().all(|byte| byte.is_ascii_graphic()) {
+        return None;
+    }
     at += 4;
     let mut addresses = Vec::new();
     for _ in 0..answers {
@@ -290,5 +294,7 @@ pub mod tests {
         assert!(dns(&flow, payload).is_none());
         let looping = [0, 0, 0x81, 0x80, 0, 1, 0, 0, 0, 0, 0, 0, 0xc0, 12];
         assert!(dns(&flow, &looping).is_none());
+        let escaping = answer("a\x1b[2Jb.example.com", &[[192, 0, 2, 7]]);
+        assert!(dns(&flow, &escaping).is_none());
     }
 }

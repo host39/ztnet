@@ -71,6 +71,11 @@ const firstAppUID = 10000
 // flowIdle is how long a flow's decision is kept without packets.
 const flowIdle = 5 * time.Minute
 
+// ownerRetry is how long a flow keeps its decision when Android did not name
+// the owner. It cannot while the VPN is starting, and must be asked again
+// then, or a blocked app would keep the flow.
+const ownerRetry = time.Second
+
 var (
 	tailnet4 = netip.MustParsePrefix("100.64.0.0/10")
 	tailnet6 = netip.MustParsePrefix("fd7a:115c:a1e0::/48")
@@ -104,6 +109,8 @@ type Firewall struct {
 type decision struct {
 	action Action
 	last   time.Time
+	// expires is set when the owner was unknown.
+	expires time.Time
 }
 
 type appInfo struct {
@@ -324,7 +331,7 @@ func (f *Firewall) decide(p packet) Action {
 		return Drop
 	}
 	key := p.flow()
-	if d, ok := f.flows[key]; ok {
+	if d, ok := f.flows[key]; ok && (d.expires.IsZero() || now.Before(d.expires)) {
 		d.last = now
 		f.flows[key] = d
 		if p.fragged {
@@ -336,10 +343,13 @@ func (f *Firewall) decide(p packet) Action {
 	routes, policy := f.routes, f.policy
 	f.mu.Unlock()
 
-	action := f.newFlow(p, routes, policy, now)
+	action, owned := f.newFlow(p, routes, policy, now)
 
 	f.mu.Lock()
 	d := decision{action: action, last: now}
+	if !owned {
+		d.expires = now.Add(ownerRetry)
+	}
 	if p.proto == protoTCP || p.proto == protoUDP {
 		f.flows[key] = d
 	}
@@ -369,25 +379,26 @@ func (f *Firewall) sweepLocked(now time.Time) {
 	}
 }
 
-func (f *Firewall) newFlow(p packet, routes Routes, policy *Policy, now time.Time) Action {
+// newFlow decides a flow. It also reports whether Android named its owner.
+func (f *Firewall) newFlow(p packet, routes Routes, policy *Policy, now time.Time) (Action, bool) {
 	path := classify(p, routes)
 	viaTailscale := routes.Connected && (path == Tailnet || inAny(routes.Tailscale, p.dst))
 	if p.proto != protoTCP && p.proto != protoUDP {
 		// Android names owners of TCP and UDP only; ICMP to the tailnet goes
 		// to Tailscale, and the forwarder carries no ICMP.
 		if viaTailscale {
-			return ToTailscale
+			return ToTailscale, true
 		}
-		return Drop
+		return Drop, true
 	}
 	// Private DNS in automatic mode tries DNS over TLS to the VPN's DNS
 	// servers, which hides the names Only These Sites needs. Refusing it
 	// makes Android fall back to plain DNS.
 	if p.proto == protoTCP && p.dport == 853 && policy.NeedsDNS() && containsAddr(routes.DNS, p.dst) {
-		return Drop
+		return Drop, true
 	}
 
-	app, packages := f.owner(p, now)
+	app, packages, owned := f.owner(p, now)
 	rule := policy.findAny(packages)
 	conn := Connection{App: app, Destination: p.dst, Path: path}
 	if path == Internet {
@@ -405,41 +416,41 @@ func (f *Firewall) newFlow(p packet, routes Routes, policy *Policy, now time.Tim
 	}
 	if !verdict.Allow {
 		f.activity.record(app, p.dst, conn.Domain, *verdict.Reason, now)
-		return Drop
+		return Drop, owned
 	}
 	skip := verdict.Exit == ExitSkip || (rule != nil && rule.SkipExit) || f.splitSkips(routes, packages)
 	switch path {
 	case Tailnet:
 		if routes.Connected {
-			return ToTailscale
+			return ToTailscale, owned
 		}
-		return Drop
+		return Drop, owned
 	case LAN:
 		// Whether the LAN goes through the exit node stays Tailscale's
 		// Local Network Access setting (the bypass routes).
 		if routes.Connected && routes.Exit && !skip && !inAny(routes.Bypass, p.dst) &&
 			!p.dst.IsLinkLocalUnicast() && !p.dst.IsMulticast() {
-			return ToTailscale
+			return ToTailscale, owned
 		}
-		return Forward
+		return Forward, owned
 	case DNS:
 		if viaTailscale || (routes.Connected && routes.Exit && !inAny(routes.Bypass, p.dst)) {
-			return ToTailscale
+			return ToTailscale, owned
 		}
-		return Forward
+		return Forward, owned
 	}
 	if routes.Connected && routes.Exit && !skip {
-		return ToTailscale
+		return ToTailscale, owned
 	}
-	return Forward
+	return Forward, owned
 }
 
 // owner returns the app name Activity shows and the packages of the UID
-// that owns the flow; both are empty for the system.
-func (f *Firewall) owner(p packet, now time.Time) (string, []string) {
+// that owns the flow, both empty for the system, and whether Android named it.
+func (f *Firewall) owner(p packet, now time.Time) (string, []string, bool) {
 	uid := f.host.Owner(p.proto, netip.AddrPortFrom(p.src, p.sport), netip.AddrPortFrom(p.dst, p.dport))
 	if uid < 0 || uid%100000 < firstAppUID {
-		return "", nil
+		return "", nil, uid >= 0
 	}
 	f.mu.Lock()
 	info, ok := f.apps[uid]
@@ -451,16 +462,16 @@ func (f *Firewall) owner(p packet, now time.Time) (string, []string) {
 		f.mu.Unlock()
 	}
 	if len(info.packages) == 0 {
-		return fmt.Sprintf("uid:%d", uid), nil
+		return fmt.Sprintf("uid:%d", uid), nil, true
 	}
 	// Apps that share a UID share a rule: the first package with one.
 	f.mu.Lock()
 	rule := f.policy.findAny(info.packages)
 	f.mu.Unlock()
 	if rule != nil {
-		return rule.App, info.packages
+		return rule.App, info.packages, true
 	}
-	return info.packages[0], info.packages
+	return info.packages[0], info.packages, true
 }
 
 func (p *Policy) findAny(packages []string) *App {
@@ -545,7 +556,8 @@ func (f *Firewall) Status() Status {
 	}
 }
 
-// snoop records DNS answers on their way to apps.
+// snoop records DNS answers on their way to apps. Only the answer to a flow
+// from this device counts: anyone on the tailnet can send a packet from port 53.
 func (f *Firewall) snoop(b []byte) {
 	if len(b) < 28 {
 		return
@@ -554,5 +566,10 @@ func (f *Firewall) snoop(b []byte) {
 	if !ok || p.sport != 53 || p.later {
 		return
 	}
-	f.names.snoop(p, f.now())
+	f.mu.Lock()
+	_, asked := f.flows[p.reply()]
+	f.mu.Unlock()
+	if asked {
+		f.names.snoop(p, f.now())
+	}
 }

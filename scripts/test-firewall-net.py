@@ -6,6 +6,8 @@
   fetch <name> <port>    resolves the name through 10.9.0.1, then connects; exits 2 when the
                          name does not resolve
   resolve <name>         exits 0 when the name resolves
+  forge <name> <ip> <to>  sends <to> a DNS answer it never asked for, from <ip>, that the name
+                         is at <ip>
 """
 
 import socket
@@ -42,23 +44,35 @@ def dns_server():
     while True:
         question, client = server.recvfrom(512)
         name, end = name_of(question)
-        address = NAMES.get(name)
-        header = question[:2] + (b"\x81\x80" if address else b"\x81\x83")
-        counts = struct.pack(">HHHH", 1, 1 if address else 0, 0, 0)
-        answer = header + counts + question[12:end]
-        if address:
-            answer += b"\xc0\x0c\x00\x01\x00\x01" + struct.pack(">IH", 120, 4) + socket.inet_aton(address)
-        server.sendto(answer, client)
+        server.sendto(answer_to(question[:end], NAMES.get(name)), client)
 
 
-def resolve(name):
+def answer_to(question, address):
+    header = question[:2] + (b"\x81\x80" if address else b"\x81\x83")
+    counts = struct.pack(">HHHH", 1, 1 if address else 0, 0, 0)
+    answer = header + counts + question[12:]
+    if address:
+        answer += b"\xc0\x0c\x00\x01\x00\x01" + struct.pack(">IH", 120, 4) + socket.inet_aton(address)
+    return answer
+
+
+def question_for(name):
     query = struct.pack(">HHHHHH", 0x1234, 0x0100, 1, 0, 0, 0)
     for label in name.split("."):
         query += bytes([len(label)]) + label.encode()
-    query += b"\x00\x00\x01\x00\x01"
+    return query + b"\x00\x00\x01\x00\x01"
+
+
+def forge(name, address, target):
+    server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    server.bind((address, 53))
+    server.sendto(answer_to(question_for(name), address), (target, 40000))
+
+
+def resolve(name):
     client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     client.settimeout(2)
-    client.sendto(query, (RESOLVER, 53))
+    client.sendto(question_for(name), (RESOLVER, 53))
     answer = client.recv(512)
     if answer[3] & 0x0F or struct.unpack(">H", answer[6:8])[0] == 0:
         return None
@@ -80,6 +94,9 @@ def main(arguments):
         Service(("0.0.0.0", 8080), Answer).serve_forever()
     if command == "connect":
         return 0 if connect(arguments[1], int(arguments[2])) else 1
+    if command == "forge":
+        forge(*arguments[1:])
+        return 0
     try:
         address = resolve(arguments[1])
     except OSError:
