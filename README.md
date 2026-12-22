@@ -6,7 +6,7 @@
 
 # ZTNET
 
-[![CI](https://github.com/host39/ztnet/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/host39/ztnet/actions/workflows/ci.yml)
+[![Code quality](https://github.com/host39/ztnet/actions/workflows/code-quality.yml/badge.svg?branch=main)](https://github.com/host39/ztnet/actions/workflows/code-quality.yml)
 [![Upstream](https://img.shields.io/badge/upstream-Tailscale-B4532A)](https://github.com/tailscale/tailscale-android)
 [![Brand](https://img.shields.io/badge/brand-kit-9A4320)](docs/brand/README.md)
 
