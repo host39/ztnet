@@ -55,7 +55,7 @@ adb shell "content call --uri content://$pkg.firewall --method restore --arg '<t
 
 | Check | Covers |
 | --- | --- |
-| `cargo test -p ztnet-firewall`, `go test ./libtailscale/backup` (in `android/`) | The shared cases, what is skipped, and on Android a restore that fails halfway |
+| `cargo test -p ztnet-firewall`, `go test ./libtailscale/backup` (in `apps/apk/`) | The shared cases, what is skipped, and on Android a restore that fails halfway |
 | `sudo scripts/test-backup.sh <ztnet-firewalld>` (CI) | The Linux commands with the real firewall helper and a stand-in for tailscaled's local API: a round trip after a wipe, refused files, a restore that fails halfway, skipped settings, no key in the file, and the same through the desktop app's connection |
 | `scripts/test-android-firewall.sh <apk>` (CI, emulator) | A backup restored after the app was uninstalled and installed again, and refused files |
 

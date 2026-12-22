@@ -153,7 +153,7 @@ scripts/openwrt-tailscaled.sh mipsel_24kc dist/tailscaled-mipsel_24kc
 scripts/openwrt-apk.sh 0.1.0 mipsel_24kc dist/tailscaled-mipsel_24kc dist
 ```
 
-`scripts/openwrt-tailscaled.sh` takes the tailscale.com version from `android/go.mod`, so an upstream sync moves the router too. Architectures: `x86_64`, `aarch64_*`, `arm_cortex-a*` (ARMv7 with VFP), `mipsel_24kc`, `mipsel_74kc`, `mips_24kc`. `scripts/openwrt-apk.sh` needs Docker (apk-tools 3 `mkpkg` from a pinned Alpine image). The package is unsigned and installs with `--allow-untrusted` until a signed feed exists.
+`scripts/openwrt-tailscaled.sh` takes the tailscale.com version from `apps/apk/go.mod`, so an upstream sync moves the router too. Architectures: `x86_64`, `aarch64_*`, `arm_cortex-a*` (ARMv7 with VFP), `mipsel_24kc`, `mipsel_74kc`, `mips_24kc`. `scripts/openwrt-apk.sh` needs Docker (apk-tools 3 `mkpkg` from a pinned Alpine image). The package is unsigned and installs with `--allow-untrusted` until a signed feed exists.
 
 ## Test
 

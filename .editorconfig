@@ -1,5 +1,5 @@
 # https://editorconfig.org
-# android/ is a vendored upstream copy and keeps the formatting of its own files.
+# apps/apk/ is a vendored upstream copy and keeps the formatting of its own files.
 
 root = true
 

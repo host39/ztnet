@@ -20,20 +20,20 @@ ZTNET is a simple private network for a homelab, built as a thin layer over the 
 
 | Path | What it is |
 | --- | --- |
-| `android/` | The official Tailscale Android app, plus our custom changes. A vendored copy, synced by the script below. |
+| `apps/apk/` | The official Tailscale Android app, plus our custom changes. A vendored copy, synced by the script below. |
 | `apps/linux/` | The `ztnet` Linux package: one setup step for the network and, optionally, the Headquarter agent ([docs/linux.md](docs/linux.md)), the firewall helper's service and the desktop app's socket. |
-| `apps/desktop/` | `ztnet-desktop`, the window and system tray menu for the Linux desktop ([docs/desktop.md](docs/desktop.md)). |
+| `apps/dap/` | `ztnet-desktop`, the window and system tray menu for the Linux desktop ([docs/desktop.md](docs/desktop.md)). |
 | `apps/openwrt/` | The `ztnet` OpenWrt package: upstream tailscaled slimmed with upstream's build tags, the `ztnet` command, the procd service and UCI config ([docs/openwrt.md](docs/openwrt.md)). |
 | `apps/exit/` | A lab exit node that leaves through ProtonVPN: a Compose file around proton-pack and the official Tailscale container ([docs/exit-proton.md](docs/exit-proton.md)). |
-| `spec/trusted/`, `android/libtailscale/trusted/` | Pause on trusted networks: the decision test vectors Linux and Android share, and the Android side's decision in Go ([docs/trusted-networks.md](docs/trusted-networks.md)). |
-| `spec/backup/`, `android/libtailscale/backup/` | Backup and restore on the device: the file format cases Linux and Android share, and the Android side in Go ([docs/backup.md](docs/backup.md)); the Linux side is in `apps/firewall/`. |
+| `spec/trusted/`, `apps/apk/libtailscale/trusted/` | Pause on trusted networks: the decision test vectors Linux and Android share, and the Android side's decision in Go ([docs/trusted-networks.md](docs/trusted-networks.md)). |
+| `spec/backup/`, `apps/apk/libtailscale/backup/` | Backup and restore on the device: the file format cases Linux and Android share, and the Android side in Go ([docs/backup.md](docs/backup.md)); the Linux side is in `apps/firewall/`. |
 | `apps/firewall/` | `ztnet-firewalld`, the per-app firewall helper for Linux, shipped in the `ztnet` package ([docs/firewall.md](docs/firewall.md)). |
 | `spec/firewall/` | The firewall test vectors Linux and Android share. |
 | `spec/policy/` | The reference access policy for hosted Tailscale and Headscale, with its own tests ([docs/access.md](docs/access.md)). |
-| `android/libtailscale/firewall/`, `android/libtailscale/ztnet_firewall.go`, `android/android/src/main/java/io/github/host39/ztnet/` | The per-app firewall on Android, in the VPN service ([docs/firewall-android.md](docs/firewall-android.md)). New files of ours inside the upstream tree. |
+| `apps/apk/libtailscale/firewall/`, `apps/apk/libtailscale/ztnet_firewall.go`, `apps/apk/android/src/main/java/io/github/host39/ztnet/` | The per-app firewall on Android, in the VPN service ([docs/firewall-android.md](docs/firewall-android.md)). New files of ours inside the upstream tree. |
 | `apps/mcp/` | `ztnet-mcp`, the read-only MCP server for administrators ([docs/mcp.md](docs/mcp.md)). ZTNET's own Rust, in the root Cargo workspace. |
-| `scripts/sync-upstream.sh` | Applies a newer upstream release to `android/` as one linear commit. |
-| `scripts/upstream.env` | The upstream commit `android/` is based on. |
+| `scripts/sync-upstream.sh` | Applies a newer upstream release to `apps/apk/` as one linear commit. |
+| `scripts/upstream.env` | The upstream commit `apps/apk/` is based on. |
 | `docs/adr/` | Architecture decisions. |
 | `docs/dev.md` | Checks, upstream sync and Git hooks for working on the repository. |
 | `docs/brand/` | The ZTNET brand kit: logo, icons, social images and colours. |
@@ -54,7 +54,7 @@ List every change to an upstream file here with its reason, and confirm each one
 
 ZTNET builds install and show as ZTNET, so they sit beside the official Tailscale app on one device and are not mistaken for it. Only the identity a person sees changed; everything upstream's code, tools or servers key on stays as it is.
 
-| File under `android/` | Change | Reason |
+| File under `apps/apk/` | Change | Reason |
 | --- | --- | --- |
 | `android/build.gradle.kts` | `applicationId = "io.github.host39.ztnet"` | A ZTNET build gets its own install identity instead of `com.tailscale.ipn`. The Gradle `namespace`, the Kotlin and Java package `com.tailscale.ipn` and the generated `R` and `BuildConfig` classes stay upstream's, so no source file moves. |
 | `android/src/main/res/xml/shortcuts.xml` | `targetPackage` is the new application ID | Static shortcuts name the installed package; the target classes stay `com.tailscale.ipn.*`. |
@@ -72,9 +72,9 @@ Kept on purpose, because changing them would break compatibility or grow the pat
 
 ### Member Screens (#9, #10, #52)
 
-ZTNET's own screens replace upstream's main screen and its introduction ([docs/android.md](docs/android.md)). They are new files in `android/android/src/main/java/io/github/host39/ztnet/`: the screens in `ui/`, `MemberViewModel.kt` and `MemberApp.kt` that connect them to the client, and `ConnectionLog.kt`. Upstream's other screens stay and open from Settings, More Settings.
+ZTNET's own screens replace upstream's main screen and its introduction ([docs/android.md](docs/android.md)). They are new files in `apps/apk/android/src/main/java/io/github/host39/ztnet/`: the screens in `ui/`, `MemberViewModel.kt` and `MemberApp.kt` that connect them to the client, and `ConnectionLog.kt`. Upstream's other screens stay and open from Settings, More Settings.
 
-| File under `android/` | Change | Reason |
+| File under `apps/apk/` | Change | Reason |
 | --- | --- | --- |
 | `android/src/main/java/com/tailscale/ipn/MainActivity.kt` | The main route shows `MemberApp` instead of `MainView`, and upstream's introduction never opens | The member UI design (#17) |
 | `android/src/main/java/com/tailscale/ipn/ui/model/Ipn.kt` | `Prefs.HostName` is read and written as `Hostname`, the name Go uses | Signing in sends the preferences back, which dropped the device name chosen on the Join screen |
@@ -84,9 +84,9 @@ ZTNET's own screens replace upstream's main screen and its introduction ([docs/a
 
 ### Firewall on Android (#33)
 
-The per-app firewall runs inside the inherited VPN service ([ADR-003](docs/adr/003-firewall-enforcement.md), [docs/firewall-android.md](docs/firewall-android.md)). Its code is in new files (`android/libtailscale/firewall/`, `android/libtailscale/ztnet_firewall.go`, `android/android/src/main/java/io/github/host39/ztnet/`); upstream files get only the hooks into them, each marked with a `ZTNET` comment.
+The per-app firewall runs inside the inherited VPN service ([ADR-003](docs/adr/003-firewall-enforcement.md), [docs/firewall-android.md](docs/firewall-android.md)). Its code is in new files (`apps/apk/libtailscale/firewall/`, `apps/apk/libtailscale/ztnet_firewall.go`, `apps/apk/android/src/main/java/io/github/host39/ztnet/`); upstream files get only the hooks into them, each marked with a `ZTNET` comment.
 
-| File under `android/` | Change | Reason |
+| File under `apps/apk/` | Change | Reason |
 | --- | --- | --- |
 | `libtailscale/net.go` | `updateTUN` adds the default routes while the firewall is on, wraps the new TUN device in the filter, and starts firewall-only mode when Tailscale has no tunnel; `CloseTUNs` also closes firewall-only mode | Every app's traffic has to pass the filter, and the firewall works without a tailnet |
 | `libtailscale/backend.go` | The backend loop starts firewall-only mode when the VPN service arrives without a tunnel and rebuilds the VPN when the firewall turns on or off; a network change updates the filter | The same life cycle as Tailscale's own tunnel |
@@ -98,7 +98,7 @@ The per-app firewall runs inside the inherited VPN service ([ADR-003](docs/adr/0
 
 ZTNET keeps the local network reachable while an exit node is in use; upstream turns it off by default ([ADR-006](docs/adr/006-connectivity-access-dns-exit.md), [docs/access.md](docs/access.md)). Each change is marked with a `ZTNET` comment.
 
-| File under `android/` | Change | Reason |
+| File under `apps/apk/` | Change | Reason |
 | --- | --- | --- |
 | `android/src/main/java/com/tailscale/ipn/ui/dataSource/LoginActionsDataSource.kt` | `login()` sets `ExitNodeAllowLANAccess = true` in the sign-in preferences | Every sign-in path (browser, auth key, custom server) goes through it |
 | `android/src/main/java/com/tailscale/ipn/IntegrationLoginWorker.kt` | The managed sign-in sets `ExitNodeAllowLANAccess = true` | The one sign-in path outside `login()` |
@@ -106,9 +106,9 @@ ZTNET keeps the local network reachable while an exit node is in use; upstream t
 
 ### Trusted Networks (#13)
 
-On a trusted network the app pauses the tunnel, or only turns the exit node off, and undoes it on leaving ([ADR-008](docs/adr/008-pause-on-trusted-networks.md), [docs/trusted-networks.md](docs/trusted-networks.md)). The code is in new files (`android/libtailscale/trusted/`, `android/libtailscale/ztnet_trusted.go`, `TrustedNetworks.kt` beside the firewall's); upstream files get only these hooks, each marked with a `ZTNET` comment.
+On a trusted network the app pauses the tunnel, or only turns the exit node off, and undoes it on leaving ([ADR-008](docs/adr/008-pause-on-trusted-networks.md), [docs/trusted-networks.md](docs/trusted-networks.md)). The code is in new files (`apps/apk/libtailscale/trusted/`, `apps/apk/libtailscale/ztnet_trusted.go`, `TrustedNetworks.kt` beside the firewall's); upstream files get only these hooks, each marked with a `ZTNET` comment.
 
-| File under `android/` | Change | Reason |
+| File under `apps/apk/` | Change | Reason |
 | --- | --- | --- |
 | `android/src/main/java/com/tailscale/ipn/NetworkChangeCallback.kt` | Tells `TrustedNetworks` when the default network changes | Arriving and leaving are default network changes |
 | `android/src/main/java/com/tailscale/ipn/IPNService.kt` | Reports start and stop requests to `TrustedNetworks`, except its own pause | A stop from the member stays a stop after leaving; a start at home is Connect Anyway |
@@ -117,4 +117,4 @@ On a trusted network the app pauses the tunnel, or only turns the exit node off,
 
 ### Backup and Restore (#52)
 
-Only new files: `android/libtailscale/backup/` and `android/libtailscale/ztnet_backup.go`, used by Settings and `FirewallProvider.kt` ([docs/backup.md](docs/backup.md)).
+Only new files: `apps/apk/libtailscale/backup/` and `apps/apk/libtailscale/ztnet_backup.go`, used by Settings and `FirewallProvider.kt` ([docs/backup.md](docs/backup.md)).

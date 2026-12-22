@@ -27,7 +27,7 @@ The decision is a small state machine with two remembered values: `paused` (the 
 | The member's switch turns it off | Forget the pause: off stays off after leaving |
 | Pause On Trusted Networks turned off while paused | Resume |
 
-The cases are shared test vectors (`spec/trusted/vectors.json`). Android runs them in Go (`android/libtailscale/trusted`, called from Kotlin through gomobile, as the firewall is); Linux runs them in the `ztnet` command, checked against the same file.
+The cases are shared test vectors (`spec/trusted/vectors.json`). Android runs them in Go (`apps/apk/libtailscale/trusted`, called from Kotlin through gomobile, as the firewall is); Linux runs them in the `ztnet` command, checked against the same file.
 
 ### At Home: Pause or Exit Node Off
 

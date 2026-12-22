@@ -14,7 +14,7 @@ Upstream's default Linux build is the reason routers struggle: at tailscale.com 
 
 ### The Binary
 
-`scripts/openwrt-tailscaled.sh` builds upstream `tailscaled` with the CLI built in, from the `tailscale.com` version `android/go.mod` names, so the router and the Android app always run the same release. It keeps only these upstream features and leaves out every other one:
+`scripts/openwrt-tailscaled.sh` builds upstream `tailscaled` with the CLI built in, from the `tailscale.com` version `apps/apk/go.mod` names, so the router and the Android app always run the same release. It keeps only these upstream features and leaves out every other one:
 
 | Feature | Why the router keeps it |
 | --- | --- |
@@ -71,7 +71,7 @@ dnsmasq answers tailnet names from a hosts file in RAM (`/tmp/hosts/ztnet`, in t
 ## Consequences
 
 - The package targets OpenWrt 25.12 (apk) only. It is unsigned until a signed feed exists, like Headquarter's.
-- Upstream sync moves the router to the new release automatically, because the version comes from `android/go.mod`. A feature upstream adds later is left out unless it is added to the list.
+- Upstream sync moves the router to the new release automatically, because the version comes from `apps/apk/go.mod`. A feature upstream adds later is left out unless it is added to the list.
 - Real flash and RAM on the owner's router, routing throughput and sysupgrade are still unverified; the issue stays open for them.
 
 ## References

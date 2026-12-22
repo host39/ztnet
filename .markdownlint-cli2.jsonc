@@ -1,7 +1,7 @@
 // Rules live in .markdownlint.json. These paths are not linted:
-// android/ is the vendored upstream app, and the product idea and
+// apps/apk/ is the vendored upstream app, and the product idea and
 // requirements are the owner's words, kept verbatim.
 {
   "globs": ["**/*.md"],
-  "ignores": ["android/**", "**/node_modules/**", "docs/product/idea.md", "docs/product/requirements.md"]
+  "ignores": ["apps/apk/**", "**/node_modules/**", "docs/product/idea.md", "docs/product/requirements.md"]
 }

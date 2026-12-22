@@ -27,7 +27,7 @@ Where the design and the app differ:
 
 ## Code
 
-| Path under `android/android/src/main/java/io/github/host39/ztnet/` | Role |
+| Path under `apps/apk/android/src/main/java/io/github/host39/ztnet/` | Role |
 | --- | --- |
 | `ui/` | The screens, plain Compose without Android classes: `MemberState` in, `MemberActions` out. `Model.kt` holds the rules the screens share and has unit tests |
 | `MemberViewModel.kt` | Builds the state from upstream's client, the firewall and trusted networks, and carries out the actions |

@@ -1,6 +1,6 @@
 # Template Alignment
 
-ZTNET is a thin layer over the official Tailscale clients ([ADR-001](adr/001-upstream-and-headscale-compatibility.md)): Kotlin and Go under `android/`, two small Rust apps (`apps/mcp`, [ADR-002](adr/002-read-only-admin-mcp.md), and `apps/firewall`, [ADR-003](adr/003-firewall-enforcement.md)), no API server and no web app of its own. The [RustInit template](https://github.com/atb00ker/template-rust-init) scaffolds a Rust API with a React web app, so it is not used to scaffold this repository. Only its repository-wide conventions apply. This page records each one.
+ZTNET is a thin layer over the official Tailscale clients ([ADR-001](adr/001-upstream-and-headscale-compatibility.md)): Kotlin and Go under `apps/apk/`, two small Rust apps (`apps/mcp`, [ADR-002](adr/002-read-only-admin-mcp.md), and `apps/firewall`, [ADR-003](adr/003-firewall-enforcement.md)), no API server and no web app of its own. The [RustInit template](https://github.com/atb00ker/template-rust-init) scaffolds a Rust API with a React web app, so it is not used to scaffold this repository. Only its repository-wide conventions apply. This page records each one.
 
 ## Applied
 
@@ -10,8 +10,8 @@ ZTNET is a thin layer over the official Tailscale clients ([ADR-001](adr/001-ups
 | Claude Code permissions | `.claude/settings.json`: checks allowed, the upstream sync and dependency changes ask first |
 | Markdown rules | `.claude/rules/markdown-title-case.md`, `.claude/rules/markdown-tables.md`, enforced by `.markdownlint.json` |
 | Path rule for the code we own | `.claude/rules/upstream-android.md` (ZTNET's own: how to change the vendored tree) |
-| Editor settings | `.editorconfig`, outside `android/` |
-| Ignored files | Root `.gitignore` for editor, OS and Claude Code personal files; `android/.gitignore` covers builds |
+| Editor settings | `.editorconfig`, outside `apps/apk/` |
+| Ignored files | Root `.gitignore` for editor, OS and Claude Code personal files; `apps/apk/.gitignore` covers builds |
 | Push guard and branch cleanup | `hooks/pre-push`, `scripts/delete-merged-branch` from DotMCP, set up as in [the dev guide](dev.md#git-hooks) (no Husky, as there is no Node.js workspace) |
 | Make targets | Root `Makefile` with `help`, `test`, `audit` and `check` |
 | CI | `code-quality.yml` with a `CI scope` job (`scripts/ci-scope.sh`), and `security.yml` with `cargo deny` (`deny.toml`) and zizmor |
@@ -31,7 +31,7 @@ ZTNET is a thin layer over the official Tailscale clients ([ADR-001](adr/001-ups
 | Tauri shells | The Android app is upstream's native app |
 | TypeScript rules, `DomainError` messages | No TypeScript and no domain layer |
 | Version bump skill and migration hook | Versions follow the upstream release recorded in `scripts/upstream.env` |
-| Template `LICENSE` | `android/` keeps upstream's BSD 3-Clause `LICENSE` and `PATENTS`; a root license for ZTNET's own files is the owner's choice |
+| Template `LICENSE` | `apps/apk/` keeps upstream's BSD 3-Clause `LICENSE` and `PATENTS`; a root license for ZTNET's own files is the owner's choice |
 
 ## Handled Elsewhere
 

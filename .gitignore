@@ -1,4 +1,4 @@
-# android/ has its own .gitignore for Gradle and Go build output.
+# apps/apk/ has its own .gitignore for Gradle and Go build output.
 
 # Claude Code personal overrides
 CLAUDE.local.md

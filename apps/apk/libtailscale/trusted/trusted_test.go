@@ -11,7 +11,7 @@ import (
 
 // TestSharedVectors checks the vectors the Linux `ztnet` command checks too.
 func TestSharedVectors(t *testing.T) {
-	data, err := os.ReadFile("../../../spec/trusted/vectors.json")
+	data, err := os.ReadFile("../../../../spec/trusted/vectors.json")
 	if err != nil {
 		t.Fatal(err)
 	}

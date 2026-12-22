@@ -98,7 +98,7 @@ Option A: change proton-pack's OpenWrt package so the tunnel serves one chosen i
 ## Sources
 
 - Tailscale Mullvad exit nodes: <https://tailscale.com/kb/1258/mullvad-exit-nodes> and <https://tailscale.com/mullvad>
-- Upstream client at `tailscale.com` v1.106.7: `tailcfg/tailcfg.go` (`IsWireGuardOnly`, `ExitNodeDNSResolvers`), `ipn/ipnlocal/local.go` (`suggestExitNodeUsingDERP`), `cmd/tailscale/cli` (`--exit-node=auto:any`); Android `ui/view/MullvadExitNodePicker.kt` under `android/`.
+- Upstream client at `tailscale.com` v1.106.7: `tailcfg/tailcfg.go` (`IsWireGuardOnly`, `ExitNodeDNSResolvers`), `ipn/ipnlocal/local.go` (`suggestExitNodeUsingDERP`), `cmd/tailscale/cli` (`--exit-node=auto:any`); Android `ui/view/MullvadExitNodePicker.kt` under `apps/apk/`.
 - Headscale WireGuard-only peers request: <https://github.com/juanfont/headscale/issues/1545>
 - Proton feedback request for Tailscale exit nodes: <https://protonmail.uservoice.com/forums/932836-proton-vpn/suggestions/47601470-tailscale-exit-nodes>
 - Double tunnel report: <https://dev.to/frdmp/using-tailscale-and-protonvpn-side-by-side-on-linux-i3j>

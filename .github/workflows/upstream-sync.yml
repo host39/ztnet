@@ -18,7 +18,7 @@ permissions:
 
 jobs:
   sync:
-    name: Sync android/
+    name: Sync apps/apk/
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -53,7 +53,7 @@ jobs:
               git ls-files --unmerged | awk '{print $4}' | sort -u > "$RUNNER_TEMP/conflicts"
               ref="$(sed -n 's/^UPSTREAM_REF=//p' scripts/upstream.env)"
               git add -A
-              git commit --quiet -m "Sync android/ with upstream tailscale-android $ref (conflicts)"
+              git commit --quiet -m "Sync apps/apk/ with upstream tailscale-android $ref (conflicts)"
               echo "result=conflict" >> "$GITHUB_OUTPUT"
               ;;
             *)
@@ -85,7 +85,7 @@ jobs:
 
           body="$RUNNER_TEMP/body.md"
           {
-            echo "Automated sync of \`android/\` to upstream tailscale-android \`$REF\` (\`$COMMIT\`), opened by the Upstream sync workflow."
+            echo "Automated sync of \`apps/apk/\` to upstream tailscale-android \`$REF\` (\`$COMMIT\`), opened by the Upstream sync workflow."
             echo
             if [ "$RESULT" = conflict ]; then
               echo "The upstream diff conflicts with our changes. These files hold conflict markers; resolve them on this branch before merging:"
@@ -99,7 +99,7 @@ jobs:
           draft=()
           if [ "$RESULT" = conflict ]; then draft=(--draft); fi
           url="$(gh pr create --repo "$REPO" --base main --head "$BRANCH" "${draft[@]}" \
-            --title "Sync android/ with upstream tailscale-android $REF" --body-file "$body")"
+            --title "Sync apps/apk/ with upstream tailscale-android $REF" --body-file "$body")"
           echo "Opened $url"
 
           # Pull requests opened with GITHUB_TOKEN start no workflows, so run CI here.

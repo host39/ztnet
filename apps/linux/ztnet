@@ -171,7 +171,7 @@ setup() {
   fi
 }
 
-# The decision, the same as android/libtailscale/trusted Step (spec/trusted/vectors.json).
+# The decision, the same as apps/apk/libtailscale/trusted Step (spec/trusted/vectors.json).
 # current is "" without a network, "-" when it is not trusted, or the trusted network's name.
 # Sets next_paused, next_anyway and action ("", down or up).
 trusted_step() {

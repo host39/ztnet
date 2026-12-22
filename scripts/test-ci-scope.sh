@@ -22,7 +22,7 @@ expect() {
   fi
 }
 
-mkdir -p android apps/mcp docs spec/trusted
+mkdir -p apps/apk apps/mcp docs spec/trusted
 touch README.md
 commit
 base=$(git rev-parse HEAD)
@@ -33,11 +33,11 @@ expect pull_request "$base" "$full"
 touch apps/mcp/main.rs
 commit
 expect pull_request "$base" 'true false false'
-git mv apps/mcp/main.rs android/page.go
+git mv apps/mcp/main.rs apps/apk/page.go
 commit
 expect push HEAD "$full"
 expect push "$(git rev-parse HEAD^)" 'true true false'
-git rm -q android/page.go
+git rm -q apps/apk/page.go
 commit
 expect push "$(git rev-parse HEAD^)" 'true true false'
 touch spec/trusted/vectors.json
@@ -46,8 +46,8 @@ expect push "$(git rev-parse HEAD^)" 'true true false'
 touch 'docs/new notes.md'
 commit
 expect push "$(git rev-parse HEAD^)" 'false false true'
-mkdir -p android
-touch android/README.md
+mkdir -p apps/apk
+touch apps/apk/README.md
 commit
 expect push "$(git rev-parse HEAD^)" 'true true false'
 touch Cargo.lock
