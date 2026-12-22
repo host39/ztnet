@@ -225,6 +225,9 @@ jobs:
       - name: Network namespace test
         run: sudo bash scripts/test-firewall.sh target/release/ztnet-firewalld
 
+      - name: Backup and restore
+        run: sudo bash scripts/test-backup.sh target/release/ztnet-firewalld
+
   openwrt:
     name: OpenWrt router
     runs-on: ubuntu-latest
@@ -313,19 +316,6 @@ jobs:
           install -D -m 0755 src/wg "$RUNNER_TEMP/wireguard/wg"
           curl -fsSL -o "$RUNNER_TEMP/wireguard/wireguard.sh" \
             "https://raw.githubusercontent.com/openwrt/openwrt/$OPENWRT_COMMIT/package/network/utils/wireguard-tools/files/wireguard.sh"
-
-      - name: TEMPORARY package sizes
-        continue-on-error: true
-        run: |
-          base=https://downloads.openwrt.org/releases/25.12.0
-          for t in ramips/mt7621 ath79/generic; do
-            curl -fsSL "$base/targets/$t/kmods/" | grep -o 'href="[^"]*"' | tail -2
-            k=$(curl -fsSL "$base/targets/$t/kmods/" | grep -oE 'href="6[^"/]*' | tail -1 | cut -c7-)
-            curl -fsSL "$base/targets/$t/kmods/$k/" | grep -iE 'wireguard|udptunnel|curve25519|chacha|poly1305' | sed 's/<[^>]*>/ /g'
-          done
-          for a in mipsel_24kc mips_24kc; do
-            curl -fsSL "$base/packages/$a/base/" | grep -iE 'wireguard-tools' | sed 's/<[^>]*>/ /g'
-          done
 
       - name: End-to-end test in an OpenWrt container
         run: |

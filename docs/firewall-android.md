@@ -65,6 +65,7 @@ adb shell content call --uri content://$pkg.firewall --method activity
 | `rules` | The rule document |
 | `set-rules` | Validates, saves and applies the document in `--arg`; returns it |
 | `activity` | A list of `{"app","destination","domain","reason","count","first","last"}`, times in Unix seconds |
+| `backup`, `restore-preview`, `restore` | Backup and restore ([backup.md](backup.md)) |
 | `start-vpn`, `stop-vpn` | Start or stop the VPN service, as the app's connect switch does |
 
 A refused call answers `error=` with the reason instead of `result=`.
@@ -82,6 +83,6 @@ A refused call answers `error=` with the reason instead of `result=`.
 | Check | Covers |
 | --- | --- |
 | `go test ./libtailscale/firewall` (in `android/`) | Rule validation, the shared vectors, packet and DNS parsing, Activity, and the filter with the forwarder end to end: stand-in apps on a user space stack reach loopback servers through protected sockets, blocked, limited and Wi-Fi-only apps are stopped, DNS answers open listed domains, and the routing to Tailscale in combined mode and with an exit node |
-| `scripts/test-android-firewall.sh <apk>` | On an emulator (CI, Android 10; set `ZTNET_TEST_HOST` to this machine's address for a phone): install, rules through the control path, firewall-only VPN without a tailnet, traffic to a local web server through the filter and the forwarder, rules surviving the app being killed |
+| `scripts/test-android-firewall.sh <apk>` | On an emulator (CI, Android 10; set `ZTNET_TEST_HOST` to this machine's address for a phone): install, rules through the control path, firewall-only VPN without a tailnet, traffic to a local web server through the filter and the forwarder, rules surviving the app being killed, and a backup restored after a reinstall |
 
 Not yet checked by a run: blocked and limited real apps on a phone over Wi-Fi and mobile data, combined mode with a real tailnet and exit node, Always-on with lockdown across a reboot, Private DNS, and battery use. They are the acceptance checks of #33 and #10.

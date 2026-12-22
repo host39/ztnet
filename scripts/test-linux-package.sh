@@ -110,6 +110,11 @@ if ztnet firewall status 2>error; then
   die "ztnet firewall status worked without a running helper"
 fi
 grep -q "cannot reach the firewall helper" error || die "unexpected error: $(cat error)"
+if ztnet backup /tmp/backup 2>error; then
+  die "ztnet backup worked without tailscaled"
+fi
+grep -q "cannot reach tailscaled" error || die "unexpected error: $(cat error)"
+[[ ! -e /tmp/backup ]] || die "a failed backup left a file behind"
 check "the firewall helper, its unit and the ztnet group are installed; ztnet firewall reaches the helper"
 
 printf 'tskey-auth-test\n' > auth-key

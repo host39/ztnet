@@ -140,7 +140,7 @@ UCI
 wait_link() { echo "while ! [ -e /sys/class/net/$1 ]; do sleep 0.2; done"; }
 # A kernel without IPv6 runs the rest of the test.
 ipv6=()
-[[ ! -d /proc/sys/net/ipv6 ]] || ipv6=(--sysctl net.ipv6.conf.all.disable_ipv6=0)
+[[ ! -d /proc/sys/net/ipv6 ]] || ipv6=(--sysctl net.ipv6.conf.all.disable_ipv6=0 --sysctl net.ipv6.conf.all.forwarding=1)
 tun=("${ipv6[@]}" --cap-add NET_ADMIN --cap-add NET_RAW --device /dev/net/tun --network none)
 # The internet side: Headscale and a tailnet device share one namespace.
 docker run -d --name "$run-net" "${tun[@]}" -v "$work:/work:ro" "$alpine" sh -c "$(wait_link eth0)
@@ -396,7 +396,8 @@ UCI
     done
   }
   leaves guest 172.30.0.10
-  [[ ${#ipv6[@]} -eq 0 || "$(source_of guest '[fd00:30::2]')" == fd00:60::10 ]] || fail "the test cannot see an IPv6 leak"
+  # The test must be able to see an IPv6 leak.
+  [[ ${#ipv6[@]} -eq 0 ]] || reaches guest '[fd00:30::2]' fd00:60::10
 
   # As proton-pack's README installs it without the SDK.
   docker cp "$wireguard/wg" "$run-router:/usr/bin/wg"

@@ -1,0 +1,784 @@
+//! `ztnet backup` and `ztnet restore` (#52, `docs/backup.md`): the device's ZTNET configuration in
+//! one file on the device. Firewall rules go through the helper's local API, network settings
+//! through tailscaled's, and the trusted networks are the files of the `ztnet` command. The file
+//! holds no key, token or sign-in state.
+
+use std::collections::HashSet;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufRead, IsTerminal, Read, Write};
+use std::os::unix::fs::{OpenOptionsExt, fchown};
+use std::os::unix::net::UnixStream;
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+use crate::control::{self, Changed, Request};
+use crate::rules::{AppRule, Mode, Rules};
+use crate::{complain, say, socket, timestamp};
+
+const FORMAT: &str = "ztnet-backup";
+const VERSION: u64 = 1;
+const PLATFORM: &str = "linux";
+const MAX_SIZE: u64 = 1 << 20;
+const LOCK: &str = "/run/ztnet-trusted.lock";
+/// What an empty control server address means to tailscaled.
+const HOSTED: &str = "https://controlplane.tailscale.com";
+const AUTO_EXIT: &str = "auto:any";
+
+pub const USAGE: &str = "\
+Usage: ztnet backup <file|->
+       ztnet restore [--yes] <file|->
+
+`backup` writes this device's firewall rules, trusted networks and network settings to a new
+file. It holds no keys and no sign-in, but it names your apps, sites and Wi-Fi networks.
+`restore` shows what will change, asks, and replaces the current configuration; --yes does not
+ask. After a reinstall sign in first (`ztnet setup`), then restore.";
+
+/// The backup file; Android reads and writes the same format for its own platform.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Backup {
+    format: String,
+    version: u64,
+    platform: String,
+    created: String,
+    firewall: Rules,
+    trusted: Trusted,
+    network: Network,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Trusted {
+    enabled: bool,
+    home: Home,
+    networks: Vec<TrustedNetwork>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Home {
+    Pause,
+    Exit,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct TrustedNetwork {
+    name: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    ssid: String,
+    check: String,
+    pin: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Network {
+    control_url: String,
+    /// The exit node's full tailnet name, `auto:any`, or empty without one.
+    exit_node: String,
+    exit_node_lan_access: bool,
+    accept_dns: bool,
+    accept_routes: bool,
+}
+
+/// Reads a backup made on this platform and checks all of it.
+fn parse(text: &str) -> Result<Backup, String> {
+    let value: Value = serde_json::from_str(text).map_err(|error| format!("not JSON: {error}"))?;
+    if value["format"] != FORMAT {
+        return Err("not a ZTNET backup".into());
+    }
+    if value["version"] != VERSION {
+        return Err(format!("unknown format version {}", value["version"]));
+    }
+    if value["platform"] != PLATFORM {
+        return Err(format!("made on {}, not {PLATFORM}", value["platform"]));
+    }
+    // Everywhere else a document without the list means no rules; here it would remove them all.
+    if !value["firewall"]["apps"].is_array() {
+        return Err("it has no list of firewall rules".into());
+    }
+    let backup: Backup = serde_json::from_value(value).map_err(|error| error.to_string())?;
+    backup
+        .firewall
+        .validate()
+        .map_err(|error| error.to_string())?;
+    backup.trusted.validate()?;
+    backup.network.validate()?;
+    Ok(backup)
+}
+
+impl Trusted {
+    fn validate(&self) -> Result<(), String> {
+        let mut seen = HashSet::new();
+        for network in &self.networks {
+            let name = &network.name;
+            if name.is_empty() || name == "-" || name.chars().any(char::is_control) {
+                return Err(format!("network name {name:?} is not allowed"));
+            }
+            if !seen.insert(name) {
+                return Err(format!("network {name:?} is listed twice"));
+            }
+            if network.ssid.chars().any(char::is_control) {
+                return Err(format!("network {name:?}: the Wi-Fi name is not allowed"));
+            }
+            if !valid_check(&network.check) {
+                return Err(format!(
+                    "network {name:?}: the router check must be host:port"
+                ));
+            }
+            if !valid_pin(&network.pin) {
+                return Err(format!(
+                    "network {name:?}: the pin must be sha256//<base64 of 32 bytes>"
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+fn valid_check(check: &str) -> bool {
+    let Some((host, port)) = check.rsplit_once(':') else {
+        return false;
+    };
+    let host = match host.strip_prefix('[') {
+        Some(rest) => rest
+            .strip_suffix(']')
+            .is_some_and(|address| address.parse::<std::net::Ipv6Addr>().is_ok()),
+        None => {
+            !host.is_empty()
+                && host
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-'))
+        }
+    };
+    host && port.bytes().all(|byte| byte.is_ascii_digit())
+        && port.parse::<u16>().is_ok_and(|port| port > 0)
+}
+
+/// 32 bytes are 43 characters of base64 and one `=`.
+fn valid_pin(pin: &str) -> bool {
+    pin.strip_prefix("sha256//")
+        .and_then(|encoded| encoded.strip_suffix('='))
+        .is_some_and(|encoded| {
+            encoded.len() == 43
+                && encoded
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'/'))
+        })
+}
+
+impl Network {
+    fn validate(&self) -> Result<(), String> {
+        let host = self
+            .control_url
+            .strip_prefix("https://")
+            .or_else(|| self.control_url.strip_prefix("http://"));
+        if host.is_none_or(str::is_empty)
+            || self
+                .control_url
+                .contains(|character: char| character.is_whitespace() || character == '@')
+        {
+            return Err("the control server must be an http(s) URL".into());
+        }
+        if self
+            .exit_node
+            .contains(|character: char| character.is_whitespace() || character.is_control())
+        {
+            return Err("the exit node is not a device name".into());
+        }
+        Ok(())
+    }
+}
+
+/// The trusted network files of the `ztnet` command (`apps/linux/ztnet`).
+struct TrustedFiles {
+    directory: PathBuf,
+}
+
+impl TrustedFiles {
+    fn new() -> Self {
+        let directory = std::env::var_os("ZTNET_STATE_DIR")
+            .map_or_else(|| PathBuf::from("/var/lib/ztnet"), PathBuf::from);
+        Self { directory }
+    }
+
+    fn path(&self, name: &str) -> PathBuf {
+        self.directory.join(name)
+    }
+
+    fn read(&self) -> Result<Trusted, String> {
+        let list = read_or_empty(&self.path("trusted-networks"))?;
+        let networks = list
+            .lines()
+            .filter_map(|line| {
+                let mut fields = line.split('\t').map(ToString::to_string);
+                Some(TrustedNetwork {
+                    name: fields.next().filter(|name| !name.is_empty())?,
+                    ssid: fields.next()?,
+                    check: fields.next()?,
+                    pin: fields.next()?,
+                })
+            })
+            .collect();
+        Ok(Trusted {
+            enabled: !self.path("trusted-off").exists(),
+            home: if self.path("trusted-exit-only").exists() {
+                Home::Exit
+            } else {
+                Home::Pause
+            },
+            networks,
+        })
+    }
+
+    fn write(&self, trusted: &Trusted) -> Result<(), String> {
+        let mut list = String::new();
+        for network in &trusted.networks {
+            let fields = [&network.name, &network.ssid, &network.check, &network.pin];
+            list.push_str(&fields.map(String::as_str).join("\t"));
+            list.push('\n');
+        }
+        let path = self.path("trusted-networks");
+        let temporary = self.path("trusted-networks.tmp");
+        fs::create_dir_all(&self.directory)
+            .and_then(|()| fs::write(&temporary, list))
+            .and_then(|()| fs::rename(&temporary, &path))
+            .and_then(|()| mark(&self.path("trusted-off"), !trusted.enabled))
+            .and_then(|()| mark(&self.path("trusted-exit-only"), trusted.home == Home::Exit))
+            .map_err(|error| format!("cannot save the trusted networks: {error}"))
+    }
+
+    fn paused(&self) -> Result<bool, String> {
+        let state = read_or_empty(&self.path("trusted-state"))?;
+        Ok(state
+            .lines()
+            .any(|line| line.len() > "paused=".len() && line.starts_with("paused=")))
+    }
+}
+
+fn read_or_empty(path: &Path) -> Result<String, String> {
+    match fs::read_to_string(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        other => other.map_err(|error| format!("{}: {error}", path.display())),
+    }
+}
+
+/// A setting that is on while its file exists.
+fn mark(path: &Path, on: bool) -> io::Result<()> {
+    if on {
+        return fs::write(path, "");
+    }
+    match fs::remove_file(path) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        other => other,
+    }
+}
+
+/// tailscaled's settings and the devices it knows.
+struct Tailscaled {
+    preferences: Value,
+    status: Value,
+}
+
+impl Tailscaled {
+    fn read() -> Result<Self, String> {
+        Ok(Self {
+            preferences: local_api("GET", "prefs", None)?,
+            status: local_api("GET", "status", None)?,
+        })
+    }
+
+    fn text(&self, name: &str) -> &str {
+        self.preferences[name].as_str().unwrap_or_default()
+    }
+
+    fn flag(&self, name: &str) -> bool {
+        self.preferences[name].as_bool().unwrap_or_default()
+    }
+
+    fn signed_in(&self) -> bool {
+        !matches!(
+            self.status["BackendState"].as_str(),
+            None | Some("NoState" | "NeedsLogin")
+        )
+    }
+
+    fn peers(&self) -> impl Iterator<Item = &Value> {
+        self.status["Peer"]
+            .as_object()
+            .into_iter()
+            .flat_map(|peers| peers.values())
+    }
+
+    /// `exit_paused`: the exit node is off only because this is a trusted network, so the one
+    /// that comes back on leaving counts.
+    fn network(&self, exit_paused: bool) -> Network {
+        let chosen = match self.text("ExitNodeID") {
+            "" if exit_paused => self.text("InternalExitNodePrior"),
+            id => id,
+        };
+        let exit_node = if self.text("AutoExitNode").is_empty() {
+            self.peers()
+                .find(|peer| !chosen.is_empty() && peer["ID"] == chosen)
+                .map(device_name)
+                .unwrap_or_default()
+        } else {
+            AUTO_EXIT.into()
+        };
+        let control_url = match self.text("ControlURL") {
+            "" => HOSTED,
+            url => url,
+        };
+        Network {
+            control_url: control_url.into(),
+            exit_node,
+            exit_node_lan_access: self.flag("ExitNodeAllowLANAccess"),
+            accept_dns: self.flag("CorpDNS"),
+            accept_routes: self.flag("RouteAll"),
+        }
+    }
+
+    /// The change to tailscaled's settings, and what it has to leave out.
+    fn change(&self, wanted: &Network, now: &Network) -> (Value, Vec<String>) {
+        let mut skipped = Vec::new();
+        let mut change = json!({
+            "ExitNodeAllowLANAccess": wanted.exit_node_lan_access,
+            "ExitNodeAllowLANAccessSet": true,
+            "CorpDNS": wanted.accept_dns,
+            "CorpDNSSet": true,
+            "RouteAll": wanted.accept_routes,
+            "RouteAllSet": true,
+        });
+        if wanted.control_url != now.control_url {
+            if self.signed_in() {
+                skipped.push(format!(
+                    "the control server {}: this device is signed in to {}",
+                    wanted.control_url, now.control_url
+                ));
+            } else {
+                change["ControlURL"] = json!(wanted.control_url);
+                change["ControlURLSet"] = json!(true);
+            }
+        }
+        let exit = if wanted.exit_node.is_empty() {
+            Some(("", ""))
+        } else if wanted.exit_node == AUTO_EXIT {
+            Some(("", "any"))
+        } else {
+            self.peers()
+                .find(|peer| {
+                    peer["ExitNodeOption"] == true && device_name(peer) == wanted.exit_node
+                })
+                .and_then(|peer| peer["ID"].as_str())
+                .map(|id| (id, ""))
+        };
+        match exit {
+            Some(_) if wanted.exit_node == now.exit_node => {}
+            Some((id, automatic)) => {
+                change["ExitNodeID"] = json!(id);
+                change["ExitNodeIDSet"] = json!(true);
+                change["ExitNodeIP"] = json!("");
+                change["ExitNodeIPSet"] = json!(true);
+                change["AutoExitNode"] = json!(automatic);
+                change["AutoExitNodeSet"] = json!(true);
+            }
+            None => skipped.push(format!(
+                "the exit node {}: this network has no such exit node",
+                wanted.exit_node
+            )),
+        }
+        (change, skipped)
+    }
+}
+
+fn device_name(peer: &Value) -> String {
+    let name = peer["DNSName"].as_str().unwrap_or_default();
+    name.trim_end_matches('.').into()
+}
+
+/// One request to tailscaled's local API. HTTP/1.0, so the answer ends with the connection.
+fn local_api(method: &str, endpoint: &str, body: Option<&Value>) -> Result<Value, String> {
+    let path = std::env::var_os("ZTNET_TAILSCALED_SOCKET").map_or_else(
+        || PathBuf::from("/var/run/tailscale/tailscaled.sock"),
+        PathBuf::from,
+    );
+    let unreachable = |error: io::Error| format!("cannot reach tailscaled: {error}");
+    let mut stream = UnixStream::connect(path).map_err(unreachable)?;
+    let body = body.map(Value::to_string).unwrap_or_default();
+    write!(
+        stream,
+        "{method} /localapi/v0/{endpoint} HTTP/1.0\r\nHost: local-tailscaled.sock\r\nContent-Length: {}\r\n\r\n{body}",
+        body.len()
+    )
+    .map_err(unreachable)?;
+    let mut answer = String::new();
+    stream.read_to_string(&mut answer).map_err(unreachable)?;
+    let (head, body) = answer
+        .split_once("\r\n\r\n")
+        .ok_or("tailscaled closed the connection")?;
+    if head.split(' ').nth(1) != Some("200") {
+        return Err(format!("tailscaled refused: {}", body.trim()));
+    }
+    serde_json::from_str(body).map_err(|error| format!("tailscaled answered no JSON: {error}"))
+}
+
+fn lock() -> Result<File, String> {
+    File::create(LOCK)
+        .and_then(|file| file.lock().map(|()| file))
+        .map_err(|error| format!("{LOCK}: {error}"))
+}
+
+fn firewall_rules() -> Result<Rules, String> {
+    let rules = control::call(&socket(), &Request::Rules)?;
+    serde_json::from_value(rules).map_err(|error| error.to_string())
+}
+
+/// Returns the seconds left to confirm a change from a remote session.
+fn replace_firewall(rules: &Rules) -> Result<Option<u64>, String> {
+    let request = Request::Replace {
+        rules: rules.clone(),
+    };
+    let changed: Changed = serde_json::from_value(control::call(&socket(), &request)?)
+        .map_err(|error| error.to_string())?;
+    Ok(changed.pending)
+}
+
+fn current(files: &TrustedFiles, tailscaled: &Tailscaled) -> Result<Backup, String> {
+    let trusted = files.read()?;
+    let exit_paused = trusted.home == Home::Exit && files.paused()?;
+    let seconds = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_secs());
+    Ok(Backup {
+        format: FORMAT.into(),
+        version: VERSION,
+        platform: PLATFORM.into(),
+        created: timestamp(seconds),
+        firewall: firewall_rules()?,
+        network: tailscaled.network(exit_paused),
+        trusted,
+    })
+}
+
+pub fn run(arguments: &[String]) -> Result<(), String> {
+    let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
+    if !nix::unistd::Uid::effective().is_root() {
+        return Err("run as root".into());
+    }
+    match words.as_slice() {
+        ["backup", target] => save(target),
+        ["restore", "--yes", source] | ["restore", source, "--yes"] => restore(source, true),
+        ["restore", source] => restore(source, false),
+        _ => Err(format!("unknown command\n\n{USAGE}")),
+    }
+}
+
+fn save(target: &str) -> Result<(), String> {
+    let backup = {
+        let _lock = lock()?;
+        current(&TrustedFiles::new(), &Tailscaled::read()?)?
+    };
+    let text = serde_json::to_string_pretty(&backup).map_err(|error| error.to_string())?;
+    if target == "-" {
+        say(&text);
+        return Ok(());
+    }
+    let failed = |error: io::Error| format!("{target}: {error}");
+    // A new file only, so root follows no link and overwrites nothing.
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(target)
+        .map_err(failed)?;
+    writeln!(file, "{text}")
+        .and_then(|()| file.sync_all())
+        .map_err(failed)?;
+    // The person who ran sudo owns the file.
+    let id = |name| {
+        std::env::var(name)
+            .ok()
+            .and_then(|id| id.parse::<u32>().ok())
+    };
+    if let (Some(user), Some(group)) = (id("SUDO_UID"), id("SUDO_GID")) {
+        fchown(&file, Some(user), Some(group)).map_err(failed)?;
+    }
+    say(&format!(
+        "Saved to {target}. It holds no keys, but it names your apps, sites and Wi-Fi networks."
+    ));
+    Ok(())
+}
+
+fn read_source(source: &str) -> Result<String, String> {
+    let mut text = String::new();
+    let read = if source == "-" {
+        io::stdin().take(MAX_SIZE).read_to_string(&mut text)
+    } else {
+        File::open(source).and_then(|file| file.take(MAX_SIZE).read_to_string(&mut text))
+    };
+    read.map(|_| text)
+        .map_err(|error| format!("{source}: {error}"))
+}
+
+fn restore(source: &str, yes: bool) -> Result<(), String> {
+    let wanted = parse(&read_source(source)?)
+        .map_err(|error| format!("{source} cannot be restored: {error}"))?;
+    let files = TrustedFiles::new();
+    let tailscaled = Tailscaled::read()?;
+    let now = current(&files, &tailscaled)?;
+    let home = |backup: &Backup| backup.trusted.home;
+    let exit_changes =
+        home(&now) == Home::Exit && wanted.network.exit_node != now.network.exit_node;
+    if files.paused()? && (home(&wanted) != home(&now) || exit_changes) {
+        return Err("the backup changes what is paused right now; restore it after leaving the trusted network, or after Connect Anyway".into());
+    }
+    let (change, skipped) = tailscaled.change(&wanted.network, &now.network);
+
+    let changes = differences(&now, &wanted);
+    for skip in &skipped {
+        say(&format!("Skipped: {skip}"));
+    }
+    if changes.is_empty() {
+        say("This device already matches the backup.");
+        return Ok(());
+    }
+    say(&format!("From the backup of {}:", wanted.created));
+    for line in &changes {
+        say(&format!("  {line}"));
+    }
+    if !yes && !confirmed(source)? {
+        return Err("nothing was changed".into());
+    }
+
+    let _lock = lock()?;
+    let mut latest = current(&files, &Tailscaled::read()?)?;
+    latest.created.clone_from(&now.created);
+    if latest != now {
+        return Err(
+            "the configuration changed in the meantime; nothing was restored, try again".into(),
+        );
+    }
+    let pending = if wanted.firewall == now.firewall {
+        None
+    } else {
+        replace_firewall(&wanted.firewall)?
+    };
+    // tailscaled takes its settings as one change, so it comes last and needs no undo.
+    if let Err(error) = files
+        .write(&wanted.trusted)
+        .and_then(|()| local_api("PATCH", "prefs", Some(&change)))
+    {
+        let undone = files
+            .write(&now.trusted)
+            .and_then(|()| replace_firewall(&now.firewall).map(|_| ()));
+        return Err(match undone {
+            Ok(()) => format!("{error}; the previous configuration is back"),
+            Err(undo) => {
+                format!("{error}; bringing the previous configuration back failed too: {undo}")
+            }
+        });
+    }
+    say("Restored.");
+    if let Some(seconds) = pending {
+        say(&format!(
+            "The firewall rules came from a remote session. Run `ztnet firewall confirm` within {seconds} seconds, or the previous rules come back."
+        ));
+    }
+    Ok(())
+}
+
+fn confirmed(source: &str) -> Result<bool, String> {
+    if source == "-" || !io::stdin().is_terminal() {
+        return Err("add --yes to restore without being asked".into());
+    }
+    complain("Replace the current configuration? [y/N]");
+    let mut answer = String::new();
+    io::stdin()
+        .lock()
+        .read_line(&mut answer)
+        .map_err(|error| error.to_string())?;
+    Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
+}
+
+/// What a restore changes, one line each.
+fn differences(now: &Backup, wanted: &Backup) -> Vec<String> {
+    let mut lines = Vec::new();
+    let find = |rules: &Rules, app: &str| rules.apps.iter().find(|rule| rule.app == app).cloned();
+    for rule in &wanted.firewall.apps {
+        let old = find(&now.firewall, &rule.app);
+        if old.as_ref() != Some(rule) {
+            let old = old.map_or_else(|| "no rule".into(), |old| describe(&old));
+            lines.push(format!("{}: {old} -> {}", rule.app, describe(rule)));
+        }
+    }
+    for rule in &now.firewall.apps {
+        if find(&wanted.firewall, &rule.app).is_none() {
+            lines.push(format!("{}: {} -> no rule", rule.app, describe(rule)));
+        }
+    }
+    let switch = |on: bool| if on { "on" } else { "off" }.to_string();
+    let or_none = |text: String| if text.is_empty() { "none".into() } else { text };
+    let networks = |trusted: &Trusted| {
+        or_none(
+            trusted
+                .networks
+                .iter()
+                .map(|network| {
+                    format!(
+                        "{} (Wi-Fi {}, {} {})",
+                        network.name,
+                        if network.ssid.is_empty() {
+                            "any"
+                        } else {
+                            &network.ssid
+                        },
+                        network.check,
+                        network.pin
+                    )
+                })
+                .collect::<Vec<_>>()
+                .join(", "),
+        )
+    };
+    let home = |home| match home {
+        Home::Pause => "pause".to_string(),
+        Home::Exit => "exit node off".to_string(),
+    };
+    let settings = |backup: &Backup| {
+        [
+            ("Trusted networks", networks(&backup.trusted)),
+            ("Pause On Trusted Networks", switch(backup.trusted.enabled)),
+            ("At home", home(backup.trusted.home)),
+            ("Control server", backup.network.control_url.clone()),
+            ("Exit node", or_none(backup.network.exit_node.clone())),
+            (
+                "Local network access with an exit node",
+                switch(backup.network.exit_node_lan_access),
+            ),
+            ("Tailnet DNS", switch(backup.network.accept_dns)),
+            ("Accepted routes", switch(backup.network.accept_routes)),
+        ]
+    };
+    for ((name, old), (_, new)) in settings(now).into_iter().zip(settings(wanted)) {
+        if old != new {
+            lines.push(format!("{name}: {old} -> {new}"));
+        }
+    }
+    lines
+}
+
+fn describe(rule: &AppRule) -> String {
+    let mode = match rule.mode {
+        Mode::Allow => "Allow Everything".into(),
+        Mode::Block => "Block Everything".into(),
+        Mode::Limit => format!("Only These Sites ({})", rule.sites.join(", ")),
+    };
+    if rule.skip_exit {
+        format!("{mode}, outside the exit node")
+    } else {
+        mode
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Deserialize)]
+    struct Vectors {
+        valid: Value,
+        refused: Vec<Refused>,
+    }
+
+    /// `path` of the valid document set to `value` makes it one that must be refused.
+    #[derive(Deserialize)]
+    struct Refused {
+        name: String,
+        path: String,
+        value: Value,
+    }
+
+    fn vectors() -> Vectors {
+        serde_json::from_str(include_str!("../../../spec/backup/vectors.json")).expect("vectors")
+    }
+
+    fn valid() -> Value {
+        let mut document = vectors().valid;
+        document["platform"] = json!(PLATFORM);
+        document
+    }
+
+    #[test]
+    fn follows_the_shared_vectors() {
+        let valid = valid();
+        let backup = parse(&valid.to_string()).expect("valid");
+        assert_eq!(serde_json::to_value(&backup).expect("json"), valid);
+        for case in vectors().refused {
+            let mut document = valid.clone();
+            let (parent, key) = case.path.rsplit_once('/').expect("a path");
+            document.pointer_mut(parent).expect("the path's parent")[key] = case.value;
+            assert!(parse(&document.to_string()).is_err(), "{}", case.name);
+        }
+        let text = valid.to_string();
+        assert!(parse(&text[..text.len() / 2]).is_err(), "cut short");
+        assert!(parse("[]").is_err(), "not an object");
+        let mut other = valid;
+        other["platform"] = json!("android");
+        assert_eq!(
+            parse(&other.to_string()).expect_err("another platform"),
+            "made on \"android\", not linux"
+        );
+    }
+
+    fn tailscaled(state: &str) -> Tailscaled {
+        Tailscaled {
+            preferences: json!({
+                "ControlURL": "", "ExitNodeID": "", "InternalExitNodePrior": "n2", "CorpDNS": true,
+                "RouteAll": false, "ExitNodeAllowLANAccess": true,
+                "Config": { "PrivateNodeKey": "privkey:secret" },
+            }),
+            status: json!({
+                "BackendState": state,
+                "Peer": {
+                    "a": { "ID": "n1", "DNSName": "nas.tailnet.example." },
+                    "b": { "ID": "n2", "DNSName": "exit.tailnet.example.", "ExitNodeOption": true },
+                },
+            }),
+        }
+    }
+
+    #[test]
+    fn reads_network_settings() {
+        let network = tailscaled("Running").network(false);
+        assert_eq!(network.control_url, HOSTED);
+        assert_eq!(network.exit_node, "");
+        assert!(network.accept_dns && network.exit_node_lan_access && !network.accept_routes);
+        let paused = tailscaled("Running").network(true);
+        assert_eq!(paused.exit_node, "exit.tailnet.example");
+    }
+
+    #[test]
+    fn skips_what_this_network_does_not_have() {
+        let running = tailscaled("Running");
+        let now = running.network(false);
+        let mut wanted = now.clone();
+        wanted.exit_node = "exit.tailnet.example".into();
+        let (change, skipped) = running.change(&wanted, &now);
+        assert_eq!(change["ExitNodeID"], "n2");
+        assert!(skipped.is_empty());
+
+        wanted.exit_node = "nas.tailnet.example".into();
+        wanted.control_url = "https://headscale.example.lan".into();
+        let (change, skipped) = running.change(&wanted, &now);
+        assert_eq!(change.get("ExitNodeIDSet"), None);
+        assert_eq!(change.get("ControlURLSet"), None);
+        assert_eq!(skipped.len(), 2);
+
+        let (change, _) = tailscaled("NeedsLogin").change(&wanted, &now);
+        assert_eq!(change["ControlURL"], "https://headscale.example.lan");
+    }
+}
