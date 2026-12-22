@@ -340,6 +340,7 @@ set network.guest.proto=static
 set network.guest.ipaddr=192.168.60.1/24
 add_list network.guest.ip6addr=fd00:60::1/64
 add_list network.wan.ip6addr=fd00:30::10/64
+set network.wan.ip6gw=fd00:30::2
 set firewall.guest=zone
 set firewall.guest.name=guest
 add_list firewall.guest.network=guest
@@ -358,7 +359,7 @@ commit
 UCI
   r '/etc/init.d/network reload && /etc/init.d/firewall reload' > /dev/null 2>&1
 
-  # ProtonVPN and the internet on the internet side: 203.0.113.2 and fd00:30::2 answer with the
+  # ProtonVPN and the internet on the internet side: 203.0.113.2 and 2001:db8::2 answer with the
   # address a request came from, so the WAN's address means a leak.
   n() { nsenter -t "$(pid net)" -n "$@"; }
   wg="$wireguard/wg"
@@ -378,6 +379,7 @@ UCI
   if [[ ${#ipv6[@]} -gt 0 ]]; then
     n ip -6 addr add fd00:30::2/64 dev eth0 nodad
     n ip -6 route add fd00:60::/64 via fd00:30::10
+    n ip -6 addr add 2001:db8::2/128 dev lo
   fi
   nsenter -t "$(pid net)" -n python3 -I "$(dirname "$0")/test-openwrt-proton.py" 172.30.0.2 router-token \
     "$("$wg" pubkey < "$work/proton.key")" &
@@ -397,13 +399,13 @@ UCI
   no_leak() {
     local seen
     for _ in 1 2 3; do
-      seen="$(source_of guest 203.0.113.2)$(source_of guest '[fd00:30::2]')$(name_of guest)"
+      seen="$(source_of guest 203.0.113.2)$(source_of guest '[2001:db8::2]')$(name_of guest)"
       [[ -z "$seen" ]] || fail "$1: the guest network reached $seen"
     done
   }
   leaves guest 172.30.0.10
   # The test must be able to see an IPv6 leak.
-  [[ ${#ipv6[@]} -eq 0 ]] || reaches guest '[fd00:30::2]' fd00:60::10
+  [[ ${#ipv6[@]} -eq 0 ]] || reaches guest '[2001:db8::2]' fd00:60::10
 
   # As proton-pack's README installs it without the SDK.
   docker cp "$wireguard/wg" "$run-router:/usr/bin/wg"
@@ -429,7 +431,7 @@ UCI
      /etc/init.d/proton-pack enable && /etc/init.d/proton-pack start' > /dev/null 2>&1 || fail "proton-pack start"
   leaves guest 10.2.0.2
   [[ "$(name_of guest)" == 10.2.0.2 ]] || fail "guest DNS did not use the tunnel: '$(name_of guest)'"
-  [[ -z "$(source_of guest '[fd00:30::2]')" ]] || fail "the guest network's IPv6 leaves through the WAN"
+  [[ -z "$(source_of guest '[2001:db8::2]')" ]] || fail "the guest network's IPv6 leaves through the WAN"
   leaves lan 172.30.0.10
   reaches lan 100.64.0.2 100.64.0.1
   echo "the chosen network and its DNS leave through Proton; the LAN and the tailnet do not"
