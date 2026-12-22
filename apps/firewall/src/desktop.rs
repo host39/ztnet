@@ -359,6 +359,7 @@ fn exit(id: &str) -> Result<Value, String> {
         "AutoExitNodeSet": true,
     });
     local_api("PATCH", "prefs", Some(&change))?;
+    let _lock = backup::lock()?;
     note("exit", name)?;
     Ok(Value::Null)
 }

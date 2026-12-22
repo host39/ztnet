@@ -106,6 +106,9 @@ fn parse(text: &str) -> Result<Backup, String> {
         .firewall
         .validate()
         .map_err(|error| error.to_string())?;
+    if backup.created.chars().any(char::is_control) {
+        return Err("its date is not allowed".into());
+    }
     backup.trusted.validate()?;
     backup.network.validate()?;
     Ok(backup)
@@ -178,9 +181,9 @@ impl Network {
             .strip_prefix("https://")
             .or_else(|| self.control_url.strip_prefix("http://"));
         if host.is_none_or(str::is_empty)
-            || self
-                .control_url
-                .contains(|character: char| character.is_whitespace() || character == '@')
+            || self.control_url.contains(|character: char| {
+                character.is_whitespace() || character.is_control() || character == '@'
+            })
         {
             return Err("the control server must be an http(s) URL".into());
         }
@@ -400,7 +403,8 @@ fn device_name(peer: &Value) -> String {
     name.trim_end_matches('.').into()
 }
 
-fn lock() -> Result<File, String> {
+/// Held while the trusted networks, what is paused or the list of changes is written.
+pub fn lock() -> Result<File, String> {
     File::create(LOCK)
         .and_then(|file| file.lock().map(|()| file))
         .map_err(|error| format!("{LOCK}: {error}"))
