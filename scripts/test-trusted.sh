@@ -75,8 +75,8 @@ STUB
 cat > "$work/bin/nmcli" <<STUB
 #!/usr/bin/env bash
 case "\$*" in
-  *GENERAL.CONNECTION*) echo wifi-profile ;;
-  *802-11-wireless.ssid*) cat "$work/ssid" ;;
+  "-e no -g GENERAL.CONNECTION device show wlan0") echo wifi-profile ;;
+  "-e no -g 802-11-wireless.ssid connection show id wifi-profile") cat "$work/ssid" ;;
 esac
 STUB
 cat > "$work/bin/curl" <<STUB
@@ -210,6 +210,20 @@ z trusted remove Home
 on_wifi Lab39
 z trusted add Home --any-ssid --check 127.0.0.1:18443 > /dev/null
 check "a network without a Wi-Fi name pauses too" "$(backend)" Stopped
+
+names() { cut -f 1 "$work/state/trusted-networks" | tr '\n' ' '; }
+z trusted add 'Lab\t:1' --check 127.0.0.1:18443 > /dev/null
+z trusted add 'Lab\t:1' --check 127.0.0.1:18443 > /dev/null
+z trusted add 10 --check 127.0.0.1:18443 > /dev/null
+z trusted add 1e1 --check 127.0.0.1:18443 > /dev/null
+check "names are compared letter by letter" "$(names)" 'Home Lab\t:1 10 1e1 '
+for name in 'Lab\t:1' 10 1e1; do z trusted remove "$name"; done
+check "and removed the same way" "$(names)" "Home "
+if z trusted add $'Lab\nHome' --check 127.0.0.1:18443 > /dev/null 2>&1; then
+  check "a name with a line break is refused" accepted refused
+else
+  check "a name with a line break is refused" refused refused
+fi
 
 if z trusted add Other --check 127.0.0.1:18999 > /dev/null 2>&1; then
   check "a router check that does not answer is refused" accepted refused
