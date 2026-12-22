@@ -1,6 +1,6 @@
 # Trusted Networks
 
-On a trusted home network that already reaches the lab, ZTNET pauses the tunnel and resumes it on leaving (#13). Or, with Exit Node Off, it keeps the tunnel and only turns the exit node off at home, so the exit node is used away from home only. Why it works this way: [ADR-008](adr/008-pause-on-trusted-networks.md). Android has the screens ([android.md](android.md)); Linux has the `ztnet` command, and its screens come with #12.
+On a trusted home network that already reaches the lab, ZTNET pauses the tunnel and resumes it on leaving (#13). Or, with Exit Node Off, it keeps the tunnel and only turns the exit node off at home, so the exit node is used away from home only. Why it works this way: [ADR-008](adr/008-pause-on-trusted-networks.md). Android ([android.md](android.md)) and the Linux desktop app ([desktop.md](desktop.md)) have the screens, and Linux has the `ztnet` command.
 
 ## How a Network Is Trusted
 
@@ -28,12 +28,13 @@ The `ztnet` package installs a NetworkManager hook (`/usr/lib/NetworkManager/dis
 | --- | --- |
 | `ztnet trusted` | Shows the setting, the list and whether it is paused |
 | `sudo ztnet trusted add <name> [--ssid <name> \| --any-ssid] [--check <host:port>]` | Trusts the current network: its Wi-Fi name (or any Wi-Fi name, for a wired network) and the router check, the gateway's port 443 unless `--check` |
+| `ztnet trusted here` | The current network for the desktop app: Wi-Fi name, router check, its key and the trusted network it is, separated by tabs |
 | `sudo ztnet trusted remove <name>` | Forgets a network |
 | `sudo ztnet trusted on` / `off` | Pause On Trusted Networks on or off |
 | `sudo ztnet trusted home pause` / `exit` | What happens at home: pause the tunnel, or only turn the exit node off |
 | `sudo ztnet up` / `down` | The connect switch: `up` at home is Connect Anyway, `down` stays down |
 
-The list and the state live in `/var/lib/ztnet`. A plain `tailscale up` while paused is noticed at the next network change and counts as Connect Anyway. Machines without NetworkManager get no automatic pause.
+The list, the state and the latest 100 connection changes (time, what happened, which network) live in `/var/lib/ztnet`. A plain `tailscale up` while paused is noticed at the next network change and counts as Connect Anyway. Machines without NetworkManager get no automatic pause.
 
 ## Android
 

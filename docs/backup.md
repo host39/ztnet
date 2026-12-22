@@ -34,6 +34,8 @@ What this network does not have is skipped and named: an exit node that is gone,
 | `sudo ztnet restore <file>` | Shows the changes, asks, and restores |
 | `sudo ztnet restore --yes <file>` | Restores without asking; needed without a terminal, and with `-` for standard input |
 
+The desktop app has Back Up and Restore in Settings ([desktop.md](desktop.md)) and lists what will change before it changes anything.
+
 Over SSH the firewall rules follow the same protection as any remote change: run `ztnet firewall confirm` within 60 seconds, or the previous rules come back. The other settings stay.
 
 ## Android
@@ -54,7 +56,7 @@ adb shell "content call --uri content://$pkg.firewall --method restore --arg '<t
 | Check | Covers |
 | --- | --- |
 | `cargo test -p ztnet-firewall`, `go test ./libtailscale/backup` (in `android/`) | The shared cases, what is skipped, and on Android a restore that fails halfway |
-| `sudo scripts/test-backup.sh <ztnet-firewalld>` (CI) | The Linux commands with the real firewall helper and a stand-in for tailscaled's local API: a round trip after a wipe, refused files, a restore that fails halfway, skipped settings, no key in the file |
+| `sudo scripts/test-backup.sh <ztnet-firewalld>` (CI) | The Linux commands with the real firewall helper and a stand-in for tailscaled's local API: a round trip after a wipe, refused files, a restore that fails halfway, skipped settings, no key in the file, and the same through the desktop app's connection |
 | `scripts/test-android-firewall.sh <apk>` (CI, emulator) | A backup restored after the app was uninstalled and installed again, and refused files |
 
 Not covered yet, for the owner on real devices: an exit node on a signed-in phone, and a desktop with its real apps.

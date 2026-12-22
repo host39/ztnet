@@ -19,6 +19,7 @@ TRUSTED_LIST=$STATE_DIR/trusted-networks
 TRUSTED_STATE=$STATE_DIR/trusted-state
 TRUSTED_OFF=$STATE_DIR/trusted-off
 TRUSTED_EXIT=$STATE_DIR/trusted-exit-only
+CHANGES=$STATE_DIR/changes
 TAILSCALED_SOCKET=/var/run/tailscale/tailscaled.sock
 
 usage() {
@@ -30,7 +31,7 @@ Usage: ztnet setup --auth-key-file <path|-> [--login-server <url>]
        ztnet restore [--yes] <file|->   Replace the configuration with a saved one
        ztnet up | down             The connect switch
        ztnet trusted [list | add <name> [--ssid <name> | --any-ssid] [--check <host:port>]
-                     | remove <name> | on | off | home <pause|exit> | check]
+                     | remove <name> | on | off | home <pause|exit> | here | check]
 
 Joins this machine to the private network with the official Tailscale client: hosted
 Tailscale by default, a Headscale server with --login-server. The local network stays
@@ -201,6 +202,16 @@ trusted_step() {
   return 0
 }
 
+# Remembers a connection change and the network it was about, for the desktop app: the latest 100.
+note() {
+  mkdir -p "${CHANGES%/*}"
+  {
+    [[ ! -r "$CHANGES" ]] || tail -n 99 "$CHANGES"
+    printf '%s\t%s\t%s\n' "$(date +%s)" "$1" "${2-}"
+  } > "$CHANGES.tmp"
+  mv -f -- "$CHANGES.tmp" "$CHANGES"
+}
+
 trusted_lock() {
   exec 9> /run/ztnet-trusted.lock
   flock 9
@@ -311,8 +322,14 @@ trusted_check() {
     up/yes) use_exit_node true ;;
   esac
   case "$action" in
-    down) logger -t ztnet "paused on the trusted network $current" || true ;;
-    up) logger -t ztnet "resumed after leaving a trusted network" || true ;;
+    down)
+      note "$([[ $exit_only == yes ]] && echo exit-off || echo paused)" "$current"
+      logger -t ztnet "paused on the trusted network $current" || true
+      ;;
+    up)
+      note "$([[ $exit_only == yes ]] && echo exit-on || echo resumed)" "$paused"
+      logger -t ztnet "resumed after leaving a trusted network" || true
+      ;;
   esac
 }
 
@@ -324,14 +341,17 @@ switch() {
   # With `home exit` the switch is not about the exit node.
   if [[ $exit_only == yes ]]; then
     if [[ "$1" == on ]]; then tailscale up; else tailscale down; fi
+    note "$1"
     return 0
   fi
   if [[ "$1" == on ]]; then
     tailscale up
     trusted_step "$paused" "$anyway" on "$enabled" "$(trusted_current)" yes
+    note on "$next_anyway"
   else
     trusted_step "$paused" "$anyway" off "$enabled" '' no
     tailscale down
+    note off "$paused"
   fi
   trusted_save
 }
@@ -354,6 +374,17 @@ trusted_list() {
   while IFS=$'\037' read -r name want check pin; do
     printf '%s\tWi-Fi %s\trouter check %s %s\n' "$name" "${want:-(any)}" "$check" "$pin"
   done < <(trusted_networks)
+}
+
+# The network this machine is on, for Add Trusted Network: its Wi-Fi name (empty when wired), the
+# router check and what answered it, and the name it is trusted under or "-".
+trusted_here() {
+  local dev='' gateway='' check=''
+  read -r dev gateway < <(default_route) || true
+  [[ -n "$dev" ]] || return 0
+  [[ -z "$gateway" ]] || check="$gateway:443"
+  printf '%s\t%s\t%s\t%s\n' "$(wifi_ssid "$dev")" "$check" "$([[ -z "$check" ]] || pin_of "$check")" \
+    "$(trusted_current)"
 }
 
 trusted_add() {
@@ -399,6 +430,7 @@ trusted() {
   [[ $# -eq 0 ]] || shift
   case "$command" in
     list) trusted_list ;;
+    here) trusted_here ;;
     step)
       # For scripts/test-trusted.sh: paused anyway kind enabled current running.
       [[ $# -eq 6 ]] || fail "trusted step needs six values"

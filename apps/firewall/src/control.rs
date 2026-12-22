@@ -24,6 +24,10 @@ pub enum Request {
     Replace {
         rules: Rules,
     },
+    /// Turns the firewall on or off; off keeps the rules.
+    Switch {
+        on: bool,
+    },
     /// Adds or replaces one app's rule.
     Put {
         rule: AppRule,
@@ -66,6 +70,8 @@ impl Response {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
+    /// Whether the member has the firewall on.
+    pub on: bool,
     /// Whether the kernel holds ZTNET's table.
     pub enforcing: bool,
     pub apps: usize,

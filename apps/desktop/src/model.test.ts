@@ -1,0 +1,133 @@
+import {
+  accessOf,
+  allowing,
+  attemptSite,
+  clock,
+  describe as describeChange,
+  explain,
+  hostName,
+  linkOf,
+  linkReason,
+  listApps,
+  open,
+  opensNow,
+  ruleOf,
+  serverUrl,
+  siteOf,
+} from "@app/model";
+import type { Attempt, Firewall, Network, State } from "@app/state";
+import { describe, expect, test } from "@rstest/core";
+
+const attempt: Attempt = {
+  app: "weather",
+  destination: "203.0.113.7",
+  domain: "radar.weather.example",
+  reason: "sites",
+  count: 4,
+  first: 0,
+  last: 10,
+};
+
+const wall: Firewall = {
+  status: { on: true, enforcing: true },
+  rules: { apps: [{ app: "weather", mode: "limit", sites: ["api.weather.example"] }] },
+  activity: [attempt],
+};
+
+const state = (backend: string, extra: Partial<State> = {}): State => ({
+  network: { state: backend, name: "lab.example", server: "" } as Network,
+  trusted: { enabled: true, exit_only: false, paused: "", anyway: "", networks: [] },
+  changes: [],
+  error: "",
+  firewall: null,
+  firewall_error: "",
+  ...extra,
+});
+
+describe("rules", () => {
+  test("an open app needs no rule", () => {
+    expect(ruleOf("a", open)).toBeNull();
+    expect(accessOf(undefined)).toEqual(open);
+  });
+
+  test("a limit without a destination blocks", () => {
+    expect(ruleOf("a", { ...open, limited: true })).toEqual({ app: "a", mode: "block" });
+  });
+
+  test("allowing one destination opens a blocked app only for it", () => {
+    const blocked = accessOf({ app: "a", mode: "block" });
+    expect(ruleOf("a", allowing(blocked, "x.example"))).toEqual({
+      app: "a",
+      mode: "limit",
+      sites: ["x.example"],
+    });
+  });
+
+  test("a rule opens an attempt by its domain or a parent of it", () => {
+    expect(opensNow(attempt, wall.rules.apps[0])).toBe(false);
+    expect(opensNow(attempt, { app: "weather", mode: "limit", sites: ["weather.example"] })).toBe(
+      true
+    );
+    expect(attemptSite({ ...attempt, domain: undefined })).toBe("203.0.113.7/32");
+  });
+});
+
+describe("what a member types", () => {
+  test("sites", () => {
+    expect(siteOf("https://API.example.com/path")).toBe("api.example.com");
+    expect(siteOf("192.0.2.1")).toBe("192.0.2.1/32");
+    expect(siteOf("2001:db8::1")).toBe("2001:db8::1/128");
+    expect(siteOf("two words")).toBeNull();
+  });
+
+  test("servers and device names", () => {
+    expect(serverUrl("vpn.example/")).toBe("https://vpn.example");
+    expect(serverUrl("")).toBeNull();
+    expect(hostName("Sam’s Laptop!")).toBe("sams-laptop");
+  });
+});
+
+describe("the connection", () => {
+  const now = new Date(2026, 5, 10, 12, 0);
+  const at = new Date(2026, 5, 10, 9, 12).getTime() / 1000;
+
+  test("its state", () => {
+    expect(linkOf(state("NeedsLogin"))).toBe("none");
+    expect(linkOf(state("NeedsMachineAuth"))).toBe("waiting");
+    expect(linkOf(state("Stopped"))).toBe("off");
+    const trusted = { enabled: true, exit_only: false, paused: "Home", anyway: "", networks: [] };
+    expect(linkOf(state("Stopped", { trusted }))).toBe("paused");
+  });
+
+  test("its reason", () => {
+    const changes = [
+      { at: at + 60, event: "exit", network: "gateway" },
+      { at, event: "resumed", network: "Home" },
+    ];
+    expect(linkReason(state("Running", { changes }), now)).toBe(
+      "Resumed 09:12 because you left Home, a trusted network"
+    );
+    expect(describeChange({ at, event: "on", network: "Home" }).title).toBe("Connected Anyway");
+  });
+
+  test("times", () => {
+    expect(clock(at, now)).toBe("09:12");
+    expect(clock(at - 86_400, now)).toBe("Yesterday 09:12");
+    expect(clock(at - 5 * 86_400, now)).toBe("Jun 5");
+  });
+});
+
+test("search explains an app", () => {
+  const apps = [{ id: "weather", name: "Weather Now", icon: "" }];
+  const answer = explain("why can't weather now load", apps, wall);
+  expect(answer?.text).toBe(
+    "Weather Now is limited to api.weather.example. It was stopped 4 times this week, last at radar.weather.example."
+  );
+  expect(answer?.attempt).toBe(attempt);
+  expect(explain("nothing", apps, wall)).toBeNull();
+});
+
+test("apps with a rule come first, also when they are not installed", () => {
+  const apps = [{ id: "a", name: "Aardvark", icon: "" }];
+  expect(listApps(apps, wall).map((app) => app.id)).toEqual(["weather", "a"]);
+});

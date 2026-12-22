@@ -5,11 +5,11 @@
 set -e
 
 if [ -d /run/systemd/system ]; then
-  systemctl stop ztnet-firewalld.service || true
+  systemctl stop ztnet-desktop.socket ztnet-firewalld.service || true
 fi
 if [ "$1" = remove ]; then
   if [ -d /run/systemd/system ]; then
-    systemctl disable ztnet-firewalld.service || true
+    systemctl disable ztnet-desktop.socket ztnet-firewalld.service || true
   fi
   if command -v nft >/dev/null; then
     nft delete table inet ztnet 2>/dev/null || true

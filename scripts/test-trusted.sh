@@ -6,7 +6,7 @@
 # - with stand-ins for tailscale, ip, nmcli and logger and a local TLS server as the router:
 #   pause on the trusted network, resume on leaving, Connect Anyway, a manual `ztnet down` that
 #   stays down, a copied Wi-Fi name without the router's key, turning the setting off, and
-#   `home exit`, which only turns the exit node off at home.
+#   `home exit`, which only turns the exit node off at home, and the changes kept for Activity.
 #
 #   scripts/test-trusted.sh --vectors-only   # no root needed (make test)
 #   sudo scripts/test-trusted.sh             # everything (CI)
@@ -216,6 +216,14 @@ if z trusted add Other --check 127.0.0.1:18999 > /dev/null 2>&1; then
 else
   check "a router check that does not answer is refused" refused refused
 fi
+
+check "trusted here names the network and the router" \
+  "$(z trusted here | head -c 6)" "$(printf 'Lab39\t')"
+z up
+z down
+check "Activity gets the changes in order" \
+  "$(tail -n 2 "$work/state/changes" | cut -f 2 | tr '\n' ' ')" "on off "
+check "a pause names its network" "$(grep -c "$(printf 'paused\tHome')" "$work/state/changes" | sed 's/^[1-9].*/some/')" some
 
 [[ $fails -eq 0 ]] || { echo "$fails failed" >&2; exit 1; }
 echo "all passed"

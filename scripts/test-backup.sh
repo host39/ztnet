@@ -7,6 +7,7 @@
 # - a damaged file, an unknown version and another platform's file change nothing;
 # - a restore that fails halfway brings the previous configuration back;
 # - what this network does not have is named and skipped;
+# - the desktop app's connection saves, previews and restores the same file;
 # - nothing is replaced without a yes, or while the change would touch what is paused.
 #
 #   sudo scripts/test-backup.sh <ztnet-firewalld>
@@ -130,6 +131,21 @@ same "a restore after a wipe brings everything back" "$(everything)" "$saved"
 wipe
 "$helper" restore --yes - < "$work/backup" > /dev/null
 same "from standard input too" "$(everything)" "$saved"
+
+# desktop <operation> [backup file]: one request of the desktop app.
+desktop() {
+  jq -nc --arg op "$1" --rawfile backup "${2:-/dev/null}" \
+    '{op: $op} + (if $backup == "" then {} else {backup: $backup} end)' |
+    "$helper" desktop | jq -c 'if .ok then .result else .error end'
+}
+same "the desktop app saves the same" "$(desktop backup | jq -r 'if type == "string" then . else tojson end' | jq -cS 'del(.created)')" \
+  "$(jq -cS 'del(.created)' "$work/backup")"
+wipe
+before=$(everything)
+holds "the desktop app shows the changes" "$(desktop preview "$work/backup")" "exit.tailnet.example"
+same "a preview changes nothing" "$(everything)" "$before"
+desktop restore "$work/backup" > /dev/null
+same "the desktop app restores everything" "$(everything)" "$saved"
 
 wipe
 "$helper" restore --yes "$work/written" > /dev/null

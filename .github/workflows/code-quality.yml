@@ -279,6 +279,61 @@ jobs:
           ARCH: ${{ matrix.arch }}
         run: bash scripts/test-linux-package.sh "agent/headquarter-agent_0.0.0_$ARCH.deb" "target/$TARGET/release/ztnet-firewalld" "$IMAGE"
 
+  desktop:
+    name: Linux desktop app
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
+    # The oldest supported release: a build here also runs on newer ones.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - name: Require a successful scope check
+        if: needs.scope.result != 'success'
+        run: exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install WebKitGTK and the virtual screen
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev librsvg2-dev libxdo-dev xvfb xdotool dbus-x11 imagemagick
+
+      - name: Install Rust
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: apps/desktop/shell
+
+      - name: Install the page's packages
+        working-directory: apps/desktop
+        run: |
+          corepack enable
+          pnpm install --frozen-lockfile
+
+      - name: Check and test the page and the shell
+        run: make desktop
+
+      - name: Build the package
+        working-directory: apps/desktop
+        run: pnpm bundle
+
+      - name: The app on a virtual screen
+        run: bash scripts/test-desktop.sh apps/desktop/shell/target/release/bundle/deb/*.deb "$RUNNER_TEMP/desktop.png"
+
+      - name: Keep the package and the screenshot
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ztnet-desktop
+          path: |
+            apps/desktop/shell/target/release/bundle/deb/*.deb
+            ${{ runner.temp }}/desktop.png
+          if-no-files-found: ignore
+
   firewall:
     name: Firewall helper (network namespace)
     needs: scope
@@ -446,8 +501,16 @@ jobs:
           go install "tailscale.com/cmd/tailscaled@$version" "tailscale.com/cmd/tailscale@$version"
           go install github.com/juanfont/headscale/cmd/headscale@v0.29.8
 
-      - name: Policy and LAN access test
-        run: sudo bash scripts/test-policy.sh "$RUNNER_TEMP/bin/tailscaled" "$RUNNER_TEMP/bin/tailscale" "$RUNNER_TEMP/bin/headscale"
+      - name: Install Rust
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - name: Build the desktop app's network service
+        run: cargo build --locked -p ztnet-firewall
+
+      - name: Policy, LAN access and desktop connection test
+        run: sudo bash scripts/test-policy.sh "$RUNNER_TEMP/bin/tailscaled" "$RUNNER_TEMP/bin/tailscale" "$RUNNER_TEMP/bin/headscale" target/debug/ztnet-firewalld
 
   exit-proton:
     name: ProtonVPN exit node (stand-in Proton server)

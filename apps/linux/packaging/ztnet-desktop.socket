@@ -1,0 +1,15 @@
+# The desktop app's way to the network (docs/desktop.md): only root and the ztnet group can
+# connect. Not under /run/ztnet, which goes away with the firewall helper.
+[Unit]
+Description=ZTNET desktop app connections
+Documentation=https://github.com/host39/ztnet/blob/main/docs/desktop.md
+
+[Socket]
+ListenStream=/run/ztnet-desktop.sock
+SocketMode=0660
+SocketGroup=ztnet
+Accept=yes
+MaxConnections=16
+
+[Install]
+WantedBy=sockets.target

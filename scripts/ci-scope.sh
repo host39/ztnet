@@ -23,7 +23,7 @@ classify() (
       *.md) markdown=true ;;
       apps/*|hooks/*|docs/brand/*|Cargo.lock|Cargo.toml|rust-toolchain.toml|rustfmt.toml|\
       scripts/delete-merged-branch|scripts/lint-*|scripts/linux-deb.sh|scripts/openwrt-*|scripts/sync-upstream.sh|\
-      scripts/test-backup*|scripts/test-exit-proton*|scripts/test-firewall*|scripts/test-linux-*|\
+      scripts/test-backup*|scripts/test-desktop*|scripts/test-exit-proton*|scripts/test-firewall*|scripts/test-linux-*|\
       scripts/test-openwrt*|scripts/test-policy.sh|scripts/test-sync-upstream.sh|scripts/test-trusted.sh)
         code=true ;;
       *) return 1 ;;

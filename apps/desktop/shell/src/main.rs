@@ -1,0 +1,174 @@
+//! ZTNET for the Linux desktop (`docs/desktop.md`): one window and a system tray menu. The app
+//! runs as the member. Everything that needs more goes to two local sockets of the `ztnet`
+//! package: the firewall helper and `ztnet-firewalld desktop`.
+
+mod apps;
+mod helper;
+mod options;
+mod state;
+mod tray;
+
+use serde_json::Value;
+use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri_plugin_clipboard_manager::ClipboardExt;
+use tauri_plugin_dialog::DialogExt;
+use tauri_plugin_opener::OpenerExt;
+
+use crate::options::Options;
+use crate::state::Watcher;
+
+/// What start on login passes: the app starts in the tray, without a window.
+const HIDDEN: &str = "--hidden";
+
+/// A backup is far smaller; `ztnet restore` reads no more either.
+const MAX_BACKUP: u64 = 1 << 20;
+
+fn main() {
+    let result = tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, arguments, _| {
+            if !arguments.iter().any(|argument| argument == HIDDEN) {
+                show(app);
+            }
+        }))
+        .plugin(tauri_plugin_autostart::init(
+            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
+            Some(vec![HIDDEN]),
+        ))
+        .plugin(tauri_plugin_clipboard_manager::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
+        .setup(|app| {
+            let handle = app.handle();
+            // Without a tray, a hidden window could not come back.
+            let tray = Options::read(handle).tray && tray::create(handle).is_ok();
+            app.manage(Watcher::start(handle.clone()));
+            if !tray || !std::env::args().any(|argument| argument == HIDDEN) {
+                show(handle);
+            }
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event
+                && tray::exists(window.app_handle())
+                && window.hide().is_ok()
+            {
+                api.prevent_close();
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            state,
+            refresh,
+            network,
+            firewall,
+            apps::apps,
+            copy,
+            open_sign_in,
+            save_backup,
+            open_backup,
+            options::options,
+            options::set_options,
+        ])
+        .run(tauri::generate_context!());
+    if result.is_err() {
+        std::process::exit(1);
+    }
+}
+
+pub fn show(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.show();
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        app.state::<Watcher>().refresh();
+    }
+}
+
+/// The latest state, for a page that just loaded.
+#[tauri::command]
+fn state(watcher: State<'_, Watcher>) -> Option<Value> {
+    watcher.latest()
+}
+
+#[tauri::command]
+fn refresh(watcher: State<'_, Watcher>) {
+    watcher.refresh();
+}
+
+#[tauri::command(async)]
+fn network(request: Value, watcher: State<'_, Watcher>) -> Result<Value, String> {
+    let result = helper::network(&request);
+    watcher.refresh();
+    result
+}
+
+#[tauri::command(async)]
+fn firewall(request: Value, watcher: State<'_, Watcher>) -> Result<Value, String> {
+    let result = helper::firewall(&request);
+    watcher.refresh();
+    result
+}
+
+/// Through the shell: the page's own clipboard access needs a permission WebKitGTK lacks.
+#[tauri::command]
+fn copy(app: AppHandle, text: String) -> Result<(), String> {
+    app.clipboard()
+        .write_text(text)
+        .map_err(|error| format!("cannot copy: {error}"))
+}
+
+/// Opens the server's sign-in page. The address comes from the server, so only a web address
+/// leaves for the browser.
+#[tauri::command]
+fn open_sign_in(app: AppHandle, address: String) -> Result<(), String> {
+    if !address.starts_with("https://") && !address.starts_with("http://") {
+        return Err("the server sent no web address to sign in at".into());
+    }
+    app.opener()
+        .open_url(address, None::<&str>)
+        .map_err(|error| format!("cannot open the browser: {error}"))
+}
+
+/// Asks where to save a backup. Returns whether the member chose a file.
+#[tauri::command(async)]
+fn save_backup(app: AppHandle, backup: String) -> Result<bool, String> {
+    use std::io::Write;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("ZTNET Backup", &["json"])
+        .set_file_name("ztnet-backup.json")
+        .blocking_save_file();
+    let Some(file) = picked else { return Ok(false) };
+    let path = file.into_path().map_err(|error| error.to_string())?;
+    // It names apps, sites and Wi-Fi networks, so only the member reads it.
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(true)
+        .mode(0o600)
+        .open(&path)
+        .and_then(|mut file| writeln!(file, "{backup}").and_then(|()| file.sync_all()))
+        .map(|()| true)
+        .map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// Asks for a backup file and returns its text, or nothing when the member chose none.
+#[tauri::command(async)]
+fn open_backup(app: AppHandle) -> Result<Option<String>, String> {
+    use std::io::Read;
+
+    let picked = app
+        .dialog()
+        .file()
+        .add_filter("ZTNET Backup", &["json"])
+        .blocking_pick_file();
+    let Some(file) = picked else { return Ok(None) };
+    let path = file.into_path().map_err(|error| error.to_string())?;
+    let mut text = String::new();
+    std::fs::File::open(&path)
+        .and_then(|file| file.take(MAX_BACKUP).read_to_string(&mut text))
+        .map(|_| Some(text))
+        .map_err(|error| format!("{}: {error}", path.display()))
+}

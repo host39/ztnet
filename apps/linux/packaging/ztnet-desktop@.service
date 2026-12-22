@@ -1,0 +1,35 @@
+# Answers one connection of the desktop app and ends with it (docs/desktop.md).
+[Unit]
+Description=ZTNET desktop app connection
+Documentation=https://github.com/host39/ztnet/blob/main/docs/desktop.md
+CollectMode=inactive-or-failed
+
+[Service]
+ExecStart=/usr/libexec/ztnet/ztnet-firewalld desktop
+StandardInput=socket
+StandardOutput=socket
+StandardError=journal
+# Root for tailscaled's settings and ZTNET's state, without any capability.
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+StateDirectory=ztnet
+StateDirectoryMode=0700
+# The lock of the trusted network state.
+ReadWritePaths=/run
+ProtectSystem=strict
+ProtectHome=yes
+ProtectControlGroups=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectClock=yes
+ProtectHostname=yes
+PrivateTmp=yes
+PrivateDevices=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native

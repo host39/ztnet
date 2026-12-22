@@ -21,7 +21,8 @@ ZTNET is a simple private network for a homelab, built as a thin layer over the 
 | Path | What it is |
 | --- | --- |
 | `android/` | The official Tailscale Android app, plus our custom changes. A vendored copy, synced by the script below. |
-| `apps/linux/` | The `ztnet` Linux package: one setup step for the network and, optionally, the Headquarter agent ([docs/linux.md](docs/linux.md)), and the firewall helper's service. |
+| `apps/linux/` | The `ztnet` Linux package: one setup step for the network and, optionally, the Headquarter agent ([docs/linux.md](docs/linux.md)), the firewall helper's service and the desktop app's socket. |
+| `apps/desktop/` | `ztnet-desktop`, the window and system tray menu for the Linux desktop ([docs/desktop.md](docs/desktop.md)). |
 | `apps/openwrt/` | The `ztnet` OpenWrt package: upstream tailscaled slimmed with upstream's build tags, the `ztnet` command, the procd service and UCI config ([docs/openwrt.md](docs/openwrt.md)). |
 | `apps/exit/` | A lab exit node that leaves through ProtonVPN: a Compose file around proton-pack and the official Tailscale container ([docs/exit-proton.md](docs/exit-proton.md)). |
 | `spec/trusted/`, `android/libtailscale/trusted/` | Pause on trusted networks: the decision test vectors Linux and Android share, and the Android side's decision in Go ([docs/trusted-networks.md](docs/trusted-networks.md)). |

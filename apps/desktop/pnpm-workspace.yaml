@@ -1,0 +1,4 @@
+packages: []
+
+# Wait seven days before resolving newly published versions.
+minimumReleaseAge: 10080

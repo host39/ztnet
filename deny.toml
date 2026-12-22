@@ -1,5 +1,9 @@
 # Dependency policy for `cargo deny` (`make audit`, the Security workflow), for the Cargo
-# workspace at the root. android/ is upstream's Go and Gradle code.
+# workspaces at the root and in apps/desktop/shell. android/ is upstream's Go and Gradle code.
+
+[graph]
+# ZTNET's Rust runs on Linux.
+targets = ["x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]
 
 [advisories]
 # Vulnerabilities and unsound crates always fail. An unmaintained crate fails only as a direct
@@ -11,7 +15,9 @@ ignore = []
 
 [licenses]
 confidence-threshold = 0.9
-# Permissive licenses only, plus the CA bundle's data license (CDLA).
+unused-allowed-license = "allow"
+# Permissive licenses, the CA bundle's data license (CDLA), and MPL for the desktop app's CSS
+# parser, which it uses unchanged.
 allow = [
     "Apache-2.0",
     "Apache-2.0 WITH LLVM-exception",
@@ -19,6 +25,7 @@ allow = [
     "CDLA-Permissive-2.0",
     "ISC",
     "MIT",
+    "MPL-2.0",
     "Unicode-3.0",
     "Zlib",
 ]

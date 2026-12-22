@@ -1,0 +1,384 @@
+import { useApp } from "@app/context";
+import { Mark } from "@app/icons";
+import { HOSTED, hostName, linkOf, networkName, serverName, serverUrl } from "@app/model";
+import { Button, Card, Dialog, Field, Notice, PageHead, Row, Segments, Switch } from "@app/parts";
+import type { Preview } from "@app/state";
+import { ACCENTS, type Look, readLook, saveLook } from "@app/theme";
+import { getVersion } from "@tauri-apps/api/app";
+import { invoke } from "@tauri-apps/api/core";
+import { type ReactNode, useEffect, useState } from "react";
+
+type Options = { start_on_login: boolean; tray: boolean };
+type Open = "rename" | "leave" | null;
+
+export function Settings() {
+  const { state, ask, go, say, show } = useApp();
+  const [options, setOptions] = useState<Options | null>(null);
+  const [look, setLook] = useState(readLook);
+  const [version, setVersion] = useState("");
+  const [open, setOpen] = useState<Open>(null);
+  const [restore, setRestore] = useState<{ backup: string; preview: Preview } | null>(null);
+  useEffect(() => {
+    invoke<Options>("options").then(setOptions, say);
+    getVersion().then(setVersion);
+  }, [say]);
+  const change = async (next: Options) => {
+    try {
+      setOptions(await invoke<Options>("set_options", { options: next }));
+    } catch (error) {
+      say(String(error));
+    }
+  };
+  const restyle = (next: Look) => {
+    saveLook(next);
+    setLook(next);
+  };
+  const { network, trusted } = state;
+  const joined = network !== null && !["none", "waiting"].includes(linkOf(state));
+  const backUp = async () => {
+    const backup = await ask<string>({ op: "backup" });
+    if (backup === null) return;
+    try {
+      const saved = await invoke<boolean>("save_backup", { backup });
+      if (saved) say("Saved. The file holds no keys, but it names your apps, sites and networks.");
+    } catch (error) {
+      say(String(error));
+    }
+  };
+  const pick = async () => {
+    try {
+      const backup = await invoke<string | null>("open_backup");
+      if (backup === null) return;
+      const preview = await ask<Preview>({ op: "preview", backup });
+      if (preview) setRestore({ backup, preview });
+    } catch (error) {
+      say(String(error));
+    }
+  };
+  return (
+    <>
+      <PageHead title="Settings" />
+      <div className="columns even">
+        <div>
+          <Card title="Connection">
+            <Row title="Start On Login" note="Open ZTNET in the system tray when you sign in">
+              <Switch
+                label="Start On Login"
+                on={options?.start_on_login ?? false}
+                disabled={!options}
+                onChange={(on) => options && change({ ...options, start_on_login: on })}
+              />
+            </Row>
+            <Row title="Show In System Tray" note="Quick connect and status">
+              <Switch
+                label="Show In System Tray"
+                on={options?.tray ?? true}
+                disabled={!options}
+                onChange={(on) => options && change({ ...options, tray: on })}
+              />
+            </Row>
+            <Row
+              title="Pause On Trusted Networks"
+              note={trusted?.networks.map((one) => one.name).join(" and ") || "No trusted networks"}
+            >
+              <Button onClick={() => go("trusted")}>Manage</Button>
+            </Row>
+          </Card>
+          {joined && (
+            <Card title="Network">
+              <Row title="Use Network DNS" note="Resolve the names of this network">
+                <Switch
+                  label="Use Network DNS"
+                  on={network.dns}
+                  onChange={(on) => ask({ op: "dns", on })}
+                />
+              </Row>
+              <Row
+                title="Local Network Access"
+                note="Reach devices on your network while an exit node is in use"
+              >
+                <Switch
+                  label="Local Network Access"
+                  on={network.local_access}
+                  onChange={(on) => ask({ op: "local_access", on })}
+                />
+              </Row>
+            </Card>
+          )}
+          <Card title="Backup">
+            <Row
+              title="Back Up"
+              note="Save app rules, trusted networks and network settings to a file"
+            >
+              <Button onClick={backUp}>Back Up</Button>
+            </Row>
+            <Row title="Restore" note="Replace them with a saved file, after a look at the changes">
+              <Button onClick={pick}>Restore</Button>
+            </Row>
+          </Card>
+        </div>
+        <div>
+          <Card title="Appearance">
+            <Row title="Accent Colour">
+              <div className="accents">
+                {ACCENTS.map((accent) => (
+                  <button
+                    key={accent}
+                    type="button"
+                    data-accent={accent}
+                    aria-label={accent}
+                    aria-pressed={look.accent === accent}
+                    onClick={() => restyle({ ...look, accent })}
+                  />
+                ))}
+              </div>
+            </Row>
+            <Row title="Theme" note="Follows the system by default">
+              <Segments
+                label="Theme"
+                options={
+                  [
+                    ["light", "Light"],
+                    ["dark", "Dark"],
+                    ["system", "System"],
+                  ] as const
+                }
+                value={look.theme}
+                onChange={(theme) => restyle({ ...look, theme })}
+              />
+            </Row>
+          </Card>
+          <Card title="Account">
+            {joined ? (
+              <>
+                <Row title="Server" note={serverName(network)} />
+                <Row title="Signed In As" note={network.member || "This device"} />
+                <Row title="Device Name" note={network.device}>
+                  <Button onClick={() => setOpen("rename")}>Rename</Button>
+                </Row>
+                <Row
+                  title={`Leave ${networkName(network)}`}
+                  note="Signs this device out. You need a new token to join again."
+                >
+                  <Button kind="danger" onClick={() => setOpen("leave")}>
+                    Leave Network
+                  </Button>
+                </Row>
+              </>
+            ) : (
+              <Row title="Not On A Network">
+                <Button onClick={() => show("join")}>Join A Network</Button>
+              </Row>
+            )}
+          </Card>
+          <Card title="About">
+            <Row title="ZTNET Version" note={`${version} · Linux`} />
+          </Card>
+        </div>
+      </div>
+      {open === "rename" && network && (
+        <Rename device={network.device} onClose={() => setOpen(null)} />
+      )}
+      {open === "leave" && network && (
+        <Leave name={networkName(network)} onClose={() => setOpen(null)} />
+      )}
+      {restore && <Restore {...restore} onClose={() => setRestore(null)} />}
+    </>
+  );
+}
+
+function Rename({ device, onClose }: { device: string; onClose: () => void }) {
+  const { ask } = useApp();
+  const [name, setName] = useState(device);
+  const label = hostName(name);
+  return (
+    <Dialog title="Device Name" onClose={onClose}>
+      <form
+        onSubmit={async (event) => {
+          event.preventDefault();
+          if (label && (await ask({ op: "rename", device: label })) !== null) onClose();
+        }}
+      >
+        <div className="dialog-body">
+          <Field label="Device Name" value={name} onChange={setName} focus />
+          {label !== name && label && <p className="note">Saved as {label}</p>}
+        </div>
+        <footer>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="primary" submit disabled={!label}>
+            Rename
+          </Button>
+        </footer>
+      </form>
+    </Dialog>
+  );
+}
+
+export function Leave({ name, onClose }: { name: string; onClose: () => void }) {
+  const { ask, go } = useApp();
+  return (
+    <Dialog title={`Leave ${name}`} onClose={onClose}>
+      <div className="dialog-body">
+        <p>
+          This device signs out and reaches the network no more. App rules and trusted networks
+          stay. You need a new token to join again.
+        </p>
+      </div>
+      <footer>
+        <Button onClick={onClose}>Cancel</Button>
+        <Button
+          kind="danger"
+          onClick={async () => {
+            if ((await ask({ op: "sign_out" })) === null) return;
+            onClose();
+            go("home");
+          }}
+        >
+          Leave Network
+        </Button>
+      </footer>
+    </Dialog>
+  );
+}
+
+function Restore({
+  backup,
+  preview,
+  onClose,
+}: {
+  backup: string;
+  preview: Preview;
+  onClose: () => void;
+}) {
+  const { ask, tell, say } = useApp();
+  const [busy, setBusy] = useState(false);
+  const same = preview.changes.length === 0;
+  const list = (lines: string[]): ReactNode => (
+    <ul className="lines">
+      {lines.map((line) => (
+        <li key={line}>{line}</li>
+      ))}
+    </ul>
+  );
+  return (
+    <Dialog title="Restore" onClose={onClose}>
+      <div className="dialog-body">
+        <p className="note">Backup of {preview.created}</p>
+        {same ? <p>This device already matches the backup.</p> : list(preview.changes)}
+        {preview.skipped.length > 0 && (
+          <Notice tone="warning">
+            Left out
+            {list(preview.skipped)}
+          </Notice>
+        )}
+      </div>
+      <footer>
+        <Button onClick={onClose}>{same ? "Close" : "Cancel"}</Button>
+        {!same && (
+          <Button
+            kind="primary"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              const done = await ask<{ pending: number | null }>({ op: "restore", backup });
+              // The restore ran in a service, which the firewall takes for a remote session.
+              if (done?.pending) await tell({ op: "confirm" });
+              setBusy(false);
+              if (done === null) return;
+              say("Restored");
+              onClose();
+            }}
+          >
+            Restore
+          </Button>
+        )}
+      </footer>
+    </Dialog>
+  );
+}
+
+export function Join({ onClose }: { onClose: () => void }) {
+  const { state, ask } = useApp();
+  const [kind, setKind] = useState<"own" | "hosted">("own");
+  const [server, setServer] = useState("");
+  const [token, setToken] = useState("");
+  const [device, setDevice] = useState(state.network?.device ?? "");
+  const [wrong, setWrong] = useState("");
+  const [busy, setBusy] = useState(false);
+  const url = kind === "hosted" ? HOSTED : serverUrl(server);
+  const label = hostName(device);
+  const join = async (withToken: boolean) => {
+    if (!url) return setWrong("This is not a server address");
+    setBusy(true);
+    const request = { server: url, token: withToken ? token.trim() : "", device: label };
+    const done = await ask({ op: "join", ...request });
+    setBusy(false);
+    if (done !== null) onClose();
+  };
+  return (
+    <Dialog title="Join A Network" onClose={onClose} bare>
+      <form
+        onSubmit={(event) => {
+          event.preventDefault();
+          join(true);
+        }}
+      >
+        <header>
+          <Mark size={36} />
+          <div className="grow">
+            <h2>Join A Network</h2>
+            <p className="note">Use the server address and token from your administrator</p>
+          </div>
+        </header>
+        <div className="dialog-body">
+          <div className="field">
+            <span>Server Type</span>
+            <Segments
+              label="Server Type"
+              options={
+                [
+                  ["own", "Self-Hosted (Headscale)"],
+                  ["hosted", "Hosted Tailscale"],
+                ] as const
+              }
+              value={kind}
+              onChange={setKind}
+            />
+          </div>
+          {kind === "own" && (
+            <Field
+              label="Server Address"
+              value={server}
+              onChange={(value) => {
+                setServer(value);
+                setWrong("");
+              }}
+              error={wrong}
+              focus
+            />
+          )}
+          <Field label="Invite Token" value={token} onChange={setToken} mono secret />
+          <Field label="Device Name" value={device} onChange={setDevice} />
+          {label !== device && label && <p className="note">Joins as {label}</p>}
+          <p className="note">
+            No token?{" "}
+            <button
+              type="button"
+              className="link"
+              disabled={busy || !label}
+              onClick={() => join(false)}
+            >
+              Sign In With Your Browser
+            </button>
+          </p>
+        </div>
+        <footer>
+          <Button onClick={onClose}>Cancel</Button>
+          <Button kind="primary" submit disabled={busy || !label || token.trim() === ""}>
+            Join Network
+          </Button>
+        </footer>
+      </form>
+    </Dialog>
+  );
+}

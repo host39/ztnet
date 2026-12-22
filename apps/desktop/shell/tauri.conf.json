@@ -1,0 +1,51 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ztnet-desktop",
+  "mainBinaryName": "ztnet-desktop",
+  "version": "0.0.0",
+  "identifier": "io.github.host39.ztnet",
+  "build": {
+    "frontendDist": "../dist",
+    "devUrl": "http://localhost:4000",
+    "beforeDevCommand": "pnpm web",
+    "beforeBuildCommand": "pnpm build"
+  },
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "ZTNET",
+        "width": 1200,
+        "height": 800,
+        "minWidth": 720,
+        "minHeight": 520,
+        "visible": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src ipc: http://ipc.localhost",
+      "devCsp": null
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["deb"],
+    "category": "Utility",
+    "publisher": "host39",
+    "homepage": "https://github.com/host39/ztnet",
+    "shortDescription": "Private home lab network and firewall",
+    "longDescription": "The desktop app of ZTNET: connect, exit nodes, trusted networks, per-app firewall rules, activity and backups, in a window and a system tray menu.",
+    "icon": [
+      "../../../docs/brand/icons/icon-32.png",
+      "../../../docs/brand/icons/icon-128.png",
+      "../../../docs/brand/icons/icon-256.png",
+      "../../../docs/brand/icons/icon-512.png"
+    ],
+    "linux": {
+      "deb": {
+        "depends": ["ztnet"],
+        "desktopTemplate": "ztnet.desktop"
+      }
+    }
+  }
+}

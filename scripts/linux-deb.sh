@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Builds the `ztnet` Linux package (#27, #32): the setup command, the firewall helper with its
-# systemd unit and maintainer scripts, and the Headquarter agent pin. The helper is a compiled
-# binary, so the package is architecture-specific. It depends on the official `tailscale` package
+# systemd unit and maintainer scripts, the socket of the desktop app, and the Headquarter agent
+# pin. The helper is a compiled binary, so the package is architecture-specific. It depends on the official `tailscale` package
 # and on `nftables`, `openssl` and `curl` (trusted networks), installs the NetworkManager hook
 # that pauses on trusted networks, and suggests `headquarter-agent`, so a plain install adds
 # nothing of Headquarter. File times follow SOURCE_DATE_EPOCH, the time of the current commit by
@@ -36,7 +36,9 @@ chmod 0755 "$tree"
 packaging="$ROOT/apps/linux/packaging"
 install -D -m 0755 "$ROOT/apps/linux/ztnet" "$tree/usr/bin/ztnet"
 install -D -m 0755 "$helper" "$tree/usr/libexec/ztnet/ztnet-firewalld"
-install -D -m 0644 "$packaging/ztnet-firewalld.service" "$tree/usr/lib/systemd/system/ztnet-firewalld.service"
+for unit in ztnet-firewalld.service ztnet-desktop.socket ztnet-desktop@.service; do
+  install -D -m 0644 "$packaging/$unit" "$tree/usr/lib/systemd/system/$unit"
+done
 install -D -m 0644 "$pin" "$tree/usr/share/ztnet/headquarter-agent.pin"
 install -D -m 0755 "$packaging/90-ztnet-trusted" "$tree/usr/lib/NetworkManager/dispatcher.d/90-ztnet-trusted"
 install -d -m 0755 "$tree/DEBIAN"
