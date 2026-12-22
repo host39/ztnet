@@ -10,26 +10,30 @@
 # - a member using the exit reaches the internet through it and, with LAN access on, still
 #   reaches its own home LAN directly; with LAN access off, the home LAN is gone.
 #
-#   sudo scripts/test-policy.sh <tailscaled> <tailscale> <headscale>
+# - the desktop app's connection (#12) joins a device, shows only this device and its exit nodes,
+#   measures and uses one, turns the network off and on, renames the device and signs it out.
+#
+#   sudo scripts/test-policy.sh <tailscaled> <tailscale> <headscale> <ztnet-firewalld>
 #
 # KEEP=1 leaves the namespaces, devices and work directory running for a look after a failure.
 #
-# Needs root, /dev/net/tun, ip (iproute2), curl and python3. Builds of upstream tailscaled and
-# the tailscale CLI from the tailscale.com version in android/go.mod, and a static Headscale
-# (go install github.com/juanfont/headscale/cmd/headscale@v0.29.8). Uses namespaces named zt-*:
+# Needs root, /dev/net/tun, ip (iproute2), curl, jq and python3. Builds of upstream tailscaled and
+# the tailscale CLI from the tailscale.com version in android/go.mod, a static Headscale
+# (go install github.com/juanfont/headscale/cmd/headscale@v0.29.8) and a build of apps/firewall. Uses namespaces named zt-*:
 # zt-hub (Headscale on a bridge, 10.77.0.1), one per device on that bridge, zt-inet (the
 # internet, 203.0.113.2, reachable only through the exit device) and zt-home (the member's home
 # LAN, 192.168.77.2, reachable only from the member). Removes them again.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-if [[ $# -ne 3 ]] || [[ ! -x "$1" || ! -x "$2" || ! -x "$3" ]]; then
-  echo "Usage: $0 <tailscaled> <tailscale> <headscale>" >&2
+if [[ $# -ne 4 ]] || [[ ! -x "$1" || ! -x "$2" || ! -x "$3" || ! -x "$4" ]]; then
+  echo "Usage: $0 <tailscaled> <tailscale> <headscale> <ztnet-firewalld>" >&2
   exit 2
 fi
 tailscaled=$(realpath "$1")
 tailscale=$(realpath "$2")
 headscale=$(realpath "$3")
+helper=$(realpath "$4")
 [[ $EUID -eq 0 ]] || {
   echo "Run as root" >&2
   exit 2
@@ -296,5 +300,73 @@ ts member set --exit-node-allow-lan-access=false
 sleep 1
 denied member 192.168.77.2:80 "member reaches its home LAN with LAN access off"
 check "with LAN access off, the home LAN goes through the exit and is unreachable"
+
+# The desktop app's connection, for one more device of the member. The ztnet command finds the
+# device's own tailscaled through a stand-in `tailscale` on its PATH.
+mkdir -p "$work/laptop" "$work/bin"
+ip netns add zt-laptop
+run_in laptop ip link set lo up
+ip link add eth0 netns zt-laptop type veth peer name p-laptop netns zt-hub
+run_in hub ip link set p-laptop master br0 up
+run_in laptop ip addr add 10.77.0.21/24 dev eth0
+run_in laptop ip link set eth0 up
+run_in laptop ip route add default via 10.77.0.1
+run_in laptop "$tailscaled" --no-logs-no-support --state="$work/laptop/state" --statedir="$work/laptop" \
+  --socket="$work/laptop/sock" --tun=ts-laptop > "$work/laptop/log" 2>&1 &
+printf '#!/bin/sh\nexec "%s" --socket="%s" "$@"\n' "$tailscale" "$work/laptop/sock" > "$work/bin/tailscale"
+chmod 0755 "$work/bin/tailscale" "$ROOT/apps/linux/ztnet"
+# desktop <request>: prints the result, or fails with the refusal.
+desktop() {
+  local answer
+  answer=$(run_in laptop env PATH="$work/bin:$PATH" ZTNET_COMMAND="$ROOT/apps/linux/ztnet" \
+    ZTNET_STATE_DIR="$work/laptop/ztnet" ZTNET_TAILSCALED_SOCKET="$work/laptop/sock" \
+    "$helper" desktop <<< "$1")
+  jq -e .ok <<< "$answer" > /dev/null || { jq -r .error <<< "$answer" >&2; return 1; }
+  jq -c .result <<< "$answer"
+}
+# until_state <jq condition>: waits for the state to meet it.
+until_state() {
+  for _ in $(seq 40); do
+    state=$(desktop '{"op":"state"}' 2> /dev/null) && jq -e "$1" <<< "$state" > /dev/null && return
+    sleep 0.5
+  done
+  fail "the desktop state never met $1: $state"
+}
+until_state '.network.state == "NeedsLogin"'
+if desktop '{"op":"join","server":"headscale","token":"x","device":"laptop"}' 2> /dev/null; then
+  fail "the desktop app joined a server without an address"
+fi
+desktop "$(jq -nc --arg token "$(key member)" \
+  '{op: "join", server: "http://10.77.0.1:8080", token: $token, device: "laptop"}')" > /dev/null ||
+  fail "the desktop app could not join"
+until_state '.network.state == "Running" and (.network.exits | length) == 1'
+jq -e '.network | .device == "laptop" and .local_access and .exits[0].name == "exit"
+  and .dns_name == "laptop.tailnet.example"' <<< "$state" > /dev/null || fail "unexpected state: $state"
+grep -qE 'admin|"lab' <<< "$state" && fail "the desktop state names other devices: $state"
+check "the desktop app joins with a token and shows only its own device and the exit node"
+exit_id=$(jq -r '.network.exits[0].id' <<< "$state")
+[[ "$(desktop "{\"op\":\"ping\",\"address\":\"${ip[exit]}\"}" | jq '.milliseconds > 0')" == true ]] ||
+  fail "the exit node's latency was not measured"
+desktop "{\"op\":\"exit\",\"id\":\"$exit_id\"}" > /dev/null || fail "the exit node was refused"
+until_state ".network.exit == \"$exit_id\" and .changes[0].event == \"exit\""
+for _ in $(seq 20); do
+  reaches laptop 203.0.113.2:80 && break
+  sleep 1
+done
+allowed laptop 203.0.113.2:80 "the desktop app's exit node does not carry the internet"
+check "the desktop app measures and uses the exit node"
+desktop '{"op":"connect","on":false}' > /dev/null || fail "the switch did not turn off"
+until_state '.network.state == "Stopped" and .changes[0].event == "off"'
+desktop '{"op":"connect","on":true}' > /dev/null || fail "the switch did not turn on"
+until_state '.network.state == "Running" and .changes[0].event == "on"'
+desktop '{"op":"rename","device":"desk"}' > /dev/null
+desktop '{"op":"local_access","on":false}' > /dev/null
+desktop '{"op":"dns","on":false}' > /dev/null
+until_state '.network | .device == "desk" and .local_access == false and .dns == false'
+desktop '{"op":"sign_out"}' > /dev/null || fail "the device could not sign out"
+until_state '.network.state == "NeedsLogin"'
+desktop '{"op":"join","server":"http://10.77.0.1:8080","token":"","device":"laptop"}' > /dev/null
+until_state '.network.sign_in | startswith("http://10.77.0.1:8080/")'
+check "the desktop app switches, renames and signs out, and signs in with a browser address"
 
 echo "All policy checks passed."

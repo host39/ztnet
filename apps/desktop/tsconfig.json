@@ -1,0 +1,21 @@
+{
+  "compilerOptions": {
+    "paths": { "@app/*": ["./src/*"] },
+    "lib": ["DOM", "DOM.Iterable", "ES2023"],
+    "jsx": "react-jsx",
+    "target": "ES2023",
+    "noEmit": true,
+    "skipLibCheck": true,
+    "module": "ESNext",
+    "moduleDetection": "force",
+    "moduleResolution": "bundler",
+    "verbatimModuleSyntax": true,
+    "allowImportingTsExtensions": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "types": ["node", "@rsbuild/core/types"]
+  },
+  "include": ["src", "rsbuild.config.ts", "rstest.config.ts"]
+}

@@ -3,13 +3,16 @@
 package io.github.host39.ztnet
 
 import android.content.Context
+import android.content.Intent
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
+import com.tailscale.ipn.IPNService
 import com.tailscale.ipn.NetworkChangeCallback
 import com.tailscale.ipn.UninitializedApp
 import com.tailscale.ipn.mdm.MDMSettings
+import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.util.TSLog
 import java.io.File
 import java.lang.ref.WeakReference
@@ -49,8 +52,25 @@ object Firewall {
     loaded = true
   }
 
-  /** Whether the firewall is on: Android 10 or later and some app has a rule. */
+  /** Whether it has something to enforce: Android 10 or later, turned on, and a rule. */
   fun enabled(): Boolean = loaded && Libtailscale.firewallEnabled()
+
+  /** Runs the VPN service for the firewall, without touching the connection to the network. */
+  fun start(context: Context) {
+    context.startForegroundService(
+        Intent(context, IPNService::class.java).setAction(IPNService.ACTION_START_FIREWALL)
+    )
+  }
+
+  /** Stops a VPN service that only the firewall used. */
+  fun stop(context: Context) {
+    if (service?.get() == null || Notifier.prefs.value?.WantRunning == true) return
+    context.startService(
+        Intent(context, IPNService::class.java)
+            .setAction(IPNService.ACTION_STOP_VPN)
+            .putExtra(TrustedNetworks.EXTRA_PAUSE, true)
+    )
+  }
 
   fun setService(vpn: VpnService?) {
     service = vpn?.let { WeakReference(it) }

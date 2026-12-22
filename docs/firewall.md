@@ -1,6 +1,6 @@
 # The Firewall on Linux
 
-The `ztnet` package (#27) carries the firewall helper, `ztnet-firewalld` (#32). It enforces per-app rules with one nftables table and never asks a person to touch UFW, firewalld, nftables or iptables. The design and its reasons are [ADR-003](adr/003-firewall-enforcement.md). There are no screens yet; they come with #10, #12 and #17 and use the local API below.
+The `ztnet` package (#27) carries the firewall helper, `ztnet-firewalld` (#32). It enforces per-app rules with one nftables table and never asks a person to touch UFW, firewalld, nftables or iptables. The design and its reasons are [ADR-003](adr/003-firewall-enforcement.md). The desktop app ([desktop.md](desktop.md)) has the screens and uses the local API below.
 
 ## Rules
 
@@ -17,6 +17,7 @@ Each app has one of three modes. An app without a rule is allowed.
 | Command | Does |
 | --- | --- |
 | `ztnet firewall status` | Whether the table is loaded, how many apps have rules, and a change waiting for confirmation |
+| `ztnet firewall on`, `ztnet firewall off` | Turns the whole firewall on or off; off keeps the rules and blocks nothing, also after a restart |
 | `ztnet firewall list` | The rule document |
 | `ztnet firewall reset <app>` | Removes the app's rule |
 | `ztnet firewall set <file\|->` | Replaces all rules with a rule document |
@@ -71,7 +72,7 @@ Activity comes from the log group and from packets the helper drops itself: time
 ## Failure and Boot
 
 - **Fail closed.** The table has no `owner` flag, so it stays in the kernel when the helper exits. Known apps keep their verdicts; a new app's packets wait in queue 0, which has no `bypass`, and are dropped until the helper is back; domain entries age out, so a limited app loses sites rather than gaining them. DNS keeps working (queue 1 has `bypass`). systemd restarts the helper after a second.
-- **No rules, no queue.** With an empty rule document the table is empty, so a helper that is down changes nothing.
+- **No rules, no queue.** With an empty rule document, or with the firewall off, the table is empty, so a helper that is down changes nothing.
 - **Boot.** `ztnet-firewalld.service` runs before `network-pre.target`, so the saved rules are in place before any interface comes up. A rule document that fails validation stops the helper with the reason; the table already in the kernel stays.
 - **Requirements.** The unified cgroup v2 hierarchy at `/sys/fs/cgroup` and kernel 5.13 or later. The helper refuses to start, and says why, on anything else.
 - **Uninstall.** Removing the package stops the helper and deletes `table inet ztnet`. Purging also deletes the rule document and Activity. The `ztnet` group stays, as Debian leaves system groups in place.
@@ -84,7 +85,8 @@ One JSON request per line on the socket, one JSON response per line: `{"ok":true
 
 | Request | Result |
 | --- | --- |
-| `{"op":"status"}` | `{"enforcing":true,"apps":2,"cgroups":14,"pending":42}`; `pending` only while a remote change waits |
+| `{"op":"status"}` | `{"on":true,"enforcing":true,"apps":2,"cgroups":14,"pending":42}`; `pending` only while a remote change waits |
+| `{"op":"switch","on":false}` | `{"pending":60}` for a remote caller, `{}` otherwise; turns the firewall on or off |
 | `{"op":"rules"}` | The rule document |
 | `{"op":"replace","rules":{...}}` | `{"pending":60}` for a remote caller, `{}` otherwise |
 | `{"op":"put","rule":{...}}` | The same; adds or replaces one app's rule |

@@ -2,17 +2,19 @@
 # Smoke test of the Android firewall (#33) on a running emulator or a phone with adb: installs the
 # APK, grants VPN consent, sets rules through the adb control path, starts the VPN in
 # firewall-only mode without a tailnet, and checks that traffic passes the filter and the
-# forwarder and that rules survive the app being killed. Then backup and restore (#52): what a
-# backup holds comes back after the app was uninstalled, and a refused file changes nothing.
+# forwarder and that rules survive the app being killed. Then the member's screens (#9, #10): from
+# Join to a rule changed by hand. Then backup and restore (#52): what a backup holds comes back
+# after the app was uninstalled, and a refused file changes nothing.
 #
-#   scripts/test-android-firewall.sh <apk>
+#   scripts/test-android-firewall.sh <apk> [screenshot folder]
 #
 # The rule decisions themselves (blocked and limited apps, Wi-Fi and mobile data, Skip Exit Node)
 # are covered by `go test ./libtailscale/firewall` in android/, which runs the filter and the
 # forwarder end to end with stand-in apps.
 set -euo pipefail
 
-apk=${1:?usage: $0 <apk>}
+apk=${1:?usage: $0 <apk> [screenshot folder]}
+screens=${2:-$(mktemp -d)}
 pkg=io.github.host39.ztnet
 [[ -n ${ANDROID_HOME:-} ]] && export PATH="$ANDROID_HOME/platform-tools:$PATH"
 
@@ -23,7 +25,8 @@ fail() {
   if [[ -n $pid ]]; then
     adb logcat -d --pid="$pid" 2> /dev/null | grep -iE 'firewall|updateTUN|vpn|panic|error' | tail -80 >&2 || true
   fi
-  adb logcat -d 2> /dev/null | grep -iE 'firewall|ztnet' | tail -40 >&2 || true
+  adb logcat -d 2> /dev/null | grep -iE 'firewall|ztnet|AndroidRuntime' | tail -60 >&2 || true
+  screenshot failed
   exit 1
 }
 
@@ -39,6 +42,52 @@ call() {
     *"result="*) out=${out#*result=}; printf '%s\n' "${out%\}]}" ;;
     *) printf '%s\n' "$out" >&2; return 1 ;;
   esac
+}
+
+screenshot() { adb exec-out screencap -p > "$screens/$1.png" || true; }
+
+# dump_screen: the screen's elements as XML. A file, because exec-out has no terminal for /dev/tty.
+dump_screen() {
+  adb shell "rm -f /data/local/tmp/ui.xml; uiautomator dump /data/local/tmp/ui.xml >&2" &&
+    adb exec-out cat /data/local/tmp/ui.xml
+}
+
+# find_text <text>: the centre of the first thing on the screen that shows or is named exactly it.
+find_text() {
+  local dump
+  dump=$(dump_screen 2> /dev/null) || return 1
+  python3 -c '
+import re, sys
+import xml.etree.ElementTree as ET
+text, dump = sys.argv[1], sys.stdin.read()
+end = dump.rfind("</hierarchy>")
+if end < 0:
+    sys.exit(1)
+for node in ET.fromstring(dump[dump.index("<hierarchy"):end + 12]).iter("node"):
+    if text in (node.get("text"), node.get("content-desc")):
+        left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
+        print((left + right) // 2, (top + bottom) // 2)
+        sys.exit()
+sys.exit(1)
+' "$1" <<< "$dump"
+}
+
+# tap <text>: waits for it and taps it. shows <text>: only waits.
+shows() {
+  for _ in $(seq 15); do
+    at=$(find_text "$1") && return
+    sleep 1
+  done
+  echo "On the screen:" >&2
+  dump_screen | grep -oE '(package|text|content-desc)="[^"]+"' | uniq >&2 || true
+  adb shell "dumpsys window | grep -E 'mCurrentFocus|mDreamingLockscreen'; dumpsys power | grep mWakefulness=" >&2 || true
+  adb logcat -d --pid="$(adb shell pidof "$pkg" | tr -d '\r')" | grep -v gojni | tail -60 >&2 || true
+  fail "the screen does not show \"$1\""
+}
+tap() {
+  shows "$1"
+  # shellcheck disable=SC2086 # two coordinates
+  adb shell input tap $at
 }
 
 field() { jq -r "$1" <<< "$2"; }
@@ -137,6 +186,53 @@ done
 [[ $(field .mode "$status") == firewall-only ]] || fail "the VPN did not start again with the saved rules: $status"
 call stop-vpn > /dev/null
 echo "ok: the firewall starts again from the saved rules"
+
+adb shell "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; svc power stayon true"
+adb shell am start -W -n "$pkg/com.tailscale.ipn.MainActivity" > /dev/null
+shows "Join A Network"
+screenshot join
+tap "Use Only The Firewall"
+shows "Add Rule"
+screenshot firewall
+tap "org.example.limited"
+shows "Limit To Destinations"
+screenshot rule
+tap "Mobile Data"
+changed=$(jq -c '.apps[1] |= del(.networks)' <<< "$rules")
+for _ in $(seq 10); do
+  saved=$(call rules) || true
+  [[ $(jq -c . <<< "$saved") == "$changed" ]] && break
+  sleep 1
+done
+[[ $(jq -c . <<< "$saved") == "$changed" ]] || fail "the Mobile Data switch did not change the rule: $saved"
+for _ in $(seq 30); do
+  status=$(call status) || true
+  [[ $(field .mode "$status" 2> /dev/null) == firewall-only ]] && break
+  sleep 1
+done
+[[ $(field .mode "$status") == firewall-only ]] || fail "a rule from the screen did not start the firewall: $status"
+adb shell input keyevent KEYCODE_BACK
+tap "Network"
+shows "Join A Network"
+[[ $(field .on "$(call status)") == false ]] || fail "Network Only left the firewall on"
+adb shell input keyevent KEYCODE_BACK
+tap "Both"
+shows "Join A Network"
+adb shell input keyevent KEYCODE_BACK
+for _ in $(seq 10); do
+  [[ $(field .on "$(call status)") == true ]] && break
+  sleep 1
+done
+tap "Home"
+shows "Not Joined"
+screenshot home
+tap "Account Menu"
+tap "Settings"
+shows "Appearance"
+screenshot settings
+call stop-vpn > /dev/null
+call set-rules "$rules" > /dev/null || fail "set-rules after the screens"
+echo "ok: the screens show and change the rules and start the firewall"
 
 list='{"enabled":false,"home":"exit","networks":[{"name":"Home","ssid":"Example Wi-Fi","check":"192.168.1.1:443","pin":"sha256//47DEQpj8HBSa+/TImW+5JCeuQeRkm5NMpJWZG3hSuFU="}]}'
 call set-trusted "$list" > /dev/null || fail "set-trusted"

@@ -6,6 +6,7 @@ package com.tailscale.ipn.ui.model
 import android.net.Uri
 import com.tailscale.ipn.util.InlineShare
 import java.util.UUID
+import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 
@@ -73,7 +74,8 @@ class Ipn {
       var ExitNodeAllowLANAccess: Boolean = false,
       var Config: Persist.Persist? = null,
       var ForceDaemon: Boolean = false,
-      var HostName: String = "",
+      // ZTNET: Go names it Hostname; without this, start(UpdatePrefs) drops the device name.
+      @SerialName("Hostname") var HostName: String = "",
       var AutoUpdate: AutoUpdatePrefs? = AutoUpdatePrefs(true, true),
       var InternalExitNodePrior: String? = null,
   ) {

@@ -38,7 +38,7 @@ ZTNET clients keep the local network reachable while an exit node carries intern
 
 | Client | Default | Turn it off |
 | --- | --- | --- |
-| Android | Set at each sign-in; an automation intent that selects an exit keeps it on unless it passes `allowLanAccess=false` | The "Allow LAN access" switch in the exit node picker, until the next sign-in |
+| Android | Set at each sign-in; an automation intent that selects an exit keeps it on unless it passes `allowLanAccess=false` | Local Network Access on Home or in Settings, until the next sign-in |
 | Linux | `ztnet setup` runs `tailscale set --exit-node-allow-lan-access=true` | `tailscale set --exit-node-allow-lan-access=false` |
 | OpenWrt router | Not applicable: the router binary has no exit node support ([ADR-005](adr/005-openwrt-router-component.md)) | |
 
@@ -48,4 +48,4 @@ Both stay off. The reference policy has no `ssh` section, so Tailscale SSH accep
 
 ## Test
 
-`sudo scripts/test-policy.sh <tailscaled> <tailscale> <headscale>` runs the reference policy on a local Headscale with five real devices (admin, member, restricted member, a tagged lab service and a tagged exit) in network namespaces. It checks that Headscale accepts the policy and its tests pass, every allowed and denied path, that only admins and members may use the exit, that an untagged device's exit offer stays unapproved, and that a member using the exit reaches the internet through it and its home LAN directly, losing the LAN once LAN access is off. CI runs it on every pull request ([docs/dev.md](dev.md)).
+`sudo scripts/test-policy.sh <tailscaled> <tailscale> <headscale> <ztnet-firewalld>` runs the reference policy on a local Headscale with five real devices (admin, member, restricted member, a tagged lab service and a tagged exit) in network namespaces. It checks that Headscale accepts the policy and its tests pass, every allowed and denied path, that only admins and members may use the exit, that an untagged device's exit offer stays unapproved, and that a member using the exit reaches the internet through it and its home LAN directly, losing the LAN once LAN access is off. It also joins one more device through the desktop app's connection ([docs/desktop.md](desktop.md)). CI runs it on every pull request ([docs/dev.md](dev.md)).

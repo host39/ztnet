@@ -3,5 +3,5 @@
 // requirements are the owner's words, kept verbatim.
 {
   "globs": ["**/*.md"],
-  "ignores": ["android/**", "docs/product/idea.md", "docs/product/requirements.md"]
+  "ignores": ["android/**", "**/node_modules/**", "docs/product/idea.md", "docs/product/requirements.md"]
 }

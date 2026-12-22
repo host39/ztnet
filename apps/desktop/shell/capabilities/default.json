@@ -1,0 +1,6 @@
+{
+  "identifier": "default",
+  "description": "The window hears the state and calls the app's own commands. No plugin command, file or network access from the page.",
+  "windows": ["main"],
+  "permissions": ["core:event:allow-listen", "core:event:allow-unlisten", "core:app:allow-version"]
+}

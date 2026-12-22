@@ -1,6 +1,6 @@
 #!/bin/sh
 # Creates the ztnet group (the firewall helper's control socket) with the installing user in it,
-# and starts the firewall helper.
+# and starts the firewall helper and the socket of the desktop app.
 set -e
 
 if [ "$1" = configure ]; then
@@ -12,5 +12,7 @@ if [ "$1" = configure ]; then
     systemctl daemon-reload
     systemctl enable ztnet-firewalld.service
     systemctl restart ztnet-firewalld.service
+    systemctl enable ztnet-desktop.socket
+    systemctl restart ztnet-desktop.socket
   fi
 fi

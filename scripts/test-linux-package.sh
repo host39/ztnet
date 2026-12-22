@@ -100,7 +100,11 @@ grep -q "Pause On Trusted Networks: on" <<< "$(ztnet trusted)" || die "ztnet tru
 check "the trusted network hook is installed and runs"
 
 getent group ztnet >/dev/null || die "the ztnet group was not created"
-[[ -f /usr/lib/systemd/system/ztnet-firewalld.service ]] || die "the firewall unit is missing"
+for unit in ztnet-firewalld.service ztnet-desktop.socket ztnet-desktop@.service; do
+  [[ -f /usr/lib/systemd/system/$unit ]] || die "$unit is missing"
+done
+grep -q "cannot reach tailscaled" <<< "$(/usr/libexec/ztnet/ztnet-firewalld desktop <<< '{"op":"state"}')" ||
+  die "the desktop app's connection does not answer"
 grep -q "Only These Sites" <<< "$(ztnet firewall help)" || die "ztnet firewall does not reach the helper"
 if ztnet firewall daemon 2>error; then
   die "ztnet firewall started the daemon"

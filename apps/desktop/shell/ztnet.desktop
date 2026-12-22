@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=ZTNET
+Comment={{comment}}
+Exec={{exec}}
+Icon={{icon}}
+Categories=Network;
+Keywords=vpn;firewall;tailscale;exit node;
+StartupWMClass=ztnet-desktop
+Terminal=false

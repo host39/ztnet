@@ -7,7 +7,6 @@ use std::collections::HashSet;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, IsTerminal, Read, Write};
 use std::os::unix::fs::{OpenOptionsExt, fchown};
-use std::os::unix::net::UnixStream;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -16,6 +15,7 @@ use serde_json::{Value, json};
 
 use crate::control::{self, Changed, Request};
 use crate::rules::{AppRule, Mode, Rules};
+use crate::tailscaled::local_api;
 use crate::{complain, say, socket, timestamp};
 
 const FORMAT: &str = "ztnet-backup";
@@ -51,22 +51,22 @@ struct Backup {
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Trusted {
-    enabled: bool,
-    home: Home,
-    networks: Vec<TrustedNetwork>,
+pub struct Trusted {
+    pub enabled: bool,
+    pub home: Home,
+    pub networks: Vec<TrustedNetwork>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
-enum Home {
+pub enum Home {
     Pause,
     Exit,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct TrustedNetwork {
+pub struct TrustedNetwork {
     name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     ssid: String,
@@ -195,22 +195,22 @@ impl Network {
 }
 
 /// The trusted network files of the `ztnet` command (`apps/linux/ztnet`).
-struct TrustedFiles {
+pub struct TrustedFiles {
     directory: PathBuf,
 }
 
 impl TrustedFiles {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let directory = std::env::var_os("ZTNET_STATE_DIR")
             .map_or_else(|| PathBuf::from("/var/lib/ztnet"), PathBuf::from);
         Self { directory }
     }
 
-    fn path(&self, name: &str) -> PathBuf {
+    pub fn path(&self, name: &str) -> PathBuf {
         self.directory.join(name)
     }
 
-    fn read(&self) -> Result<Trusted, String> {
+    pub fn read(&self) -> Result<Trusted, String> {
         let list = read_or_empty(&self.path("trusted-networks"))?;
         let networks = list
             .lines()
@@ -260,7 +260,7 @@ impl TrustedFiles {
     }
 }
 
-fn read_or_empty(path: &Path) -> Result<String, String> {
+pub fn read_or_empty(path: &Path) -> Result<String, String> {
     match fs::read_to_string(path) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
         other => other.map_err(|error| format!("{}: {error}", path.display())),
@@ -400,32 +400,6 @@ fn device_name(peer: &Value) -> String {
     name.trim_end_matches('.').into()
 }
 
-/// One request to tailscaled's local API. HTTP/1.0, so the answer ends with the connection.
-fn local_api(method: &str, endpoint: &str, body: Option<&Value>) -> Result<Value, String> {
-    let path = std::env::var_os("ZTNET_TAILSCALED_SOCKET").map_or_else(
-        || PathBuf::from("/var/run/tailscale/tailscaled.sock"),
-        PathBuf::from,
-    );
-    let unreachable = |error: io::Error| format!("cannot reach tailscaled: {error}");
-    let mut stream = UnixStream::connect(path).map_err(unreachable)?;
-    let body = body.map(Value::to_string).unwrap_or_default();
-    write!(
-        stream,
-        "{method} /localapi/v0/{endpoint} HTTP/1.0\r\nHost: local-tailscaled.sock\r\nContent-Length: {}\r\n\r\n{body}",
-        body.len()
-    )
-    .map_err(unreachable)?;
-    let mut answer = String::new();
-    stream.read_to_string(&mut answer).map_err(unreachable)?;
-    let (head, body) = answer
-        .split_once("\r\n\r\n")
-        .ok_or("tailscaled closed the connection")?;
-    if head.split(' ').nth(1) != Some("200") {
-        return Err(format!("tailscaled refused: {}", body.trim()));
-    }
-    serde_json::from_str(body).map_err(|error| format!("tailscaled answered no JSON: {error}"))
-}
-
 fn lock() -> Result<File, String> {
     File::create(LOCK)
         .and_then(|file| file.lock().map(|()| file))
@@ -477,12 +451,15 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
     }
 }
 
+/// This device's configuration as the text of a backup file.
+pub fn document() -> Result<String, String> {
+    let _lock = lock()?;
+    let backup = current(&TrustedFiles::new(), &Tailscaled::read()?)?;
+    serde_json::to_string_pretty(&backup).map_err(|error| error.to_string())
+}
+
 fn save(target: &str) -> Result<(), String> {
-    let backup = {
-        let _lock = lock()?;
-        current(&TrustedFiles::new(), &Tailscaled::read()?)?
-    };
-    let text = serde_json::to_string_pretty(&backup).map_err(|error| error.to_string())?;
+    let text = document()?;
     if target == "-" {
         say(&text);
         return Ok(());
@@ -524,64 +501,96 @@ fn read_source(source: &str) -> Result<String, String> {
         .map_err(|error| format!("{source}: {error}"))
 }
 
-fn restore(source: &str, yes: bool) -> Result<(), String> {
-    let wanted = parse(&read_source(source)?)
-        .map_err(|error| format!("{source} cannot be restored: {error}"))?;
-    let files = TrustedFiles::new();
-    let tailscaled = Tailscaled::read()?;
-    let now = current(&files, &tailscaled)?;
-    let home = |backup: &Backup| backup.trusted.home;
-    let exit_changes =
-        home(&now) == Home::Exit && wanted.network.exit_node != now.network.exit_node;
-    if files.paused()? && (home(&wanted) != home(&now) || exit_changes) {
-        return Err("the backup changes what is paused right now; restore it after leaving the trusted network, or after Connect Anyway".into());
-    }
-    let (change, skipped) = tailscaled.change(&wanted.network, &now.network);
+/// What restoring a backup changes on this device, checked but not done yet.
+pub struct Plan {
+    wanted: Backup,
+    now: Backup,
+    settings: Value,
+    /// One line for each difference, now and in the backup.
+    pub changes: Vec<String>,
+    /// What this device or network cannot take.
+    pub skipped: Vec<String>,
+}
 
-    let changes = differences(&now, &wanted);
-    for skip in &skipped {
+impl Plan {
+    pub fn new(text: &str) -> Result<Self, String> {
+        let wanted = parse(text).map_err(|error| format!("it cannot be restored: {error}"))?;
+        let files = TrustedFiles::new();
+        let tailscaled = Tailscaled::read()?;
+        let now = current(&files, &tailscaled)?;
+        let home = |backup: &Backup| backup.trusted.home;
+        let exit_changes =
+            home(&now) == Home::Exit && wanted.network.exit_node != now.network.exit_node;
+        if files.paused()? && (home(&wanted) != home(&now) || exit_changes) {
+            return Err("the backup changes what is paused right now; restore it after leaving the trusted network, or after Connect Anyway".into());
+        }
+        let (settings, skipped) = tailscaled.change(&wanted.network, &now.network);
+        Ok(Self {
+            changes: differences(&now, &wanted),
+            wanted,
+            now,
+            settings,
+            skipped,
+        })
+    }
+
+    pub fn created(&self) -> &str {
+        &self.wanted.created
+    }
+
+    /// Returns the seconds left to confirm the firewall rules, from a remote session.
+    pub fn apply(&self) -> Result<Option<u64>, String> {
+        let (wanted, now) = (&self.wanted, &self.now);
+        let files = TrustedFiles::new();
+        let _lock = lock()?;
+        let mut latest = current(&files, &Tailscaled::read()?)?;
+        latest.created.clone_from(&now.created);
+        if latest != *now {
+            return Err(
+                "the configuration changed in the meantime; nothing was restored, try again".into(),
+            );
+        }
+        let pending = if wanted.firewall == now.firewall {
+            None
+        } else {
+            replace_firewall(&wanted.firewall)?
+        };
+        // tailscaled takes its settings as one change, so it comes last and needs no undo.
+        if let Err(error) = files
+            .write(&wanted.trusted)
+            .and_then(|()| local_api("PATCH", "prefs", Some(&self.settings)))
+        {
+            let undone = files
+                .write(&now.trusted)
+                .and_then(|()| replace_firewall(&now.firewall).map(|_| ()));
+            return Err(match undone {
+                Ok(()) => format!("{error}; the previous configuration is back"),
+                Err(undo) => {
+                    format!("{error}; bringing the previous configuration back failed too: {undo}")
+                }
+            });
+        }
+        Ok(pending)
+    }
+}
+
+fn restore(source: &str, yes: bool) -> Result<(), String> {
+    let plan = Plan::new(&read_source(source)?).map_err(|error| format!("{source}: {error}"))?;
+    for skip in &plan.skipped {
         say(&format!("Skipped: {skip}"));
     }
-    if changes.is_empty() {
+    if plan.changes.is_empty() {
         say("This device already matches the backup.");
         return Ok(());
     }
-    say(&format!("From the backup of {}:", wanted.created));
-    for line in &changes {
+    say(&format!("From the backup of {}:", plan.created()));
+    for line in &plan.changes {
         say(&format!("  {line}"));
     }
     if !yes && !confirmed(source)? {
         return Err("nothing was changed".into());
     }
-
-    let _lock = lock()?;
-    let mut latest = current(&files, &Tailscaled::read()?)?;
-    latest.created.clone_from(&now.created);
-    if latest != now {
-        return Err(
-            "the configuration changed in the meantime; nothing was restored, try again".into(),
-        );
-    }
-    let pending = if wanted.firewall == now.firewall {
-        None
-    } else {
-        replace_firewall(&wanted.firewall)?
-    };
-    // tailscaled takes its settings as one change, so it comes last and needs no undo.
-    if let Err(error) = files
-        .write(&wanted.trusted)
-        .and_then(|()| local_api("PATCH", "prefs", Some(&change)))
-    {
-        let undone = files
-            .write(&now.trusted)
-            .and_then(|()| replace_firewall(&now.firewall).map(|_| ()));
-        return Err(match undone {
-            Ok(()) => format!("{error}; the previous configuration is back"),
-            Err(undo) => {
-                format!("{error}; bringing the previous configuration back failed too: {undo}")
-            }
-        });
-    }
+    let pending = plan.apply()?;
     say("Restored.");
     if let Some(seconds) = pending {
         say(&format!(

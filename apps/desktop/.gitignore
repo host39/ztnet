@@ -1,0 +1,4 @@
+node_modules/
+dist/
+shell/target/
+shell/gen/

@@ -88,6 +88,7 @@ type Firewall struct {
 	activity *Activity
 
 	mu       sync.Mutex
+	off      bool
 	rules    Rules
 	policy   *Policy
 	routes   Routes
@@ -112,6 +113,9 @@ type appInfo struct {
 
 const rulesFile = "firewall.json"
 const activityFile = "firewall-activity.json"
+
+// offFile exists while the member keeps the firewall off.
+const offFile = "firewall-off"
 
 // New loads the rules and Activity saved in dir. protect marks a socket so
 // it bypasses the VPN (VpnService.protect).
@@ -141,6 +145,11 @@ func New(dir string, host Host, protect func(fd int) bool, logf func(string, ...
 			return nil, fmt.Errorf("saved rules: %w", err)
 		}
 		f.rules, f.policy = rules, policy
+	}
+	if _, err := os.Stat(filepath.Join(dir, offFile)); err == nil {
+		f.off = true
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return nil, err
 	}
 	go f.saveLoop()
 	return f, nil
@@ -174,11 +183,38 @@ func (f *Firewall) saveLoop() {
 	}
 }
 
-// Enabled reports whether the firewall is on: some app has a rule.
+// Enabled reports whether the firewall has something to enforce: the member
+// did not turn it off and some app has a rule.
 func (f *Firewall) Enabled() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return len(f.policy.Apps) > 0
+	return f.enabledLocked()
+}
+
+func (f *Firewall) enabledLocked() bool {
+	return !f.off && len(f.policy.Apps) > 0
+}
+
+// SetOn saves the member's switch. Off keeps the rules and enforces none.
+func (f *Firewall) SetOn(on bool) error {
+	path := filepath.Join(f.dir, offFile)
+	if on {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	} else {
+		if err := os.MkdirAll(f.dir, 0o700); err != nil {
+			return err
+		}
+		if err := writeFile(path, nil); err != nil {
+			return err
+		}
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.off = !on
+	f.resetLocked()
+	return nil
 }
 
 // Rules returns the rule document.
@@ -486,6 +522,8 @@ func containsAddr(addrs []netip.Addr, addr netip.Addr) bool {
 
 // Status is what the screens and the control path show.
 type Status struct {
+	// On is the member's switch, Enabled whether there is something to enforce.
+	On        bool `json:"on"`
 	Enabled   bool `json:"enabled"`
 	Apps      int  `json:"apps"`
 	Flows     int  `json:"flows"`
@@ -498,7 +536,8 @@ func (f *Firewall) Status() Status {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return Status{
-		Enabled:   len(f.policy.Apps) > 0,
+		On:        !f.off,
+		Enabled:   f.enabledLocked(),
 		Apps:      len(f.policy.Apps),
 		Flows:     len(f.flows),
 		Connected: f.routes.Connected,

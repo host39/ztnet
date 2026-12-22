@@ -405,3 +405,37 @@ func TestRulesPersist(t *testing.T) {
 		t.Errorf("activity after a restart: %+v", again.Activity())
 	}
 }
+
+func TestTurnedOff(t *testing.T) {
+	dir := t.TempDir()
+	load := func() *Firewall {
+		f, err := New(dir, &fakeHost{}, nil, t.Logf)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(f.Close)
+		return f
+	}
+	f := load()
+	if s := f.Status(); !s.On || s.Enabled {
+		t.Fatalf("without rules: %+v", s)
+	}
+	if err := f.SetRules([]byte(`{"apps":[{"app":"org.example.app","mode":"block"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.SetOn(false); err != nil {
+		t.Fatal(err)
+	}
+	f = load()
+	if s := f.Status(); s.On || s.Enabled || s.Apps != 1 {
+		t.Fatalf("off, after a restart: %+v", s)
+	}
+	for range 2 {
+		if err := f.SetOn(true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if s := load().Status(); !s.On || !s.Enabled {
+		t.Fatalf("on again, after a restart: %+v", s)
+	}
+}

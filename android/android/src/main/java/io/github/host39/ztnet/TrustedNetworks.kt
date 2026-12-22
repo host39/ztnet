@@ -33,6 +33,8 @@ import com.tailscale.ipn.ui.localapi.Client
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.notifier.Notifier
 import com.tailscale.ipn.util.TSLog
+import io.github.host39.ztnet.ui.Change
+import io.github.host39.ztnet.ui.Trusted
 import java.io.File
 import java.net.InetSocketAddress
 import java.security.MessageDigest
@@ -43,6 +45,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509TrustManager
+import kotlinx.serialization.json.Json
 import libtailscale.Libtailscale
 import org.json.JSONObject
 
@@ -64,6 +67,7 @@ object TrustedNetworks {
   /** Marks the stop intent this object sends, so IPNService does not count it as the member's. */
   const val EXTRA_PAUSE = "io.github.host39.ztnet.TRUSTED_PAUSE"
 
+  private val json = Json { ignoreUnknownKeys = true }
   private val executor = Executors.newSingleThreadExecutor()
   private val pending = AtomicBoolean(false)
 
@@ -94,6 +98,12 @@ object TrustedNetworks {
     executor.execute {
       try {
         Libtailscale.trustedMember(dir(app), Host(app), on)
+        val anyway = if (on) status(app).anyway else ""
+        when {
+          !on -> ConnectionLog.add(app, Change.OFF)
+          anyway.isNotEmpty() -> ConnectionLog.add(app, Change.ANYWAY, anyway)
+          else -> ConnectionLog.add(app, Change.ON)
+        }
       } catch (e: Exception) {
         TSLog.e(TAG, "Recording the connect switch failed: $e")
       }
@@ -108,12 +118,25 @@ object TrustedNetworks {
       val tunnel =
           Notifier.state.value == Ipn.State.Running || Notifier.state.value == Ipn.State.Starting
       val exit = Notifier.prefs.value?.activeExitNodeID != null
+      val left = status(app).paused
       when (Libtailscale.trustedEvaluate(dir(app), Host(app), tunnel, exit)) {
-        "down" -> pause(app)
-        "up" -> resume(app)
+        "down" -> {
+          ConnectionLog.add(app, Change.PAUSED, status(app).paused)
+          pause(app)
+        }
+        "up" -> {
+          ConnectionLog.add(app, Change.RESUMED, left)
+          resume(app)
+        }
         // Upstream remembers the exit node it turns off and turns that one on again.
-        "exit-off" -> Client(ipn.applicationScope).setUseExitNode(false) {}
-        "exit-on" -> Client(ipn.applicationScope).setUseExitNode(true) {}
+        "exit-off" -> {
+          ConnectionLog.add(app, Change.EXIT_OFF, status(app).paused)
+          Client(ipn.applicationScope).setUseExitNode(false) {}
+        }
+        "exit-on" -> {
+          ConnectionLog.add(app, Change.EXIT_ON, left)
+          Client(ipn.applicationScope).setUseExitNode(true) {}
+        }
       }
     } catch (e: Exception) {
       TSLog.e(TAG, "Trusted network check failed: $e")
@@ -126,6 +149,10 @@ object TrustedNetworks {
     val app = context.applicationContext
     executor.execute { evaluate(app) }
   }
+
+  /** The saved networks and what is paused now. */
+  fun status(context: Context): Trusted =
+      json.decodeFromString(Libtailscale.trustedStatus(dir(context)))
 
   /** The current network's Wi-Fi name and default router check, as JSON. */
   fun here(context: Context): String = Host(context.applicationContext).here()

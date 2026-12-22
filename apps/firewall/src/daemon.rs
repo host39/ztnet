@@ -54,12 +54,15 @@ impl Default for Options {
 
 struct Pending {
     previous: Rules,
+    previous_on: bool,
     deadline: Instant,
 }
 
 struct State {
     options: Options,
     rules: Rules,
+    /// Off keeps the rules but enforces none.
+    on: bool,
     policy: Policy,
     pending: Option<Pending>,
     cgroups: HashMap<String, Cgroup>,
@@ -105,7 +108,36 @@ fn write_rules(path: &Path, rules: &Rules) -> Result<(), String> {
         .map_err(|error| format!("cannot save {}: {error}", path.display()))
 }
 
+/// A setting that is off while its file exists, so a new device enforces its rules.
+fn off_file(options: &Options) -> PathBuf {
+    options.state.join("firewall-off")
+}
+
+fn enforced(rules: &Rules, on: bool) -> Result<Policy, String> {
+    let policy = rules.validate().map_err(|error| error.to_string())?;
+    if on {
+        return Ok(policy);
+    }
+    Rules::default()
+        .validate()
+        .map_err(|error| error.to_string())
+}
+
 impl State {
+    fn save(&self) -> Result<(), String> {
+        write_rules(&self.options.rules, &self.rules)?;
+        let path = off_file(&self.options);
+        let result = if self.on {
+            match fs::remove_file(&path) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+                other => other,
+            }
+        } else {
+            fs::write(&path, "")
+        };
+        result.map_err(|error| format!("cannot save {}: {error}", path.display()))
+    }
+
     fn resolved(&self, now: Instant) -> Vec<Resolved> {
         self.resolved
             .iter()
@@ -148,33 +180,35 @@ impl State {
             .map_err(|error| format!("nftables refused the rules: {error}"))
     }
 
-    fn apply(&mut self, rules: Rules) -> Result<(), String> {
-        let policy = rules.validate().map_err(|error| error.to_string())?;
+    fn apply(&mut self, rules: Rules, on: bool) -> Result<(), String> {
+        let policy = enforced(&rules, on)?;
         let previous = std::mem::replace(&mut self.policy, policy);
         if let Err(error) = self.load() {
             self.policy = previous;
             return Err(error);
         }
         self.rules = rules;
+        self.on = on;
         Ok(())
     }
 
     /// Applies a change. One made at the device is saved at once; one from a remote session is
     /// undone after the confirmation window unless confirmed.
-    fn change(&mut self, rules: Rules, local: bool) -> Result<Changed, String> {
-        let previous = self.rules.clone();
-        self.apply(rules)?;
+    fn change(&mut self, rules: Rules, on: bool, local: bool) -> Result<Changed, String> {
+        let previous = (self.rules.clone(), self.on);
+        self.apply(rules, on)?;
         if local {
             self.pending = None;
-            write_rules(&self.options.rules, &self.rules)?;
+            self.save()?;
             return Ok(Changed { pending: None });
         }
-        let previous = self
+        let (previous, previous_on) = self
             .pending
             .take()
-            .map_or(previous, |pending| pending.previous);
+            .map_or(previous, |pending| (pending.previous, pending.previous_on));
         self.pending = Some(Pending {
             previous,
+            previous_on,
             deadline: Instant::now() + self.options.confirm,
         });
         tracing::info!(
@@ -190,7 +224,7 @@ impl State {
         if self.pending.take().is_none() {
             return Err("there is no change waiting for confirmation".into());
         }
-        write_rules(&self.options.rules, &self.rules)
+        self.save()
     }
 
     fn expire(&mut self) {
@@ -202,7 +236,7 @@ impl State {
             let Some(pending) = self.pending.take() else {
                 return;
             };
-            match self.apply(pending.previous) {
+            match self.apply(pending.previous, pending.previous_on) {
                 Ok(()) => tracing::warn!("firewall.change.rolled_back"),
                 Err(error) => tracing::error!(%error, "firewall.change.rollback_failed"),
             }
@@ -210,14 +244,15 @@ impl State {
     }
 
     fn handle(&mut self, request: Request, local: bool) -> Response {
-        let changed = |state: &mut Self, rules| match state.change(rules, local) {
+        let changed = |state: &mut Self, rules, on| match state.change(rules, on, local) {
             Ok(changed) => Response::success(changed),
             Err(error) => Response::failure(error),
         };
         match request {
             Request::Status => Response::success(Status {
+                on: self.on,
                 enforcing: system::table_loaded(),
-                apps: self.policy.apps.len(),
+                apps: self.rules.apps.len(),
                 cgroups: self.cgroups.len(),
                 pending: self.pending.as_ref().map(|pending| {
                     pending
@@ -227,7 +262,8 @@ impl State {
                 }),
             }),
             Request::Rules => Response::success(&self.rules),
-            Request::Replace { rules } => changed(self, rules),
+            Request::Replace { rules } => changed(self, rules, self.on),
+            Request::Switch { on } => changed(self, self.rules.clone(), on),
             Request::Put { rule } => {
                 let mut rules = self.rules.clone();
                 match rules
@@ -238,7 +274,7 @@ impl State {
                     Some(existing) => *existing = rule,
                     None => rules.apps.push(rule),
                 }
-                changed(self, rules)
+                changed(self, rules, self.on)
             }
             Request::Remove { app } => {
                 let mut rules = self.rules.clone();
@@ -247,7 +283,7 @@ impl State {
                 if rules.apps.len() == before {
                     return Response::failure(format!("{app} has no rule"));
                 }
-                changed(self, rules)
+                changed(self, rules, self.on)
             }
             Request::Confirm => match self.confirm() {
                 Ok(()) => Response::success(Changed { pending: None }),
@@ -356,9 +392,9 @@ impl State {
 pub fn run(options: Options) -> Result<(), String> {
     system::requirements(&options.cgroup_root)?;
     let rules = read_rules(&options.rules)?;
-    let policy = rules
-        .validate()
-        .map_err(|error| format!("{}: {error}", options.rules.display()))?;
+    let on = !off_file(&options).exists();
+    let policy =
+        enforced(&rules, on).map_err(|error| format!("{}: {error}", options.rules.display()))?;
     let group = Group::from_name(&options.group)
         .ok()
         .flatten()
@@ -383,6 +419,7 @@ pub fn run(options: Options) -> Result<(), String> {
     let mut state = State {
         options,
         rules,
+        on,
         policy,
         pending: None,
         cgroups: HashMap::new(),

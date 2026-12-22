@@ -82,6 +82,12 @@ open class IPNService : VpnService(), libtailscale.IPNService {
           Libtailscale.requestVPN(this)
           START_STICKY
         }
+        // ZTNET firewall: the VPN service without a change to WantRunning.
+        ACTION_START_FIREWALL -> {
+          showForegroundNotification()
+          Libtailscale.requestVPN(this)
+          START_STICKY
+        }
         "android.net.VpnService" -> {
           // This means we were started by Android due to Always On VPN.
           // We show a non-foreground notification because we weren't
@@ -100,7 +106,8 @@ open class IPNService : VpnService(), libtailscale.IPNService {
         else -> {
           // This means that we were restarted after the service was killed
           // (potentially due to OOM).
-          if (UninitializedApp.get().isAbleToStartVPN()) {
+          // ZTNET firewall: it also runs without a network to connect to.
+          if (UninitializedApp.get().isAbleToStartVPN() || Firewall.enabled()) {
             showForegroundNotification()
             App.get()
             Libtailscale.requestVPN(this)
@@ -271,6 +278,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
 
   companion object {
     const val ACTION_START_VPN = "com.tailscale.ipn.START_VPN"
+    const val ACTION_START_FIREWALL = "io.github.host39.ztnet.START_FIREWALL"
     const val ACTION_STOP_VPN = "com.tailscale.ipn.STOP_VPN"
     const val ACTION_RESTART_VPN = "com.tailscale.ipn.RESTART_VPN"
     const val ACTION_START_FOREGROUND_ONLY = "com.tailscale.ipn.START_FOREGROUND_ONLY"

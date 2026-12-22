@@ -1,38 +1,21 @@
+<!-- The ZTNET mark (docs/brand), with open nodes so it also works in one colour. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
-  <path
-      android:pathData="M34.5,39.37a4.87,4.88 0,1 0,9.75 0a4.87,4.88 0,1 0,-9.75 0z"
-      android:fillColor="#ffffff"
-      android:fillAlpha="0.4"/>
-  <path
-      android:pathData="M49.13,39.37a4.87,4.88 0,1 0,9.75 0a4.87,4.88 0,1 0,-9.75 0z"
-      android:fillColor="#ffffff"
-      android:fillAlpha="0.4"/>
-  <path
-      android:pathData="M63.75,39.37a4.87,4.88 0,1 0,9.75 0a4.87,4.88 0,1 0,-9.75 0z"
-      android:fillColor="#ffffff"
-      android:fillAlpha="0.4"/>
-  <path
-      android:pathData="M34.5,54a4.87,4.88 0,1 0,9.75 0a4.87,4.88 0,1 0,-9.75 0z"
-      android:fillColor="#ffffff"/>
-  <path
-      android:pathData="M49.13,54a4.87,4.88 0,1 0,9.75 0a4.87,4.88 0,1 0,-9.75 0z"
-      android:fillColor="#ffffff"/>
-  <path
-      android:pathData="M63.75,54a4.87,4.88 0,1 0,9.75 0a4.87,4.88 0,1 0,-9.75 0z"
-      android:fillColor="#ffffff"/>
-  <path
-      android:pathData="M34.5,68.62a4.87,4.88 0,1 0,9.75 0a4.87,4.88 0,1 0,-9.75 0z"
-      android:fillColor="#ffffff"
-      android:fillAlpha="0.4"/>
-  <path
-      android:pathData="M49.13,68.62a4.87,4.88 0,1 0,9.75 0a4.87,4.88 0,1 0,-9.75 0z"
-      android:fillColor="#ffffff"/>
-  <path
-      android:pathData="M63.75,68.62a4.87,4.88 0,1 0,9.75 0a4.87,4.88 0,1 0,-9.75 0z"
-      android:fillColor="#ffffff"
-      android:fillAlpha="0.4"/>
+  <group
+      android:scaleX="0.6"
+      android:scaleY="0.6"
+      android:translateX="15.6"
+      android:translateY="15.6">
+    <path
+        android:pathData="M45,38H83M87.2,43.9L40.8,84.1M45,90H83"
+        android:strokeWidth="10"
+        android:strokeColor="#FFF4E6"/>
+    <path
+        android:pathData="M21,38a13,13 0,1 0,26 0a13,13 0,1 0,-26 0zM29,38a5,5 0,1 0,10 0a5,5 0,1 0,-10 0zM81,38a13,13 0,1 0,26 0a13,13 0,1 0,-26 0zM89,38a5,5 0,1 0,10 0a5,5 0,1 0,-10 0zM21,90a13,13 0,1 0,26 0a13,13 0,1 0,-26 0zM29,90a5,5 0,1 0,10 0a5,5 0,1 0,-10 0zM81,90a13,13 0,1 0,26 0a13,13 0,1 0,-26 0zM89,90a5,5 0,1 0,10 0a5,5 0,1 0,-10 0z"
+        android:fillType="evenOdd"
+        android:fillColor="#FFF4E6"/>
+  </group>
 </vector>

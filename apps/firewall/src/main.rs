@@ -1,6 +1,7 @@
 //! `ztnet-firewalld`: the ZTNET firewall helper for Linux (ADR-003, `docs/firewall.md`). One
 //! binary: `daemon` is the root service, every other command talks to it over the local API
-//! and is what `ztnet firewall` runs. `backup` and `restore` are `ztnet backup` and
+//! and is what `ztnet firewall` runs. `desktop` answers the desktop app for the network
+//! (`docs/desktop.md`). `backup` and `restore` are `ztnet backup` and
 //! `ztnet restore`.
 
 mod activity;
@@ -8,11 +9,13 @@ mod apps;
 mod backup;
 mod control;
 mod daemon;
+mod desktop;
 mod netlink;
 mod packet;
 mod rules;
 mod ruleset;
 mod system;
+mod tailscaled;
 
 use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
@@ -30,6 +33,7 @@ Usage: ztnet firewall <command>
 Per-app firewall rules on this machine. Apps without a rule are allowed.
 
   status                         Whether the rules are enforced, and a change waiting for confirmation
+  on | off                       Enforce the rules, or keep them without enforcing any
   list                           The rules, as the JSON rule document
   allow <app> [--skip-exit]      Allow Everything for the app
   block <app>                    Block Everything for the app
@@ -67,6 +71,9 @@ fn main() -> ExitCode {
             .with_max_level(tracing::Level::INFO)
             .init();
         daemon_options(&arguments[1..]).and_then(daemon::run)
+    } else if command == Some("desktop") {
+        name = "ztnet-firewalld desktop";
+        desktop::run()
     } else if matches!(command, Some("backup" | "restore")) {
         name = "ztnet";
         backup::run(&arguments)
@@ -136,6 +143,8 @@ fn client(arguments: &[String]) -> Result<(), String> {
         }
         ["run", app, "--", command @ ..] if !command.is_empty() => return run_as(app, command),
         ["status"] => Request::Status,
+        ["on"] => Request::Switch { on: true },
+        ["off"] => Request::Switch { on: false },
         ["list"] => Request::Rules,
         ["activity"] => Request::Activity,
         ["confirm"] => Request::Confirm,
@@ -194,10 +203,10 @@ fn read_document(source: &str) -> Result<Rules, String> {
 }
 
 fn show_status(status: Status) {
-    say(if status.enforcing {
-        "Firewall: enforcing"
-    } else {
-        "Firewall: not loaded"
+    say(match (status.on, status.enforcing) {
+        (false, _) => "Firewall: off",
+        (true, true) => "Firewall: enforcing",
+        (true, false) => "Firewall: not loaded",
     });
     say(&format!("Apps with rules: {}", status.apps));
     if let Some(seconds) = status.pending {

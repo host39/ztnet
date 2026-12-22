@@ -7,6 +7,7 @@
 # - other apps and system services are unaffected; blocked attempts reach Activity;
 # - a user outside the ztnet group cannot change rules;
 # - a change from a remote session rolls back unless confirmed, a confirmed one is saved;
+# - turned off, the rules stay saved and nothing is blocked, also after a restart; on again they hold;
 # - with the helper killed, blocks hold, a new app's traffic waits, and DNS keeps working;
 # - a restarted helper loads the saved rules; deleting the table leaves nothing of ZTNET.
 #
@@ -174,6 +175,22 @@ sleep 5
 refused test.other connect 203.0.113.1 8080
 grep -q test.other "$work/rules.json" || die "the confirmed change was not saved"
 check "a confirmed remote change stays and is saved"
+
+"$helper" off > /dev/null
+"$helper" confirm > /dev/null
+allowed test.blocked connect 203.0.113.1 8080
+kill -9 "$daemon"
+wait "$daemon" 2>/dev/null || true
+rm -f "$ZTNET_FIREWALL_SOCKET"
+start_helper
+grep -q "Firewall: off" <<< "$("$helper" status)" || die "the restarted helper turned the firewall on"
+allowed test.blocked connect 203.0.113.1 8080
+"$helper" on > /dev/null
+"$helper" confirm > /dev/null
+refused test.blocked connect 203.0.113.1 8080
+# The restart forgot what names resolved to; the answer to this fetch teaches it again.
+allowed test.limited fetch site.test 8080
+check "turned off nothing is blocked, also after a restart, and on again the saved rules hold"
 
 kill -9 "$daemon"
 wait "$daemon" 2>/dev/null || true
