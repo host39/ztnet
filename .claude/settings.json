@@ -2,12 +2,20 @@
   "$schema": "https://json.schemastore.org/claude-code-settings.json",
   "permissions": {
     "allow": [
+      "Bash(cargo fmt *)",
+      "Bash(cargo clippy *)",
+      "Bash(cargo check *)",
+      "Bash(cargo test *)",
+      "Bash(cargo build *)",
+      "Bash(cargo metadata *)",
+      "Bash(cargo tree *)",
       "Bash(make help)",
-      "Bash(make lint)",
-      "Bash(make lint-markdown)",
-      "Bash(make lint-shell)",
+      "Bash(make test)",
       "Bash(make check)",
       "Bash(shellcheck *)",
+      "Bash(bash scripts/lint-shell.sh)",
+      "Bash(bash scripts/lint-rust-imports.sh)",
+      "Bash(bash scripts/test-ci-scope.sh)",
       "Bash(git status *)",
       "Bash(git diff *)",
       "Bash(git log *)",
@@ -17,7 +25,9 @@
       "Bash(scripts/sync-upstream.sh *)",
       "Bash(scripts/sync-upstream.sh)",
       "Bash(bash scripts/sync-upstream.sh *)",
-      "Bash(bash scripts/sync-upstream.sh)"
+      "Bash(bash scripts/sync-upstream.sh)",
+      "Bash(cargo update *)",
+      "Bash(cargo add *)"
     ]
   }
 }

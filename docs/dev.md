@@ -6,10 +6,11 @@ The root builds two Rust apps, `ztnet-mcp` in `apps/mcp` ([docs/mcp.md](mcp.md))
 
 | Command | Checks | Needs |
 | --- | --- | --- |
-| `make lint-markdown` | markdownlint on the root Markdown and `.claude/` rules (`.markdownlint.json`, paths in `.markdownlint-cli2.jsonc`) | Node.js (`npx`) |
-| `make lint-shell` | shellcheck on `scripts/` and `hooks/`, and as BusyBox `sh` on `apps/openwrt/files/` and `apps/exit/` | `shellcheck` |
-| `make lint-rust` | rustfmt, Clippy (`-D warnings`) and the `super::` part of `.claude/rules/rust-imports.md` on the Cargo workspace | Rust stable (`rust-toolchain.toml`) |
-| `make test` | `cargo test --workspace`, including the MCP server against a fake API, `scripts/test-sync-upstream.sh` (the sync script against a throwaway upstream) and `scripts/test-trusted.sh --vectors-only` (the trusted network decisions in `ztnet`) | Rust stable, git, jq |
+| `npx --yes markdownlint-cli2@0.25.0` | markdownlint on the root Markdown and `.claude/` rules (`.markdownlint.json`, paths in `.markdownlint-cli2.jsonc`) | Node.js (`npx`) |
+| `bash scripts/lint-shell.sh` | ShellCheck on `scripts/` and `hooks/`, and as BusyBox `sh` on `apps/openwrt/files/` and `apps/exit/` | ShellCheck 0.10 or newer |
+| `make test` | `cargo test --workspace`, including the MCP server against a fake API, `scripts/test-sync-upstream.sh` (the sync script against a throwaway upstream) and `scripts/test-trusted.sh --vectors-only` (the trusted network decisions in `ztnet`) | Rust stable (`rust-toolchain.toml`), git, jq |
+| `make audit` | `cargo deny` on the Cargo workspace: advisories, licenses and sources (`deny.toml`) | cargo-deny, network |
+| `make check` | Formats Rust and Markdown (it writes), runs ShellCheck, Clippy (`-D warnings`), `scripts/lint-rust-imports.sh` and `make test` | All of the above but cargo-deny |
 | `scripts/test-linux-package.sh <agent.deb> <ztnet-firewalld> [image]` | The `ztnet` package in a clean Debian or Ubuntu container with a stand-in `tailscale` package and hub ([docs/linux.md](linux.md)) | Docker, a Headquarter agent `.deb`, a helper build |
 | `sudo scripts/test-openwrt.sh <ztnet x86_64 apk> <tailscaled> <headscale> [headquarter-agent x86_64 apk] [proton-pack files, wireguard directory]` | The OpenWrt package in a booted OpenWrt 25.12 container with a local Headscale, a tailnet device and a LAN device, with an agent package the Headquarter bundle, and with proton-pack's files one network through a stand-in Proton server ([docs/openwrt.md](openwrt.md)) | Root, Docker, `/dev/net/tun`, iproute2, a Headscale binary |
 | `sudo scripts/test-policy.sh <tailscaled> <tailscale> <headscale>` | The reference access policy on a local Headscale with five real devices in network namespaces: allowed and denied paths, exit permissions, LAN access through an exit ([docs/access.md](access.md)) | Root, `/dev/net/tun`, iproute2, curl, Python 3, upstream `tailscaled` and `tailscale`, a Headscale binary |
@@ -17,7 +18,6 @@ The root builds two Rust apps, `ztnet-mcp` in `apps/mcp` ([docs/mcp.md](mcp.md))
 | `sudo scripts/test-trusted.sh` | Pause on trusted networks in `ztnet` with stand-ins and a local TLS server as the router ([docs/trusted-networks.md](trusted-networks.md)) | Root, jq, openssl |
 | `sudo scripts/test-firewall.sh <ztnet-firewalld>` | The firewall helper in a network namespace with stand-in apps, LAN, tailnet and internet ([docs/firewall.md](firewall.md)) | Root, cgroup v2, kernel 5.13 or later, nftables, Python 3 |
 | `sudo scripts/test-backup.sh <ztnet-firewalld>` | `ztnet backup` and `ztnet restore` with the real firewall helper and a stand-in for tailscaled's local API ([docs/backup.md](backup.md)) | What `test-firewall.sh` needs, jq |
-| `make lint` / `make check` | Markdown, shell and Rust lint; `check` adds the tests | All of the above |
 
 `android/` is checked with upstream's own tooling. Building `android/libtailscale` needs the Android NDK headers, so it runs in root CI, not in `make check`. Root CI builds it rather than running Go vet, because vet also type-checks its test files, which upstream never builds and which do not compile at the current release.
 
@@ -25,17 +25,20 @@ The root builds two Rust apps, `ztnet-mcp` in `apps/mcp` ([docs/mcp.md](mcp.md))
 
 GitHub reads workflows only from the root `.github/`, so upstream's `android/.github/` workflows never run here.
 
+The `CI scope` job (`scripts/ci-scope.sh`, tested by `scripts/test-ci-scope.sh`) picks the jobs from the changed paths: a Markdown-only change runs markdownlint alone, the Android jobs run only for `android/`, `spec/` and their two scripts, and a path the script does not know, or a manual run, runs everything.
+
 | Workflow | When | What |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | Pull requests, pushes to `main`, manual | `make check` and `sudo scripts/test-trusted.sh`; in `android/`: `go mod tidy` is clean, Go vet and tests of every package but `libtailscale` (upstream's `make go-test` split), and a build of `libtailscale` for `android/arm64` with the runner's Android NDK |
-| `.github/workflows/ci.yml`, job Linux package | The same events | Builds the firewall helper for musl and the Headquarter agent `.deb` from the commit in `HEADQUARTER_COMMIT`, and runs `scripts/test-linux-package.sh` on `debian:trixie` and `ubuntu:24.04` (`amd64`) and on `debian:trixie` on an `arm64` runner |
-| `.github/workflows/ci.yml`, job Firewall helper | The same events | Builds `ztnet-firewalld` and runs `scripts/test-firewall.sh` and `scripts/test-backup.sh` as root on `ubuntu-latest` |
-| `.github/workflows/ci.yml`, job OpenWrt router | The same events | Builds the router binary for every architecture and prints the sizes, runs the MIPS builds under QEMU, builds the `x86_64` package and a Headquarter agent package from a fixed commit, and runs `scripts/test-openwrt.sh` with Headscale 0.29.8 |
-| `.github/workflows/ci.yml`, job Access policy | The same events | Builds upstream `tailscaled` and `tailscale` at the `tailscale.com` version in `android/go.mod` and Headscale 0.29.8, and runs `scripts/test-policy.sh` as root |
-| `.github/workflows/ci.yml`, job ProtonVPN exit node | The same events | Builds the same binaries as Access policy and the proton-pack image from the commit in `PROTON_PACK_COMMIT`, and runs `scripts/test-exit-proton.sh` as root |
+| `.github/workflows/code-quality.yml` | Pull requests, pushes to `main`, manual | markdownlint, `cargo fmt --check`, ShellCheck, Clippy, the import check, `make test` and `sudo scripts/test-trusted.sh`; in `android/`: `go mod tidy` is clean, Go vet and tests of every package but `libtailscale` (upstream's `make go-test` split), and a build of `libtailscale` for `android/arm64` with the runner's Android NDK |
+| `.github/workflows/code-quality.yml`, job Linux package | The same events | Builds the firewall helper for musl and the Headquarter agent `.deb` from the commit in `HEADQUARTER_COMMIT`, and runs `scripts/test-linux-package.sh` on `debian:trixie` and `ubuntu:24.04` (`amd64`) and on `debian:trixie` on an `arm64` runner |
+| `.github/workflows/code-quality.yml`, job Firewall helper | The same events | Builds `ztnet-firewalld` and runs `scripts/test-firewall.sh` and `scripts/test-backup.sh` as root on `ubuntu-latest` |
+| `.github/workflows/code-quality.yml`, job OpenWrt router | The same events | Builds the router binary for every architecture and prints the sizes, runs the MIPS builds under QEMU, builds the `x86_64` package and a Headquarter agent package from a fixed commit, and runs `scripts/test-openwrt.sh` with Headscale 0.29.8 |
+| `.github/workflows/code-quality.yml`, job Access policy | The same events | Builds upstream `tailscaled` and `tailscale` at the `tailscale.com` version in `android/go.mod` and Headscale 0.29.8, and runs `scripts/test-policy.sh` as root |
+| `.github/workflows/code-quality.yml`, job ProtonVPN exit node | The same events | Builds the same binaries as Access policy and the proton-pack image from the commit in `PROTON_PACK_COMMIT`, and runs `scripts/test-exit-proton.sh` as root |
+| `.github/workflows/security.yml` | Pull requests, pushes to `main`, weekly, manual | `cargo deny` with `deny.toml` and [zizmor](https://docs.zizmor.sh/) on the workflows |
 | `.github/workflows/upstream-sync.yml` | Daily 06:17 UTC, manual | Runs `scripts/sync-upstream.sh` on `main` and opens one pull request from `upstream-sync/<commit>` when upstream has a newer stable release; does nothing when `android/` is current or that branch already exists |
 
-A sync that conflicts with our changes is committed with its conflict markers into a draft pull request that lists the files; resolve them on that branch. A newer sync closes the older open sync pull request with a link to the new one. Pull requests opened with `GITHUB_TOKEN` start no workflows, so the sync workflow dispatches `ci.yml` on its branch. Opening the pull request needs "Allow GitHub Actions to create and approve pull requests" under the repository's Actions settings.
+A sync that conflicts with our changes is committed with its conflict markers into a draft pull request that lists the files; resolve them on that branch. A newer sync closes the older open sync pull request with a link to the new one. Pull requests opened with `GITHUB_TOKEN` start no workflows, so the sync workflow dispatches `code-quality.yml` on its branch. Opening the pull request needs "Allow GitHub Actions to create and approve pull requests" under the repository's Actions settings.
 
 ## Upstream Sync
 
