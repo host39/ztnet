@@ -99,6 +99,9 @@ func Parse(data []byte) (Document, error) {
 	if d.Firewall.Apps == nil || d.Trusted.Networks == nil || d.Trusted.Home == "" {
 		return Document{}, errors.New("the file is not complete")
 	}
+	if strings.ContainsFunc(d.Created, unicode.IsControl) {
+		return Document{}, errors.New("its date is not allowed")
+	}
 	if _, err := d.Firewall.Validate(); err != nil {
 		return Document{}, err
 	}
@@ -110,7 +113,8 @@ func Parse(data []byte) (Document, error) {
 
 func (n Network) validate() error {
 	u, err := url.Parse(n.ControlURL)
-	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil {
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.User != nil ||
+		strings.ContainsFunc(n.ControlURL, unicode.IsControl) {
 		return errors.New("the control server must be an http(s) URL")
 	}
 	if strings.ContainsFunc(n.ExitNode, func(r rune) bool { return unicode.IsSpace(r) || unicode.IsControl(r) }) {
