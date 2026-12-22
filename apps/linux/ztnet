@@ -263,9 +263,10 @@ default_route() {
 wifi_ssid() {
   local connection
   command -v nmcli > /dev/null || return 0
-  connection=$(nmcli -g GENERAL.CONNECTION device show "$1" 2> /dev/null) || return 0
+  # Without -e no, nmcli puts a backslash before each colon and backslash of a name.
+  connection=$(nmcli -e no -g GENERAL.CONNECTION device show "$1" 2> /dev/null) || return 0
   [[ -n "$connection" ]] || return 0
-  nmcli -g 802-11-wireless.ssid connection show "$connection" 2> /dev/null || true
+  nmcli -e no -g 802-11-wireless.ssid connection show id "$connection" 2> /dev/null || true
 }
 
 # The router check: sha256//<base64> of the TLS public key at host:port, or nothing. The
@@ -283,6 +284,12 @@ pin_of() {
 # tab it would drop the empty Wi-Fi name of a network that accepts any.
 trusted_networks() {
   [[ ! -r "$TRUSTED_LIST" ]] || tr '\t' '\037' < "$TRUSTED_LIST"
+}
+
+# Prints the lines of the trusted networks with another name than $1. Through the environment,
+# because awk reads backslashes in -v as escapes; "" compares text, not numbers.
+trusted_others() {
+  name=$1 awk -F '\t' '$1 "" != ENVIRON["name"] ""' "$TRUSTED_LIST"
 }
 
 # Prints the trusted network this machine is on, "-" for another network, nothing without one.
@@ -389,7 +396,7 @@ trusted_here() {
 
 trusted_add() {
   local name=${1-} ssid='' any=no check='' dev='' gateway='' pin
-  [[ -n "$name" && "$name" != - && "$name" != *$'\t'* ]] || fail "trusted add needs a name"
+  [[ -n "$name" && "$name" != - ]] || fail "trusted add needs a name"
   shift
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -412,13 +419,16 @@ trusted_add() {
     [[ -n "${gateway-}" ]] || fail "the default route has no gateway; give --check <host:port>"
     check="$gateway:443"
   fi
-  [[ "$check" =~ ^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+):[0-9]{1,5}$ && "$ssid" != *$'\t'* ]] ||
+  [[ "$check" =~ ^(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+):[0-9]{1,5}$ ]] ||
     fail "--check must be host:port"
+  # The list is a line for each network, with tabs in between.
+  [[ "$name$ssid" != *[[:cntrl:]]* ]] ||
+    fail "the network's name and its Wi-Fi name cannot have control characters"
   pin=$(pin_of "$check")
   [[ -n "$pin" ]] || fail "the router check $check does not answer with TLS on this network"
   mkdir -p "${TRUSTED_LIST%/*}"
   {
-    [[ ! -r "$TRUSTED_LIST" ]] || awk -F '\t' -v n="$name" '$1 != n' "$TRUSTED_LIST"
+    [[ ! -r "$TRUSTED_LIST" ]] || trusted_others "$name"
     printf '%s\t%s\t%s\t%s\n' "$name" "$ssid" "$check" "$pin"
   } > "$TRUSTED_LIST.tmp"
   mv -f -- "$TRUSTED_LIST.tmp" "$TRUSTED_LIST"
@@ -442,11 +452,9 @@ trusted() {
       case "$command" in
         add) trusted_add "$@" ;;
         remove)
-          if ! [[ -n "${1-}" && -r "$TRUSTED_LIST" ]] ||
-            ! awk -F '\t' -v n="$1" '$1 == n { found = 1 } END { exit !found }' "$TRUSTED_LIST"; then
-            fail "${1-} is not a trusted network"
-          fi
-          awk -F '\t' -v n="$1" '$1 != n' "$TRUSTED_LIST" > "$TRUSTED_LIST.tmp"
+          [[ -n "${1-}" && -r "$TRUSTED_LIST" ]] || fail "${1-} is not a trusted network"
+          trusted_others "$1" > "$TRUSTED_LIST.tmp"
+          ! cmp -s "$TRUSTED_LIST" "$TRUSTED_LIST.tmp" || fail "$1 is not a trusted network"
           mv -f -- "$TRUSTED_LIST.tmp" "$TRUSTED_LIST"
           ;;
         on) rm -f -- "$TRUSTED_OFF" ;;
