@@ -46,10 +46,16 @@ call() {
 
 screenshot() { adb exec-out screencap -p > "$screens/$1.png" || true; }
 
+# dump_screen: the screen's elements as XML. A file, because exec-out has no terminal for /dev/tty.
+dump_screen() {
+  adb shell "rm -f /data/local/tmp/ui.xml; uiautomator dump /data/local/tmp/ui.xml >&2" &&
+    adb exec-out cat /data/local/tmp/ui.xml
+}
+
 # find_text <text>: the centre of the first thing on the screen that shows or is named exactly it.
 find_text() {
   local dump
-  dump=$(adb exec-out uiautomator dump /dev/tty 2> /dev/null | tr -d '\r') || return 1
+  dump=$(dump_screen 2> /dev/null) || return 1
   python3 -c '
 import re, sys
 import xml.etree.ElementTree as ET
@@ -72,7 +78,10 @@ shows() {
     at=$(find_text "$1") && return
     sleep 1
   done
-  adb exec-out uiautomator dump /dev/tty 2> /dev/null | grep -oE '(text|content-desc)="[^"]+"' >&2 || true
+  echo "On the screen:" >&2
+  dump_screen | grep -oE '(package|text|content-desc)="[^"]+"' | uniq >&2 || true
+  adb shell "dumpsys window | grep -E 'mCurrentFocus|mDreamingLockscreen'; dumpsys power | grep mWakefulness=" >&2 || true
+  adb logcat -d --pid="$(adb shell pidof "$pkg" | tr -d '\r')" | grep -v gojni | tail -60 >&2 || true
   fail "the screen does not show \"$1\""
 }
 tap() {
@@ -178,6 +187,7 @@ done
 call stop-vpn > /dev/null
 echo "ok: the firewall starts again from the saved rules"
 
+adb shell "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; svc power stayon true"
 adb shell am start -W -n "$pkg/com.tailscale.ipn.MainActivity" > /dev/null
 shows "Join A Network"
 screenshot join

@@ -162,7 +162,7 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
       Ipn.State.Stopping -> if (backend > Ipn.State.NeedsMachineAuth) backend = state
       else -> backend = state
     }
-    if (state == Ipn.State.NoState) readSignedIn()
+    if (backend == Ipn.State.NoState) readBackend()
     if (state == Ipn.State.NeedsMachineAuth && local.value.requestedAt == 0L) requested(true)
     if (state in Ipn.State.Stopped..Ipn.State.Running) {
       requested(false)
@@ -174,10 +174,20 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
     publish()
   }
 
-  /** The backend stays in NoState until the server answers, which it never does offline. */
-  private fun readSignedIn() {
-    Client(viewModelScope).currentProfile { result ->
-      result.onSuccess { profile -> local.update { it.copy(signedIn = profile.ID.isNotEmpty()) } }
+  /**
+   * Asks the backend, when the notifier has only Stopping, and whether there is an account, because
+   * the backend stays in NoState until the server answers, which it never does offline.
+   */
+  private fun readBackend() {
+    val client = Client(viewModelScope)
+    client.currentProfile { result ->
+      val signedIn = result.getOrNull()?.ID?.isNotEmpty() == true
+      local.update { it.copy(signedIn = signedIn) }
+    }
+    client.status { result ->
+      val name = result.getOrNull()?.BackendState
+      val state = Ipn.State.entries.find { it.name == name } ?: Ipn.State.NoState
+      if (backend == Ipn.State.NoState && state != Ipn.State.NoState) onBackendState(state)
     }
   }
 
