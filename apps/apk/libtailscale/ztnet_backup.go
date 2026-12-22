@@ -1,5 +1,5 @@
 // Copyright (c) ZTNET contributors
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // ZTNET: backup and restore on the device (#52). The format and the restore
 // are in package backup; this file connects them to the firewall, the

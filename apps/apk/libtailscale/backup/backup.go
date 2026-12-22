@@ -1,5 +1,5 @@
 // Copyright (c) ZTNET contributors
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // Package backup saves this device's ZTNET configuration to one document and
 // restores it (#52, docs/backup.md): firewall rules, trusted networks and
