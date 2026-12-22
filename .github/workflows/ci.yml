@@ -319,3 +319,45 @@ jobs:
 
       - name: Policy and LAN access test
         run: sudo bash scripts/test-policy.sh "$RUNNER_TEMP/bin/tailscaled" "$RUNNER_TEMP/bin/tailscale" "$RUNNER_TEMP/bin/headscale"
+
+  exit-proton:
+    name: ProtonVPN exit node (stand-in Proton server)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      # The proton-pack commit whose image the recipe runs; it has no published image.
+      PROTON_PACK_COMMIT: 5f0cea2639ba3c5496dd57c68dc620046f35b56e4ceca737b8547913890106eb
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: atb00ker/proton-pack
+          ref: ${{ env.PROTON_PACK_COMMIT }}
+          path: proton-pack
+          persist-credentials: false
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: android/go.mod
+          cache-dependency-path: android/go.sum
+
+      - name: Build the proton-pack image
+        run: docker build -f proton-pack/apps/api/Dockerfile -t proton-pack proton-pack
+
+      - name: Build tailscaled, the tailscale CLI and Headscale
+        env:
+          CGO_ENABLED: "0"
+          GOBIN: ${{ runner.temp }}/bin
+        run: |
+          version=$(sed -nE 's/^[[:space:]]*tailscale\.com (v[0-9.]+)$/\1/p' android/go.mod)
+          go install "tailscale.com/cmd/tailscaled@$version" "tailscale.com/cmd/tailscale@$version"
+          go install github.com/juanfont/headscale/cmd/headscale@v0.29.8
+
+      - name: Install WireGuard tools
+        run: sudo apt-get install --yes --no-install-recommends wireguard-tools
+
+      - name: Exit node test
+        run: sudo bash scripts/test-exit-proton.sh "$RUNNER_TEMP/bin/tailscaled" "$RUNNER_TEMP/bin/tailscale" "$RUNNER_TEMP/bin/headscale"

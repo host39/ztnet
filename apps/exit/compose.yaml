@@ -1,0 +1,65 @@
+# A ProtonVPN exit node for the tailnet (ADR-007). Setup: docs/exit-proton.md.
+name: exit-proton-${PROTON_COUNTRY:?set a two-letter country code in lower case}
+
+services:
+  # Holds the Proton session and the tunnel (proton0). Built from atb00ker/proton-pack.
+  protonvpn:
+    image: proton-pack
+    pull_policy: never
+    restart: unless-stopped
+    read_only: true
+    user: "0:0"
+    cap_drop: [ALL]
+    # DAC_OVERRIDE: the image's state directory belongs to its own user, not to root.
+    cap_add: [NET_ADMIN, DAC_OVERRIDE]
+    sysctls:
+      net.ipv4.conf.all.src_valid_mark: 1
+      net.ipv4.ip_forward: 1
+    dns: [9.9.9.9]
+    environment:
+      ENVIRONMENT: production
+      # The API stays inside this network namespace: not on the LAN, not on the tailnet.
+      HOST: 127.0.0.1
+      PROTONPACK_SERVER: "false"
+      PROTONPACK_TUNNEL: "true"
+      PROTONPACK_COUNTRY: ${PROTON_COUNTRY}
+      PROTONPACK_ADMIN_TOKEN_FILE: /run/secrets/admin-token
+    secrets: [admin-token]
+    volumes:
+      - protonvpn-state:/var/lib/proton-pack
+
+  # Upstream Tailscale in the same network namespace.
+  tailscale:
+    image: tailscale/tailscale:v1.106.6@sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45
+    restart: unless-stopped
+    network_mode: service:protonvpn
+    cap_drop: [ALL]
+    cap_add: [NET_ADMIN, NET_RAW]
+    devices: [/dev/net/tun]
+    entrypoint: [/bin/sh, /exit-node.sh]
+    environment:
+      TS_AUTHKEY: file:/run/secrets/tailscale-auth-key
+      TS_AUTH_ONCE: "true"
+      # The image defaults to the legacy iptables tables, which most hosts no longer load; without
+      # them the exit forwards nothing.
+      TS_DEBUG_FIREWALL_MODE: nftables
+      TS_EXTRA_ARGS: --reset --login-server=${TS_LOGIN_SERVER:-https://controlplane.tailscale.com}
+      TS_HOSTNAME: exit-proton-${PROTON_COUNTRY}
+      TS_SOCKET: /var/run/tailscale/tailscaled.sock
+      TS_STATE_DIR: /var/lib/tailscale
+      TS_TAILSCALED_EXTRA_ARGS: --no-logs-no-support
+      TS_USERSPACE: "false"
+    secrets: [tailscale-auth-key]
+    volumes:
+      - ./exit-node.sh:/exit-node.sh:ro
+      - tailscale-state:/var/lib/tailscale
+
+secrets:
+  admin-token:
+    file: /etc/ztnet-exit/admin-token
+  tailscale-auth-key:
+    file: /etc/ztnet-exit/tailscale-auth-key
+
+volumes:
+  protonvpn-state:
+  tailscale-state:
