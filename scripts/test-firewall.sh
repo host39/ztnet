@@ -188,6 +188,8 @@ allowed test.blocked connect 203.0.113.1 8080
 "$helper" on > /dev/null
 "$helper" confirm > /dev/null
 refused test.blocked connect 203.0.113.1 8080
+# The restart forgot what names resolved to; the answer to this fetch teaches it again.
+allowed test.limited fetch site.test 8080
 check "turned off nothing is blocked, also after a restart, and on again the saved rules hold"
 
 kill -9 "$daemon"
