@@ -40,6 +40,9 @@ services:
     environment:
       TS_AUTHKEY: file:/run/secrets/tailscale-auth-key
       TS_AUTH_ONCE: "true"
+      # The image defaults to the legacy iptables tables, which most hosts no longer load; without
+      # them the exit forwards nothing.
+      TS_DEBUG_FIREWALL_MODE: nftables
       TS_EXTRA_ARGS: --reset --login-server=${TS_LOGIN_SERVER:-https://controlplane.tailscale.com}
       TS_HOSTNAME: exit-proton-${PROTON_COUNTRY}
       TS_SOCKET: /var/run/tailscale/tailscaled.sock
