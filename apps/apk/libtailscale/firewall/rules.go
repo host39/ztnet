@@ -1,5 +1,5 @@
 // Copyright (c) ZTNET contributors
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // Package firewall is the ZTNET per-app firewall on Android (ADR-003, #33).
 //

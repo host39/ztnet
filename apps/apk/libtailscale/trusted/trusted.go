@@ -1,5 +1,5 @@
 // Copyright (c) ZTNET contributors
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // Package trusted pauses the tunnel on a trusted network and resumes it on
 // leaving (#13, ADR-008). It holds the decision, the member's list and the

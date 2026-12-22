@@ -59,7 +59,7 @@ find "$stage" -exec touch -h -d "@$EPOCH" {} +
 SOURCE_DATE_EPOCH=$EPOCH apk mkpkg \
   --info name:ztnet --info "version:$VERSION-r1" --info "arch:$ARCH" \
   --info "description:ZTNET router component: the official Tailscale client, slimmed for OpenWrt" \
-  --info "license:BSD-3-Clause" --info origin:ztnet \
+  --info "license:PolyForm-Noncommercial-1.0.0 AND BSD-3-Clause" --info origin:ztnet \
   --info url:https://github.com/host39/ztnet \
   --info "maintainer:host39 <https://github.com/host39/ztnet/issues>" \
   --info "depends:kmod-tun ca-bundle firewall4 dnsmasq jsonfilter" \

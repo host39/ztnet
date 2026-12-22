@@ -118,3 +118,9 @@ On a trusted network the app pauses the tunnel, or only turns the exit node off,
 ### Backup and Restore (#52)
 
 Only new files: `apps/apk/libtailscale/backup/` and `apps/apk/libtailscale/ztnet_backup.go`, used by Settings and `FirewallProvider.kt` ([docs/backup.md](docs/backup.md)).
+
+## License
+
+[PolyForm Noncommercial License 1.0.0](./LICENSE). Noncommercial use, changes, and redistribution are allowed as long as the license terms and the `Required Notice` line travel with the code. Commercial use needs a separate license from the copyright holder.
+
+This covers ZTNET's own code, including the files under `apps/apk/` whose header says so. The Tailscale Android app in `apps/apk/`, with our small changes to its files, stays under Tailscale's [BSD 3-Clause license](apps/apk/LICENSE), and the fonts stay under the [SIL Open Font License](apps/dap/src/assets/fonts-OFL.txt).

@@ -31,7 +31,7 @@ ZTNET is a thin layer over the official Tailscale clients ([ADR-001](adr/001-ups
 | Tauri shells | The Android app is upstream's native app |
 | TypeScript rules, `DomainError` messages | No TypeScript and no domain layer |
 | Version bump skill and migration hook | Versions follow the upstream release recorded in `scripts/upstream.env` |
-| Template `LICENSE` | `apps/apk/` keeps upstream's BSD 3-Clause `LICENSE` and `PATENTS`; a root license for ZTNET's own files is the owner's choice |
+| Template `LICENSE` | The root `LICENSE` covers ZTNET's own files; `apps/apk/` keeps upstream's BSD 3-Clause `LICENSE` and `PATENTS` |
 
 ## Handled Elsewhere
 

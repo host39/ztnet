@@ -1,5 +1,5 @@
 // Copyright (c) ZTNET contributors
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // ZTNET: the per-app firewall in the VPN service (ADR-003, #33). The filter
 // itself is in package firewall; this file connects it to the Kotlin side

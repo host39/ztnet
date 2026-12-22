@@ -1,5 +1,5 @@
 // Copyright (c) ZTNET contributors
-// SPDX-License-Identifier: BSD-3-Clause
+// SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
 // ZTNET: pause on trusted networks (#13, ADR-008). The decision and the saved
 // state are in package trusted; Kotlin (io.github.host39.ztnet) reports the
