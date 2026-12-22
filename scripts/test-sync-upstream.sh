@@ -32,15 +32,15 @@ BASE="$(git -C "$UP" rev-parse HEAD)"
 release 4 "app 1.4" "upstream setting"
 release 5 "app 1.5 unstable" "upstream setting"
 
-# Fork: android/ holds upstream 1.2 plus our change to config.txt.
+# Fork: apps/apk/ holds upstream 1.2 plus our change to config.txt.
 FORK="$WORK/fork"
 git init --quiet -b main "$FORK"
-mkdir -p "$FORK/android" "$FORK/scripts"
-git -C "$UP" archive "$BASE" | tar -x -C "$FORK/android"
+mkdir -p "$FORK/apps/apk" "$FORK/scripts"
+git -C "$UP" archive "$BASE" | tar -x -C "$FORK/apps/apk"
 cp "$SCRIPT" "$FORK/scripts/sync-upstream.sh"
 printf 'UPSTREAM_URL=file://%s\nUPSTREAM_REF=release-branch/1.2\nUPSTREAM_COMMIT=%s\n' "$UP" "$BASE" \
   > "$FORK/scripts/upstream.env"
-sed -i 's/upstream setting/our setting/' "$FORK/android/config.txt"
+sed -i 's/upstream setting/our setting/' "$FORK/apps/apk/config.txt"
 git -C "$FORK" add -A
 git -C "$FORK" commit --quiet -m "fork"
 
@@ -51,8 +51,8 @@ env_ref() { sed -n 's/^UPSTREAM_REF=//p' "$FORK/scripts/upstream.env"; }
 run
 [[ "$status" -eq 0 ]] || { cat "$WORK/out"; fail "clean sync exited $status"; }
 [[ "$(env_ref)" == "release-branch/1.4" ]] || fail "synced to $(env_ref), want release-branch/1.4"
-grep -qx "app 1.4" "$FORK/android/app.txt" || fail "upstream change missing"
-grep -qx "our setting" "$FORK/android/config.txt" || fail "our change lost"
+grep -qx "app 1.4" "$FORK/apps/apk/app.txt" || fail "upstream change missing"
+grep -qx "our setting" "$FORK/apps/apk/config.txt" || fail "our change lost"
 [[ -z "$(git -C "$FORK" status --porcelain)" ]] || fail "tree not clean after sync"
 grep -q "release-branch/1.4" <<< "$(git -C "$FORK" log -1 --format=%s)" || fail "commit subject"
 pass "clean sync skips the odd minor and keeps our change"
@@ -70,14 +70,14 @@ release 6 "app 1.6" "new upstream setting"
 run
 [[ "$status" -eq 2 ]] || { cat "$WORK/out"; fail "conflict exited $status, want 2"; }
 [[ "$(git -C "$FORK" rev-parse HEAD)" == "$HEAD_BEFORE" ]] || fail "conflict committed"
-grep -q "android/config.txt" <<< "$(git -C "$FORK" ls-files --unmerged)" || fail "conflict not left unmerged"
-grep -q '^<<<<<<<' "$FORK/android/config.txt" || fail "no conflict markers"
+grep -q "apps/apk/config.txt" <<< "$(git -C "$FORK" ls-files --unmerged)" || fail "conflict not left unmerged"
+grep -q '^<<<<<<<' "$FORK/apps/apk/config.txt" || fail "no conflict markers"
 [[ "$(env_ref)" == "release-branch/1.6" ]] || fail "upstream.env not updated on conflict"
 pass "conflict exits 2 and leaves markers"
 
 # 4. A dirty tree is refused.
 git -C "$FORK" reset --quiet --hard
-echo dirty > "$FORK/android/app.txt"
+echo dirty > "$FORK/apps/apk/app.txt"
 run
 [[ "$status" -eq 1 ]] || fail "dirty tree exited $status, want 1"
 pass "dirty tree is refused"

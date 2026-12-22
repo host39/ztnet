@@ -2,7 +2,7 @@
 
 Routine dependency updates wait at least seven full days after the upstream release, so a compromised or broken release is likely pulled before it reaches a lock file. A verified Critical CVE fix skips the wait. The shared procedure is the [DotMCP dependency updates skill](https://github.com/atb00ker/dotmcp/blob/main/development/skills/dependency-updates/SKILL.md).
 
-This page covers the root: the Cargo workspace and GitHub Actions. The Go and Gradle dependencies under `android/` are upstream's and arrive with the [upstream sync](dev.md#upstream-sync).
+This page covers the root: the Cargo workspace and GitHub Actions. The Go and Gradle dependencies under `apps/apk/` are upstream's and arrive with the [upstream sync](dev.md#upstream-sync).
 
 ## Where the Cooldown Lives
 

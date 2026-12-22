@@ -2,7 +2,7 @@
 # Checks Pause On Trusted Networks on Linux (#13, ADR-008).
 #
 # - `ztnet trusted step` makes the decisions in spec/trusted/vectors.json, which the Android
-#   code (android/libtailscale/trusted) checks too;
+#   code (apps/apk/libtailscale/trusted) checks too;
 # - with stand-ins for tailscale, ip, nmcli and logger and a local TLS server as the router:
 #   pause on the trusted network, resume on leaving, Connect Anyway, a manual `ztnet down` that
 #   stays down, a copied Wi-Fi name without the router's key, turning the setting off, and

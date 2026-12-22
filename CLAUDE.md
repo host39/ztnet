@@ -2,7 +2,7 @@
 
 Before starting a substantial task, check the current [DotMCP development working agreement](https://github.com/atb00ker/dotmcp/blob/main/development/CLAUDE.md) and its linked rules and skills on the default branch. Follow the guidance relevant to the task alongside the user’s latest instructions and this repository’s instructions. If DotMCP is unavailable, use the owner’s reviewed brief and local guidance, and report the access limitation.
 
-ZTNET is a thin layer over the official Tailscale clients, working with hosted Tailscale and self-hosted Headscale. `android/` is the upstream Tailscale Android app, synced by `scripts/sync-upstream.sh`. Read [ADR-001](docs/adr/001-upstream-and-headscale-compatibility.md) before changing anything under `android/`.
+ZTNET is a thin layer over the official Tailscale clients, working with hosted Tailscale and self-hosted Headscale. `apps/apk/` is the upstream Tailscale Android app, synced by `scripts/sync-upstream.sh`. Read [ADR-001](docs/adr/001-upstream-and-headscale-compatibility.md) before changing anything under `apps/apk/`.
 
 ## Workspace
 
@@ -25,17 +25,17 @@ Select checks using [DotMCP's verification guidance](https://github.com/atb00ker
 | Markdown, rules or skills | `npx --yes markdownlint-cli2@0.25.0` (`.claude/` included). Verify changed links and examples. |
 | Shell scripts and hooks | `bash scripts/lint-shell.sh` (ShellCheck 0.10 or newer, for the BusyBox dialect) |
 | Rust | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `bash scripts/lint-rust-imports.sh`, `cargo test --workspace` |
-| `android/` | Upstream's own checks there. Go checks of `android/libtailscale` need the Android NDK and run in CI. |
+| `apps/apk/` | Upstream's own checks there. Go checks of `apps/apk/libtailscale` need the Android NDK and run in CI. |
 | CI path selection | `bash scripts/test-ci-scope.sh` |
-| Integrated workspace or dependency changes | `make check` formats files and runs lint and tests of everything outside `android/`. After a dependency change, `make audit` checks advisories, licenses and sources against [`deny.toml`](deny.toml); the Security workflow runs it too. |
+| Integrated workspace or dependency changes | `make check` formats files and runs lint and tests of everything outside `apps/apk/`. After a dependency change, `make audit` checks advisories, licenses and sources against [`deny.toml`](deny.toml); the Security workflow runs it too. |
 
 Run `make check` before considering work done. If a check cannot run here, say so instead of skipping it silently. Use `make help` to list the targets; the tests that need root or Docker are in [the dev guide](docs/dev.md#checks).
 
 ## ZTNET Rules
 
-- Keep `android/` as close to upstream as possible ([upstream Android rule](.claude/rules/upstream-android.md)).
+- Keep `apps/apk/` as close to upstream as possible ([upstream Android rule](.claude/rules/upstream-android.md)).
 
 ## Local Safeguards
 
-- [Claude permissions](.claude/settings.json) govern local commands. `scripts/sync-upstream.sh` rewrites `android/`; it is user-only outside sync work.
+- [Claude permissions](.claude/settings.json) govern local commands. `scripts/sync-upstream.sh` rewrites `apps/apk/`; it is user-only outside sync work.
 - The [push guard](hooks/pre-push) is turned on once per clone with `git config --local core.hooksPath hooks`. Refresh the cached default after a branch change with `git remote set-head origin --auto`. The [local deletion helper](scripts/delete-merged-branch) requires verified ancestry. Follow [DotMCP shipping](https://github.com/atb00ker/dotmcp/blob/main/development/skills/ship-change/SKILL.md) for rebased changes.

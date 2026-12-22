@@ -18,7 +18,7 @@
 # KEEP=1 leaves the namespaces, devices and work directory running for a look after a failure.
 #
 # Needs root, /dev/net/tun, ip (iproute2), curl, jq and python3. Builds of upstream tailscaled and
-# the tailscale CLI from the tailscale.com version in android/go.mod, a static Headscale
+# the tailscale CLI from the tailscale.com version in apps/apk/go.mod, a static Headscale
 # (go install github.com/juanfont/headscale/cmd/headscale@v0.29.8) and a build of apps/firewall. Uses namespaces named zt-*:
 # zt-hub (Headscale on a bridge, 10.77.0.1), one per device on that bridge, zt-inet (the
 # internet, 203.0.113.2, reachable only through the exit device) and zt-home (the member's home

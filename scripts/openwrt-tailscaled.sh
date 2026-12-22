@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Builds the router's network component (#15, ADR-005): upstream tailscaled with the CLI built in,
-# from the tailscale.com version android/ is synced to, with every upstream feature the router does
+# from the tailscale.com version apps/apk/ is synced to, with every upstream feature the router does
 # not need left out through upstream's own ts_omit build tags. Log upload (logtail) and network
 # flow logs (netlog) are among them, so this binary cannot send either.
 #
@@ -33,11 +33,11 @@ if [[ -z "$goarch" || -z "$output" ]]; then
   exit 2
 fi
 
-version=$(sed -nE 's/^[[:space:]]*tailscale\.com (v[0-9.]+)$/\1/p' "$ROOT/android/go.mod")
-[[ -n "$version" ]] || { echo "no tailscale.com version in android/go.mod" >&2; exit 1; }
+version=$(sed -nE 's/^[[:space:]]*tailscale\.com (v[0-9.]+)$/\1/p' "$ROOT/apps/apk/go.mod")
+[[ -n "$version" ]] || { echo "no tailscale.com version in apps/apk/go.mod" >&2; exit 1; }
 
 export GOTOOLCHAIN=${GOTOOLCHAIN:-auto} GOFLAGS=-mod=mod
-src=$(cd "$ROOT/android" && go mod download -json "tailscale.com@$version" | sed -nE 's/^[[:space:]]*"Dir": "(.*)",$/\1/p')
+src=$(cd "$ROOT/apps/apk" && go mod download -json "tailscale.com@$version" | sed -nE 's/^[[:space:]]*"Dir": "(.*)",$/\1/p')
 [[ -d "$src" ]] || { echo "tailscale.com@$version not downloaded" >&2; exit 1; }
 tags=$(cd "$src" && GOOS='' GOARCH='' go run ./cmd/featuretags --min --add="$FEATURES")
 

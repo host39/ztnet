@@ -67,7 +67,7 @@ A request is one line of JSON, an answer too: `{"ok":true,"result":...}` or `{"o
 | `{"op":"here"}`, `{"op":"trust","name":"","any":false}`, `{"op":"distrust","name":""}`, `{"op":"pause_on_trusted","on":true}`, `{"op":"at_home","exit_only":false}` | Trusted networks |
 | `{"op":"backup"}`, `{"op":"preview","backup":""}`, `{"op":"restore","backup":""}` | Backup, what a restore would change, and the restore |
 
-The page reaches none of this directly. It calls the few commands of the shell (`apps/desktop/shell/src/main.rs`), its content policy allows no address outside the app, and the shell opens nothing but the server's sign-in page.
+The page reaches none of this directly. It calls the few commands of the shell (`apps/dap/shell/src/main.rs`), its content policy allows no address outside the app, and the shell opens nothing but the server's sign-in page.
 
 ## Install
 
@@ -79,14 +79,14 @@ Installing `ztnet` adds the person who ran `sudo` to the `ztnet` group; sign out
 
 ## Working on It
 
-| Path in `apps/desktop/` | What it is |
+| Path in `apps/dap/` | What it is |
 | --- | --- |
 | `src/` | The page: React, one stylesheet, no component library. `model.ts` holds the rules the pages share and has tests |
 | `shell/` | The Tauri app, a Cargo workspace of its own because it needs WebKitGTK |
 
 Building needs Node.js, pnpm and `libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libxdo-dev`.
 
-| Command in `apps/desktop/` | Does |
+| Command in `apps/dap/` | Does |
 | --- | --- |
 | `pnpm install`, `pnpm dev` | Runs the app against this computer's services |
 | `pnpm check`, `pnpm test` | Biome, TypeScript and the page's tests |

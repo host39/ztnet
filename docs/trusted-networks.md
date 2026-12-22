@@ -58,7 +58,7 @@ adb shell content call --uri content://$pkg.firewall --method trusted
 
 | Command | Does |
 | --- | --- |
-| `go test ./libtailscale/trusted` (in `android/`) | The shared decisions (`spec/trusted/vectors.json`), the router check match, the list and the saved state |
+| `go test ./libtailscale/trusted` (in `apps/apk/`) | The shared decisions (`spec/trusted/vectors.json`), the router check match, the list and the saved state |
 | `scripts/test-trusted.sh --vectors-only` (in `make test`) | The same decisions in the Linux `ztnet` command |
 | `sudo scripts/test-trusted.sh` (CI) | The Linux flow with stand-ins for `tailscale`, `ip`, `nmcli` and the local API, and a local TLS server as the router: pause, resume, Connect Anyway, a `ztnet down` that stays down, a copied Wi-Fi name, the setting, Exit Node Off |
 

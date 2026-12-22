@@ -1,4 +1,4 @@
-# android/ is upstream's: its Go and Gradle dependencies arrive with the upstream sync.
+# apps/apk/ is upstream's: its Go and Gradle dependencies arrive with the upstream sync.
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -14,7 +14,7 @@ updates:
 
   # The desktop app: the page and its Tauri shell move together.
   - package-ecosystem: npm
-    directory: /apps/desktop
+    directory: /apps/dap
     schedule:
       interval: weekly
     cooldown:
@@ -25,7 +25,7 @@ updates:
           - "*"
 
   - package-ecosystem: cargo
-    directory: /apps/desktop/shell
+    directory: /apps/dap/shell
     schedule:
       interval: weekly
     cooldown:

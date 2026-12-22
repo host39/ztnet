@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Runs ShellCheck on the root scripts and hooks. android/ keeps upstream's own tooling.
+# Runs ShellCheck on the root scripts and hooks. apps/apk/ keeps upstream's own tooling.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."

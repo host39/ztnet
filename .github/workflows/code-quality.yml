@@ -1,8 +1,8 @@
 name: Code quality
 
 # GitHub reads workflows only from the root .github/, so upstream's
-# android/.github/ workflows never run here. This workflow covers the root
-# checks and the Go side of android/.
+# apps/apk/.github/ workflows never run here. This workflow covers the root
+# checks and the Go side of apps/apk/.
 on:
   pull_request:
   # Pushes to main run too: GitHub shares only the default branch's caches with other branches.
@@ -94,14 +94,14 @@ jobs:
         run: sudo bash scripts/test-trusted.sh
 
   android-go:
-    name: Go (android/)
+    name: Go (apps/apk/)
     needs: scope
     if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.android == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 20
     defaults:
       run:
-        working-directory: android
+        working-directory: apps/apk
     steps:
       - name: Require a successful scope check
         if: needs.scope.result != 'success'
@@ -113,8 +113,8 @@ jobs:
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: android/go.mod
-          cache-dependency-path: android/go.sum
+          go-version-file: apps/apk/go.mod
+          cache-dependency-path: apps/apk/go.sum
 
       - name: go mod tidy is clean
         run: |
@@ -125,7 +125,7 @@ jobs:
       # <android/log.h>, so it is built below against the Android NDK.
       - name: Go vet and tests (host)
         run: |
-          pkgs="$(go list ./... | grep -v '^github.com/tailscale/tailscale-android/libtailscale$')"
+          pkgs="$(go list ./... | grep -v '^github.com/tailscale/tailscale-apps/apk/libtailscale$')"
           # shellcheck disable=SC2086
           go vet $pkgs
           # shellcheck disable=SC2086
@@ -162,8 +162,8 @@ jobs:
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: android/go.mod
-          cache-dependency-path: android/go.sum
+          go-version-file: apps/apk/go.mod
+          cache-dependency-path: apps/apk/go.sum
 
       # The same Java and targets as upstream's own Android CI.
       - uses: actions/setup-java@3a4f6e1af504cf6a31855fa899c6aa5355ba6c12 # v4.7.0
@@ -172,15 +172,15 @@ jobs:
           java-version: "21"
 
       # Upstream's version tool reads go.mod at the root of the Git checkout, which
-      # here is ZTNET's root, not android/. Build from a copy that is a repository
+      # here is ZTNET's root, not apps/apk/. Build from a copy that is a repository
       # of its own, as upstream's checkout is.
-      - name: Copy android/ into a repository of its own
+      - name: Copy apps/apk/ into a repository of its own
         run: |
-          cp -r android "$RUNNER_TEMP/android"
+          cp -r apps/apk "$RUNNER_TEMP/android"
           cd "$RUNNER_TEMP/android"
           git init -q
           git add -A
-          git -c user.name=ci -c user.email=ci@example.invalid commit -qm "ZTNET android/ at $GITHUB_SHA"
+          git -c user.name=ci -c user.email=ci@example.invalid commit -qm "ZTNET apps/apk/ at $GITHUB_SHA"
 
       - name: Build the debug APK (gomobile, Gradle unit tests)
         working-directory: ${{ runner.temp }}/android
@@ -306,10 +306,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: apps/desktop/shell
+          workspaces: apps/dap/shell
 
       - name: Install the page's packages
-        working-directory: apps/desktop
+        working-directory: apps/dap
         run: |
           corepack enable
           pnpm install --frozen-lockfile
@@ -318,11 +318,11 @@ jobs:
         run: make desktop
 
       - name: Build the package
-        working-directory: apps/desktop
+        working-directory: apps/dap
         run: pnpm bundle
 
       - name: The app on a virtual screen
-        run: bash scripts/test-desktop.sh apps/desktop/shell/target/release/bundle/deb/*.deb "$RUNNER_TEMP/desktop.png"
+        run: bash scripts/test-desktop.sh apps/dap/shell/target/release/bundle/deb/*.deb "$RUNNER_TEMP/desktop.png"
 
       - name: Keep the package and the screenshot
         if: ${{ !cancelled() }}
@@ -330,7 +330,7 @@ jobs:
         with:
           name: ztnet-desktop
           path: |
-            apps/desktop/shell/target/release/bundle/deb/*.deb
+            apps/dap/shell/target/release/bundle/deb/*.deb
             ${{ runner.temp }}/desktop.png
           if-no-files-found: ignore
 
@@ -412,8 +412,8 @@ jobs:
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: android/go.mod
-          cache-dependency-path: android/go.sum
+          go-version-file: apps/apk/go.mod
+          cache-dependency-path: apps/apk/go.sum
 
       - name: Build the router binary for each architecture
         run: |
@@ -489,15 +489,15 @@ jobs:
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: android/go.mod
-          cache-dependency-path: android/go.sum
+          go-version-file: apps/apk/go.mod
+          cache-dependency-path: apps/apk/go.sum
 
       - name: Build tailscaled, the tailscale CLI and Headscale
         env:
           CGO_ENABLED: "0"
           GOBIN: ${{ runner.temp }}/bin
         run: |
-          version=$(sed -nE 's/^[[:space:]]*tailscale\.com (v[0-9.]+)$/\1/p' android/go.mod)
+          version=$(sed -nE 's/^[[:space:]]*tailscale\.com (v[0-9.]+)$/\1/p' apps/apk/go.mod)
           go install "tailscale.com/cmd/tailscaled@$version" "tailscale.com/cmd/tailscale@$version"
           go install github.com/juanfont/headscale/cmd/headscale@v0.29.8
 
@@ -539,8 +539,8 @@ jobs:
 
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
         with:
-          go-version-file: android/go.mod
-          cache-dependency-path: android/go.sum
+          go-version-file: apps/apk/go.mod
+          cache-dependency-path: apps/apk/go.sum
 
       - name: Build the proton-pack image
         run: docker build -f proton-pack/apps/api/Dockerfile -t proton-pack proton-pack
@@ -550,7 +550,7 @@ jobs:
           CGO_ENABLED: "0"
           GOBIN: ${{ runner.temp }}/bin
         run: |
-          version=$(sed -nE 's/^[[:space:]]*tailscale\.com (v[0-9.]+)$/\1/p' android/go.mod)
+          version=$(sed -nE 's/^[[:space:]]*tailscale\.com (v[0-9.]+)$/\1/p' apps/apk/go.mod)
           go install "tailscale.com/cmd/tailscaled@$version" "tailscale.com/cmd/tailscale@$version"
           go install github.com/juanfont/headscale/cmd/headscale@v0.29.8
 

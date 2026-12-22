@@ -1,4 +1,4 @@
-# ZTNET's own Rust code. android/ is the vendored upstream app with its own Go and Gradle
+# ZTNET's own Rust code. apps/apk/ is the vendored upstream app with its own Go and Gradle
 # builds and is not part of this workspace.
 [workspace]
 resolver = "3"

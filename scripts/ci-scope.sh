@@ -17,8 +17,8 @@ classify() (
   code=false android=false markdown=false
   while IFS= read -r -d '' path; do
     case "$path" in
-      # spec/ holds the vectors that the Go tests under android/ read too.
-      android/*|spec/*|scripts/android-emulator.sh|scripts/test-android-firewall.sh)
+      # spec/ holds the vectors that the Go tests under apps/apk/ read too.
+      apps/apk/*|spec/*|scripts/android-emulator.sh|scripts/test-android-firewall.sh)
         code=true android=true ;;
       *.md) markdown=true ;;
       apps/*|hooks/*|docs/brand/*|Cargo.lock|Cargo.toml|rust-toolchain.toml|rustfmt.toml|\

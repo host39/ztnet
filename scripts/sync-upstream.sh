@@ -1,18 +1,18 @@
 #!/usr/bin/env bash
-# Bring android/ up to a newer upstream Tailscale Android release as one
+# Bring apps/apk/ up to a newer upstream Tailscale Android release as one
 # linear commit, keeping our own changes on top.
 #
 # Usage:
 #   scripts/sync-upstream.sh                      # newest stable release-branch/X.Y upstream
 #   scripts/sync-upstream.sh release-branch/1.108 # a specific branch or tag
 #
-# scripts/upstream.env records the upstream commit android/ is based on. The
+# scripts/upstream.env records the upstream commit apps/apk/ is based on. The
 # script fetches that commit and the new one (depth 1 each), takes the upstream
-# diff between them and applies it under android/ with a three-way merge, so our
+# diff between them and applies it under apps/apk/ with a three-way merge, so our
 # changes survive and any overlap shows up as ordinary conflict markers. The
 # result is a normal commit, so the pull request can be rebase merged.
 #
-# Exit status: 0 when android/ was synced or already matches upstream, 2 when
+# Exit status: 0 when apps/apk/ was synced or already matches upstream, 2 when
 # the upstream diff conflicts with our changes (scripts/upstream.env is updated
 # and staged, the conflicts are left for a person), 1 for any other failure.
 set -euo pipefail
@@ -20,7 +20,7 @@ set -euo pipefail
 cd "$(git rev-parse --show-toplevel)"
 
 STATE="scripts/upstream.env"
-PREFIX="android"
+PREFIX="apps/apk"
 
 if [[ -n "$(git status --porcelain)" ]]; then
   echo "Working tree is not clean. Commit or stash first." >&2

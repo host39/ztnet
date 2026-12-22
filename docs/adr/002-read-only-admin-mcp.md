@@ -8,7 +8,7 @@ Accepted (default taken for #7; the owner may still change it)
 
 The requirements ask for an admin-facing service Copilot can use for read-only inspection first, with writes as a separate permission decision. [ADR-001](001-upstream-and-headscale-compatibility.md) settles the interface: one admin integration in the Tailscale API shape for both control servers, a read-only scoped OAuth client and never a full access API key, never Headscale's gRPC or `/api/v1`. Hosted Tailscale serves that API today. Headscale serves it at `/api/v2` from 0.30, which was still a pre-release (0.30.0-alpha.1, 2026-12-17) when this was written.
 
-ZTNET had no code of its own outside the vendored `android/` tree. Community Tailscale MCP servers exist, but they are third-party code holding an admin credential, several offer write tools, and none refuses a client that can write.
+ZTNET had no code of its own outside the vendored `apps/apk/` tree. Community Tailscale MCP servers exist, but they are third-party code holding an admin credential, several offer write tools, and none refuses a client that can write.
 
 ## Decision
 

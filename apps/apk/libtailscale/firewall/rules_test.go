@@ -13,7 +13,7 @@ import (
 
 // TestSharedVectors checks the vectors the Linux helper checks too.
 func TestSharedVectors(t *testing.T) {
-	data, err := os.ReadFile("../../../spec/firewall/vectors.json")
+	data, err := os.ReadFile("../../../../spec/firewall/vectors.json")
 	if err != nil {
 		t.Fatal(err)
 	}

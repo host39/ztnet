@@ -9,7 +9,7 @@
 #   scripts/test-android-firewall.sh <apk> [screenshot folder]
 #
 # The rule decisions themselves (blocked and limited apps, Wi-Fi and mobile data, Skip Exit Node)
-# are covered by `go test ./libtailscale/firewall` in android/, which runs the filter and the
+# are covered by `go test ./libtailscale/firewall` in apps/apk/, which runs the filter and the
 # forwarder end to end with stand-in apps.
 set -euo pipefail
 
