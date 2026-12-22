@@ -27,6 +27,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,6 +59,7 @@ fun FirewallState.listed(): List<AppInfo> {
   return (apps + others).sortedWith(
       compareByDescending<AppInfo> { rule(it.id) != null }
           .thenByDescending { tries(it.id) }
+          .thenBy { it.system }
           .thenBy { it.name.lowercase(Locale.ENGLISH) }
   )
 }
@@ -65,16 +67,19 @@ fun FirewallState.listed(): List<AppInfo> {
 @Composable
 fun FirewallScreen(state: MemberState, nav: Navigator, actions: MemberActions) {
   val firewall = state.firewall
-  var filter by remember { mutableIntStateOf(0) }
+  var group by rememberSaveable { mutableIntStateOf(0) }
+  var filter by rememberSaveable { mutableIntStateOf(0) }
   val listed = remember(firewall.apps, firewall.rules, firewall.attempts) { firewall.listed() }
   val shown = listed.filter { app ->
     val access = firewall.access(app.id)
-    when (filter) {
-      1 -> access.blocked
-      2 -> access.limited && !access.blocked
-      3 -> access.skipExit
-      else -> true
-    }
+    val inGroup = group == 2 || app.system == (group == 1)
+    inGroup &&
+        when (filter) {
+          1 -> access.blocked
+          2 -> access.limited && !access.blocked
+          3 -> access.skipExit
+          else -> true
+        }
   }
   LazyColumn(
       Modifier.fillMaxSize(),
@@ -94,7 +99,8 @@ fun FirewallScreen(state: MemberState, nav: Navigator, actions: MemberActions) {
         if (firewall.supported) FirewallHead(state, nav, actions)
         else Notice("The firewall needs Android 10 or later.", Tone.Warning)
         if (firewall.supported) {
-          Chips(listOf("All", "Blocked", "Limited", "Skips Exit"), filter) { filter = it }
+          Segments(listOf("User Apps", "System Apps", "All Apps"), group) { group = it }
+          Chips(listOf("Any Access", "Blocked", "Limited", "Skips Exit"), filter) { filter = it }
         }
       }
     }
@@ -418,10 +424,12 @@ fun AttemptRow(
 fun AddRuleSheet(state: MemberState, nav: Navigator, actions: MemberActions) {
   var query by remember { mutableStateOf("") }
   val apps =
-      state.firewall.apps.filter {
-        state.firewall.rule(it.id) == null &&
-            it.name.lowercase(Locale.ENGLISH).contains(query.trim().lowercase(Locale.ENGLISH))
-      }
+      state.firewall.apps
+          .filter {
+            state.firewall.rule(it.id) == null &&
+                it.name.lowercase(Locale.ENGLISH).contains(query.trim().lowercase(Locale.ENGLISH))
+          }
+          .sortedBy { it.system }
   Sheet("Add App Rule", { nav.over = null }) {
     Field("App", query, { query = it })
     Column {
@@ -435,7 +443,8 @@ fun AddRuleSheet(state: MemberState, nav: Navigator, actions: MemberActions) {
             horizontalArrangement = Arrangement.spacedBy(12.dp),
         ) {
           AppIcon(app, actions)
-          Words(app.name, Look.label)
+          Words(app.name, Look.label, Modifier.weight(1f))
+          if (app.system) Words("System", Look.note)
         }
       }
     }

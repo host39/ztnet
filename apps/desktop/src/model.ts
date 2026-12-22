@@ -108,6 +108,9 @@ export function accessOf(rule: AppRule | undefined): Access {
   };
 }
 
+/** Whether the firewall knows the app by the path of its program. */
+export const isProgram = (app: string) => app.startsWith("/");
+
 /** The rule that says this, or null when it is what an app without a rule may do. */
 export function ruleOf(app: string, access: Access): AppRule | null {
   const skip = access.skipExit ? { skip_exit: true } : {};
@@ -116,7 +119,8 @@ export function ruleOf(app: string, access: Access): AppRule | null {
     return { app, mode: "block", ...skip };
   }
   if (access.limited) return { app, mode: "limit", sites: access.sites, ...skip };
-  return access.skipExit ? { app, mode: "allow", ...skip } : null;
+  // A program added by its path is only in the list because of its rule.
+  return access.skipExit || isProgram(app) ? { app, mode: "allow", ...skip } : null;
 }
 
 /** Opens one destination: to a blocked app, only that one. */
@@ -192,11 +196,13 @@ const times = (count: number) => (count === 1 ? "once" : `${count} times`);
 export const appName = (apps: App[], id: string) =>
   apps.find((app) => app.id === id)?.name ?? id.split("/").at(-1) ?? id;
 
-/** The installed apps and those with a rule or an attempt: rules first, then attempts. */
+/** The installed apps and those with a rule or an attempt: rules first, then attempts, then the
+ * member's own apps. */
 export function listApps(apps: App[], firewall: Firewall): App[] {
   const known = new Map(apps.map((app) => [app.id, app]));
   for (const { app } of [...firewall.rules.apps, ...firewall.activity]) {
-    if (!known.has(app)) known.set(app, { id: app, name: appName(apps, app), icon: "" });
+    if (!known.has(app))
+      known.set(app, { id: app, name: appName(apps, app), icon: "", system: false });
   }
   const rank = (app: App) =>
     firewall.rules.apps.some((rule) => rule.app === app.id)
@@ -205,7 +211,10 @@ export function listApps(apps: App[], firewall: Firewall): App[] {
         ? 1
         : 2;
   return [...known.values()].sort(
-    (one, other) => rank(one) - rank(other) || one.name.localeCompare(other.name)
+    (one, other) =>
+      rank(one) - rank(other) ||
+      Number(one.system) - Number(other.system) ||
+      one.name.localeCompare(other.name)
   );
 }
 
@@ -236,3 +245,7 @@ export function explain(query: string, apps: App[], firewall: Firewall): Explana
     : " No attempt was blocked this week.";
   return { app, text, attempt: last && !opensNow(last, rule) ? last : null };
 }
+
+/** A path as one word of a shell command. */
+export const quote = (path: string) =>
+  /^[\w./+-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`;

@@ -11,6 +11,7 @@ import {
   listApps,
   open,
   opensNow,
+  quote,
   ruleOf,
   serverUrl,
   siteOf,
@@ -118,7 +119,7 @@ describe("the connection", () => {
 });
 
 test("search explains an app", () => {
-  const apps = [{ id: "weather", name: "Weather Now", icon: "" }];
+  const apps = [{ id: "weather", name: "Weather Now", icon: "", system: false }];
   const answer = explain("why can't weather now load", apps, wall);
   expect(answer?.text).toBe(
     "Weather Now is limited to api.weather.example. It was stopped 4 times this week, last at radar.weather.example."
@@ -127,7 +128,24 @@ test("search explains an app", () => {
   expect(explain("nothing", apps, wall)).toBeNull();
 });
 
-test("apps with a rule come first, also when they are not installed", () => {
-  const apps = [{ id: "a", name: "Aardvark", icon: "" }];
-  expect(listApps(apps, wall).map((app) => app.id)).toEqual(["weather", "a"]);
+test("apps with a rule come first, also when they are not installed, then the member's own", () => {
+  const apps = [
+    { id: "a", name: "Aardvark", icon: "", system: true },
+    { id: "z", name: "Zebra", icon: "", system: false },
+  ];
+  const listed = listApps(apps, wall);
+  expect(listed.map((app) => app.id)).toEqual(["weather", "z", "a"]);
+  expect(listed[0]?.system).toBe(false);
+});
+
+test("a program added by its path stays in the list while it is allowed", () => {
+  const path = "/home/sam/Apps/Paint.AppImage";
+  expect(ruleOf(path, open)).toEqual({ app: path, mode: "allow" });
+  expect(ruleOf("weather", open)).toBeNull();
+  const rules = { apps: [{ app: path, mode: "allow" as const }] };
+  expect(listApps([], { ...wall, rules, activity: [] })).toEqual([
+    { id: path, name: "Paint.AppImage", icon: "", system: false },
+  ]);
+  expect(quote(path)).toBe(path);
+  expect(quote("/opt/it's here")).toBe("'/opt/it'\\''s here'");
 });

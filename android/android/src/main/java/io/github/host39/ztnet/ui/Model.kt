@@ -151,7 +151,8 @@ data class Attempt(
         }
 }
 
-data class AppInfo(val id: String, val name: String)
+/** An app of the phone. Without `system` the member installed it. */
+data class AppInfo(val id: String, val name: String, val system: Boolean = false)
 
 data class FirewallState(
     val supported: Boolean = true,

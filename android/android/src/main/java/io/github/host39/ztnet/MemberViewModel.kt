@@ -6,6 +6,7 @@ import android.Manifest
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.ApplicationInfo
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.net.VpnService
@@ -307,9 +308,16 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
 
   suspend fun loadApps() =
       withContext(Dispatchers.IO) {
+        // Android keeps the flag when an app of the system image is updated.
+        val system =
+            app.packageManager
+                .getInstalledApplications(0)
+                .filter { it.flags and ApplicationInfo.FLAG_SYSTEM != 0 }
+                .map { it.packageName }
+                .toSet()
         val apps =
             InstalledAppsManager(app.packageManager).fetchInstalledApps().map {
-              AppInfo(it.packageName, it.name)
+              AppInfo(it.packageName, it.name, it.packageName in system)
             }
         local.update { it.copy(firewall = it.firewall.copy(apps = apps)) }
       }

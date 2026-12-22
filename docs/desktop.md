@@ -10,7 +10,7 @@ The member's window and system tray menu on Linux (#12), after the design in [#1
 | Home | The one connect switch with the reason for the current state, the device's own address, exit node, trusted networks and a firewall summary. No other device is shown |
 | Exit Node | None, or an exit node the administrator allows, with its latency |
 | Trusted Networks | The networks where ZTNET pauses, or only turns the exit node off ([trusted-networks.md](trusted-networks.md)) |
-| Firewall | The switch, a rule for each app, its sites and Skip Exit Node ([firewall.md](firewall.md)) |
+| Firewall | The switch, a rule for each app, its sites and Skip Exit Node ([firewall.md](firewall.md)); [user and system apps](#user-and-system-apps) and [programs by path](#programs-by-path) |
 | Activity | Blocked attempts of the last seven days with Allow, and the latest 100 connection changes. Allowed traffic is not recorded ([ADR-004](adr/004-no-traffic-logs.md)) |
 | Settings | Local network access, DNS, theme and accent, start on login, tray icon, Back Up and Restore ([backup.md](backup.md)), device name, leaving the network |
 | Search | Pages, apps, sites and settings; for an app also why it is blocked, answered from the device's own rules and attempts |
@@ -24,6 +24,14 @@ The tray menu has the switch, the device's address, the exit nodes, and the way 
 | `Ctrl+,` | Settings |
 | `G`, then a letter | Goes to a page |
 | `?` | Lists the shortcuts |
+
+### User And System Apps
+
+The Firewall page lists the member's own apps first and filters by User Apps, System Apps or both. System apps came with the computer: packages Debian counts as its base, packages the desktop's own package (`ubuntu-desktop`, `task-gnome-desktop`) asks for, packages `apt` added for another one, and the snaps of the system image. Everything else is a user app: packages installed by name, Flatpaks, other snaps, and menu entries in the member's home or `/usr/local`. Nothing on Debian or Ubuntu records who chose a package, so an app that is part of an application suite's package, such as LibreOffice's, counts as a system app.
+
+### Programs By Path
+
+Add App takes any program, also one without a menu entry: type its path (`~/Apps/Paint.AppImage`) or its command (`curl`), or choose the file. The app follows links to the real file, which is what the firewall compares, and refuses scripts and snaps with the reason. The program stays in the list, allowed at first, until Remove Program. A program started from a terminal shares the terminal's rule; Copy Command gives the `ztnet firewall run` line that starts it with its own.
 
 Where the design and the app differ:
 

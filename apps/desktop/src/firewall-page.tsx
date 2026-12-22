@@ -6,11 +6,13 @@ import {
   attemptSite,
   clock,
   describe,
+  isProgram,
   linkOf,
   listApps,
   open,
   opensNow,
   plural,
+  quote,
   siteOf,
   targetOf,
   triesOf,
@@ -32,9 +34,16 @@ import {
   Switch,
 } from "@app/parts";
 import type { App, Attempt } from "@app/state";
+import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 
-const filters = ["All Apps", "Blocked", "Limited", "Skips Exit", "Has Attempts"] as const;
+const groups = [
+  ["user", "User Apps"],
+  ["system", "System Apps"],
+  ["all", "All Apps"],
+] as const;
+
+const filters = ["Any Access", "Blocked", "Limited", "Skips Exit", "Has Attempts"] as const;
 
 const modes = [
   ["network", "Network Only"],
@@ -49,12 +58,14 @@ function modeOf(network: boolean, firewall: boolean): Mode | null {
 
 export function FirewallPage() {
   const { state, apps, app: chosen, openRule, show, setMode, tell } = useApp();
-  const [filter, setFilter] = useState<(typeof filters)[number]>("All Apps");
+  const [group, setGroup] = useState<(typeof groups)[number][0]>("user");
+  const [filter, setFilter] = useState<(typeof filters)[number]>("Any Access");
   const wall = wallOf(state);
   const link = linkOf(state);
   const running = link === "connected" || link === "connecting" || link === "paused";
   const all = listApps(apps, wall);
   const rows = all
+    .filter((app) => group === "all" || app.system === (group === "system"))
     .map((app) => ({
       app,
       access: accessOf(wall.rules.apps.find((rule) => rule.app === app.id)),
@@ -68,7 +79,12 @@ export function FirewallPage() {
     });
   // Also an app the filter hides, or a program that has no rule yet.
   const opened = chosen
-    ? (all.find((app) => app.id === chosen) ?? { id: chosen, name: chosen, icon: "" })
+    ? (all.find((app) => app.id === chosen) ?? {
+        id: chosen,
+        name: appName(apps, chosen),
+        icon: "",
+        system: false,
+      })
     : null;
   return (
     <>
@@ -87,7 +103,7 @@ export function FirewallPage() {
           onClick={() => show("add-rule")}
           disabled={!state.firewall}
         >
-          Add App Rule
+          Add App
         </Button>
       </PageHead>
       {state.firewall_error && <Notice tone="danger">{state.firewall_error}</Notice>}
@@ -103,7 +119,10 @@ export function FirewallPage() {
           back in {plural(wall.status.pending, "second")}.
         </Notice>
       )}
-      <Chips options={filters} value={filter} onChange={setFilter} />
+      <div className="filters">
+        <Segments label="Apps" options={groups} value={group} onChange={setGroup} />
+        <Chips options={filters} value={filter} onChange={setFilter} />
+      </div>
       <div className={opened ? "columns rule-open" : ""}>
         <Card>
           <table>
@@ -164,7 +183,7 @@ export function FirewallPage() {
 }
 
 function RulePanel({ app, onClose }: { app: App; onClose: () => void }) {
-  const { state, now, setAccess } = useApp();
+  const { state, now, setAccess, tell, copy } = useApp();
   const wall = wallOf(state);
   const access = accessOf(wall.rules.apps.find((rule) => rule.app === app.id));
   const attempts = wall.activity.filter((attempt) => attempt.app === app.id);
@@ -204,6 +223,35 @@ function RulePanel({ app, onClose }: { app: App; onClose: () => void }) {
         <h2 className="grow">{app.name}</h2>
         <IconButton icon="close" label="Close" onClick={onClose} />
       </header>
+      {isProgram(app.id) && (
+        <div className="program">
+          <p className="mono">{app.id}</p>
+          <p className="note">
+            Started from a terminal, a program shares the terminal's rule. This command gives it its
+            own.
+          </p>
+          <div className="buttons">
+            <Button
+              icon="copy"
+              onClick={() =>
+                copy(`ztnet firewall run ${quote(app.id)} -- ${quote(app.id)}`, "Command")
+              }
+            >
+              Copy Command
+            </Button>
+            {wall.rules.apps.some((rule) => rule.app === app.id) && (
+              <Button
+                onClick={() => {
+                  tell({ op: "remove", app: app.id });
+                  onClose();
+                }}
+              >
+                Remove Program
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
       <Row title="Network Access" note="Wi-Fi, wired and mobile">
         <Switch
           label="Network Access"
@@ -327,7 +375,7 @@ export function AllowButton({ attempt }: { attempt: Attempt }) {
 }
 
 export function AddRule({ onClose }: { onClose: () => void }) {
-  const { state, apps, openRule } = useApp();
+  const { state, apps, openRule, setAccess } = useApp();
   const [query, setQuery] = useState("");
   const words = query.trim().toLowerCase();
   const wall = wallOf(state);
@@ -335,29 +383,60 @@ export function AddRule({ onClose }: { onClose: () => void }) {
   const found = listApps(apps, wall).filter(
     (app) => !ruled.has(app.id) && app.name.toLowerCase().includes(words)
   );
-  const path = query.trim().startsWith("/") ? query.trim() : "";
+  const [error, setError] = useState("");
+  // The shell finds the program's real file, which is what the firewall compares.
+  const add = async (find: () => Promise<string | null>) => {
+    try {
+      const path = await find();
+      if (path === null) return;
+      if (!ruled.has(path)) await setAccess(path, open);
+      pick(path);
+    } catch (reason) {
+      setError(String(reason));
+    }
+  };
   const pick = (id: string) => {
     openRule(id);
     onClose();
   };
   return (
-    <Dialog title="Add App Rule" onClose={onClose}>
+    <Dialog title="Add App Or Program" onClose={onClose}>
       <div className="dialog-body">
-        <Field label="App Name, Or The Path Of A Program" value={query} onChange={setQuery} focus />
+        <Field
+          label="App Name, Or The Path Or Command Of A Program"
+          value={query}
+          onChange={(value) => {
+            setQuery(value);
+            setError("");
+          }}
+          error={error}
+          focus
+        />
         <div className="box scroll">
-          {path && (
-            <button type="button" className="pick" onClick={() => pick(path)}>
-              <span className="mono grow">{path}</span>
-              Program
-            </button>
-          )}
           {found.map((app) => (
             <button key={app.id} type="button" className="pick" onClick={() => pick(app.id)}>
               <AppIcon app={app} />
               <span className="grow">{app.name}</span>
+              {app.system && <span className="note">System</span>}
             </button>
           ))}
-          {found.length === 0 && !path && <p className="empty">No installed app like this</p>}
+          {words && (
+            <button
+              type="button"
+              className="pick"
+              onClick={() => add(() => invoke<string>("program", { text: query }))}
+            >
+              <span className="mono grow">{query.trim()}</span>
+              <span className="note">Add Program</span>
+            </button>
+          )}
+          {found.length === 0 && !words && <p className="empty">No installed app without a rule</p>}
+        </div>
+        <div className="buttons">
+          <Button onClick={() => add(() => invoke<string | null>("pick_program"))}>
+            Choose A File
+          </Button>
+          <span className="note">Any program on this computer, AppImages included</span>
         </div>
       </div>
     </Dialog>
