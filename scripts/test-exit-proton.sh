@@ -12,7 +12,7 @@
 # KEEP=1 leaves everything running for a look after a failure.
 #
 # Needs root, Docker with Compose, a `proton-pack` image (docs/exit-proton.md), kernel WireGuard,
-# wg, ip, iptables-nft, nsenter, curl and python3. The binaries are the ones scripts/test-policy.sh uses.
+# wg, ip, nft, iptables-nft, nsenter, curl and python3. The binaries are the ones scripts/test-policy.sh uses.
 #
 # The Docker network zt-lab (10.78.0.0/24) is the lab. Namespaces on it: zt-hub (Headscale), zt-lab
 # (a tagged lab device), zt-member and zt-proton, which is both the Proton server and the internet
@@ -58,10 +58,13 @@ cleanup() {
 }
 trap cleanup EXIT
 [[ -z "${KEEP:-}" ]] || trap - EXIT
+in_exit() { nsenter --net="/proc/$(docker inspect -f '{{.State.Pid}}' "$(compose ps -q protonvpn)")/ns/net" "$@"; }
 fail() {
   echo "FAIL: $*" >&2
   compose logs --tail 30 >&2 || true
   tail -n 20 "$work/headscale.log" >&2 || true
+  in_exit ip rule >&2 || true
+  in_exit nft list ruleset >&2 || true
   exit 1
 }
 check() { echo "ok: $*"; }
@@ -238,7 +241,11 @@ compose cp "$work/session.json" protonvpn:/var/lib/proton-pack/session.json 2> /
 until_true 60 offered || fail "the exit is not offered with the tunnel up"
 check "the exit is offered once the tunnel is up"
 
+# Direct paths first: the first handshake otherwise retries through the unreachable relay.
+direct() { ts member ping --timeout=2s -c 5 "$1" > /dev/null 2>&1; }
 exit_ip=$(exit_node TailscaleIPs | tr -d "[]'," | cut -d' ' -f1)
+until_true 60 direct "$exit_ip" || fail "no direct path from the member to the exit"
+until_true 60 direct "$(ts lab ip -4)" || fail "no direct path from the member to the lab device"
 ts member set --exit-node="$exit_ip" --exit-node-allow-lan-access=true
 until_true 30 through_proton || fail "internet traffic does not leave through Proton: '$(source_at member "$internet")'"
 check "internet traffic leaves through Proton"
@@ -266,7 +273,6 @@ until_true 15 tailnet_direct || fail "the member does not reach a lab device dir
 [[ "$(source_at member "$proton")" == 10.78.0.11 ]] || fail "the member's home LAN traffic is not direct"
 check "tailnet and home LAN traffic do not go through Proton"
 
-in_exit() { nsenter --net="/proc/$(docker inspect -f '{{.State.Pid}}' "$(compose ps -q protonvpn)")/ns/net" "$@"; }
 uplink=$(in_exit curl --noproxy "*" -s -m 3 --interface eth0 "http://$internet/" || true)
 [[ "$uplink" == 10.78.0.* ]] || fail "the test cannot see a leak: the lab uplink does not reach the internet"
 # Without its peer the server ignores the exit, like a server that is gone.
