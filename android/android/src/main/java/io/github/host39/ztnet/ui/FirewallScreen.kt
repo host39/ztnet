@@ -404,9 +404,7 @@ fun AttemptRow(
       open && attempt.site in access.sites ->
           Press(
               "Block",
-              {
-                actions.setAccess(attempt.app, access.copy(sites = access.sites - attempt.site))
-              },
+              { actions.setAccess(attempt.app, access.copy(sites = access.sites - attempt.site)) },
           )
       open -> Pill("Allowed Now", Tone.Good)
       attempt.reason == "network" || access.limited && access.blocked ->

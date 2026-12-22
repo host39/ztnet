@@ -335,9 +335,7 @@ fun ExitSheet(state: MemberState, actions: MemberActions, onClose: () -> Unit) {
           "Use the network you are on",
           state.exitNode == null,
           true,
-          {
-            choose(null)
-          },
+          { choose(null) },
       ) {}
       for (exit in state.exitNodes) {
         Line()
