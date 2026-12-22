@@ -38,7 +38,7 @@ Over SSH the firewall rules follow the same protection as any remote change: run
 
 ## Android
 
-The restore and its checks are in the app; saving to and opening a file with the system's file picker comes with the settings screen (#9). Until then the file goes through the control path of the firewall ([firewall-android.md](firewall-android.md)):
+Settings has Back Up and Restore. Both use the system's file picker, so the file can be outside the app, and Restore lists what will change before it changes anything. For tests and support the same goes through the control path of the firewall ([firewall-android.md](firewall-android.md)):
 
 ```sh
 pkg=io.github.host39.ztnet
@@ -47,7 +47,7 @@ adb shell "content call --uri content://$pkg.firewall --method restore-preview -
 adb shell "content call --uri content://$pkg.firewall --method restore --arg '<the backup>'"
 ```
 
-`restore-preview` changes nothing and returns `current`, `backup` and `skipped`, from which a screen shows what will change. `restore` returns the same.
+`restore-preview` changes nothing and returns `current`, `backup` and `skipped`, from which the Restore sheet shows what will change. `restore` returns the same.
 
 ## Checks
 

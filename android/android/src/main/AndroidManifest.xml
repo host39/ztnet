@@ -179,7 +179,7 @@
             android:name="io.github.host39.ztnet.TrustedNetworkReceiver"
             android:exported="false" />
 
-        <!-- ZTNET firewall control path for adb until the screens exist (#33). -->
+        <!-- ZTNET control path for adb: tests and support (#33). -->
         <provider
             android:name="io.github.host39.ztnet.FirewallProvider"
             android:authorities="${applicationId}.firewall"

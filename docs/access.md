@@ -38,7 +38,7 @@ ZTNET clients keep the local network reachable while an exit node carries intern
 
 | Client | Default | Turn it off |
 | --- | --- | --- |
-| Android | Set at each sign-in; an automation intent that selects an exit keeps it on unless it passes `allowLanAccess=false` | The "Allow LAN access" switch in the exit node picker, until the next sign-in |
+| Android | Set at each sign-in; an automation intent that selects an exit keeps it on unless it passes `allowLanAccess=false` | Local Network Access on Home or in Settings, until the next sign-in |
 | Linux | `ztnet setup` runs `tailscale set --exit-node-allow-lan-access=true` | `tailscale set --exit-node-allow-lan-access=false` |
 | OpenWrt router | Not applicable: the router binary has no exit node support ([ADR-005](adr/005-openwrt-router-component.md)) | |
 

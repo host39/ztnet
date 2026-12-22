@@ -1,0 +1,582 @@
+// Copyright (c) ZTNET contributors
+// SPDX-License-Identifier: BSD-3-Clause
+package io.github.host39.ztnet
+
+import android.Manifest
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.net.VpnService
+import android.os.Build
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.content.edit
+import androidx.core.graphics.drawable.toBitmap
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.tailscale.ipn.App
+import com.tailscale.ipn.UninitializedApp
+import com.tailscale.ipn.mdm.MDMSettings
+import com.tailscale.ipn.mdm.ShowHide
+import com.tailscale.ipn.ui.localapi.Client
+import com.tailscale.ipn.ui.model.Ipn
+import com.tailscale.ipn.ui.notifier.Notifier
+import com.tailscale.ipn.ui.util.InstalledAppsManager
+import com.tailscale.ipn.ui.util.set
+import com.tailscale.ipn.ui.viewModel.MainViewModel
+import com.tailscale.ipn.util.TSLog
+import io.github.host39.ztnet.ui.Access
+import io.github.host39.ztnet.ui.AppInfo
+import io.github.host39.ztnet.ui.Attempt
+import io.github.host39.ztnet.ui.ExitOption
+import io.github.host39.ztnet.ui.FirewallState
+import io.github.host39.ztnet.ui.Here
+import io.github.host39.ztnet.ui.Link
+import io.github.host39.ztnet.ui.MemberState
+import io.github.host39.ztnet.ui.Navigator
+import io.github.host39.ztnet.ui.Over
+import io.github.host39.ztnet.ui.Phase
+import io.github.host39.ztnet.ui.RestorePreview
+import io.github.host39.ztnet.ui.RuleDocument
+import io.github.host39.ztnet.ui.Tab
+import io.github.host39.ztnet.ui.ThemeChoice
+import io.github.host39.ztnet.ui.Trusted
+import io.github.host39.ztnet.ui.TrustedNetwork
+import io.github.host39.ztnet.ui.hostName
+import io.github.host39.ztnet.ui.with
+import java.io.ByteArrayOutputStream
+import java.io.InputStream
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.merge
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import libtailscale.Libtailscale
+import org.json.JSONObject
+
+/**
+ * Connects the member's screens to upstream's client, the firewall and trusted networks. What needs
+ * the activity (consent, permissions, files, system settings) is in [MemberApp].
+ */
+class MemberViewModel(private val main: MainViewModel) : ViewModel() {
+  /** `Firewall.status`. */
+  @Serializable
+  private data class Status(
+      val supported: Boolean = false,
+      val on: Boolean = true,
+      val mode: String = "off",
+      val error: String = "",
+      @SerialName("isAlwaysOn") val alwaysOn: Boolean? = null,
+      @SerialName("isLockdownEnabled") val lockdown: Boolean? = null,
+  )
+
+  /** What only this app knows or has to ask for, beside upstream's flows. */
+  private data class Local(
+      val firewall: FirewallState = FirewallState(supported = Firewall.supported),
+      val trusted: Trusted = Trusted(),
+      val nameInBackground: Boolean = true,
+      val latency: Map<String, Int> = emptyMap(),
+      val joining: Boolean = false,
+      val requestedAt: Long = 0,
+      val firewallOnly: Boolean = false,
+      val theme: ThemeChoice = ThemeChoice.System,
+      val accent: Int = 0,
+  )
+
+  val nav = Navigator()
+
+  private val app = App.get()
+  private val saved = app.getSharedPreferences("ztnet-ui", Context.MODE_PRIVATE)
+  private val json = Json {
+    ignoreUnknownKeys = true
+    encodeDefaults = true
+    explicitNulls = false
+  }
+  private val changing = Mutex()
+  private val icons = ConcurrentHashMap<String, ImageBitmap>()
+
+  private val local =
+      MutableStateFlow(
+          Local(
+              requestedAt = saved.getLong(REQUESTED_AT, 0),
+              firewallOnly = saved.getBoolean(FIREWALL_ONLY, false),
+              theme =
+                  ThemeChoice.entries.find { it.name == saved.getString(THEME, null) }
+                      ?: ThemeChoice.System,
+              accent = saved.getInt(ACCENT, 0),
+          )
+      )
+
+  private val _state = MutableStateFlow(MemberState(theme = local.value.theme))
+  val state: StateFlow<MemberState> = _state
+
+  private val _message = MutableStateFlow<String?>(null)
+  val message: StateFlow<String?> = _message
+
+  /** The firewall has rules but Android has not let this app run a VPN yet. */
+  private val _consentNeeded = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
+  val consentNeeded: SharedFlow<Unit> = _consentNeeded
+
+  // Closing the VPN service overwrites the backend's state with Stopping, also while signed out.
+  private var backend = Ipn.State.NoState
+
+  init {
+    viewModelScope.launch {
+      merge(
+              Notifier.state,
+              Notifier.prefs,
+              Notifier.netmap,
+              main.loggedInUser,
+              main.showExpiry,
+              main.healthIcon,
+              main.isVpnActive,
+              MDMSettings.forceEnabled.flow,
+              MDMSettings.exitNodeID.flow,
+              MDMSettings.exitNodesPicker.flow,
+              ConnectionLog.changes,
+              local,
+          )
+          .collect { publish() }
+    }
+    viewModelScope.launch { Notifier.state.collect(::onBackendState) }
+  }
+
+  private fun onBackendState(state: Ipn.State) {
+    when (state) {
+      Ipn.State.Stopping -> if (backend > Ipn.State.NeedsMachineAuth) backend = state
+      else -> backend = state
+    }
+    if (state == Ipn.State.NeedsMachineAuth && local.value.requestedAt == 0L) requested(true)
+    if (state in Ipn.State.Stopped..Ipn.State.Running) {
+      requested(false)
+      if (local.value.firewallOnly) setFirewallOnly(false)
+    }
+    if (state in Ipn.State.NeedsMachineAuth..Ipn.State.Running) {
+      local.update { it.copy(joining = false) }
+    }
+    publish()
+  }
+
+  private fun publish() {
+    val local = local.value
+    val prefs = Notifier.prefs.value
+    val netmap = Notifier.netmap.value
+    val self = netmap?.SelfNode
+    val profile = main.loggedInUser.value
+    val name = self?.nameWithoutTrailingDot.orEmpty()
+    val joined = backend > Ipn.State.NeedsMachineAuth
+    val control = prefs?.ControlURL.orEmpty()
+    val exitOff = local.trusted.exitOnly && local.trusted.paused.isNotEmpty()
+    _state.value =
+        MemberState(
+            phase =
+                when (backend) {
+                  Ipn.State.NoState -> Phase.Loading
+                  Ipn.State.NeedsMachineAuth -> Phase.Waiting
+                  Ipn.State.NeedsLogin,
+                  Ipn.State.InUseOtherUser ->
+                      when {
+                        local.requestedAt > 0 -> Phase.Waiting
+                        local.firewallOnly -> Phase.Ready
+                        else -> Phase.Join
+                      }
+                  else -> Phase.Ready
+                },
+            link =
+                when {
+                  !joined -> Link.NotJoined
+                  backend == Ipn.State.Running && main.isVpnActive.value -> Link.Connected
+                  !local.trusted.exitOnly && local.trusted.paused.isNotEmpty() -> Link.Paused
+                  backend == Ipn.State.Starting -> Link.Connecting
+                  else -> Link.Off
+                },
+            network = profile?.NetworkProfile?.tailnetNameForDisplay().orEmpty(),
+            server = control.ifEmpty { HOSTED },
+            selfHosted =
+                control.isEmpty() || Uri.parse(control).host?.endsWith("tailscale.com") != true,
+            member =
+                profile?.UserProfile?.let { it.DisplayName.ifEmpty { it.LoginName } }.orEmpty(),
+            device = name.substringBefore('.').ifEmpty { hostName(app.getDeviceName()) },
+            ipv4 = self?.primaryIPv4Address.orEmpty(),
+            joining = local.joining,
+            requestedAt = local.requestedAt,
+            switchLocked = MDMSettings.forceEnabled.flow.value.value,
+            keyExpires = main.showExpiry.value,
+            healthWarnings = if (main.healthIcon.value == null || !joined) 0 else 1,
+            exitNode = prefs?.activeExitNodeID ?: if (exitOff) prefs?.selectedExitNodeID else null,
+            exitNodes =
+                netmap
+                    ?.Peers
+                    .orEmpty()
+                    .filter { it.isExitNode && !it.isMullvadNode }
+                    .map {
+                      ExitOption(
+                          it.StableID,
+                          it.displayName.substringBefore('.'),
+                          "",
+                          it.Online == true,
+                          local.latency[it.StableID],
+                      )
+                    }
+                    .sortedWith(compareBy({ !it.online }, { it.name })),
+            exitLocked =
+                MDMSettings.exitNodesPicker.flow.value.value != ShowHide.Show ||
+                    MDMSettings.exitNodeID.flow.value.value != null,
+            lanAccess = prefs?.ExitNodeAllowLANAccess ?: true,
+            useDns = prefs?.CorpDNS ?: true,
+            dnsSuffix = name.substringAfter('.', ""),
+            trusted = local.trusted,
+            nameInBackground = local.nameInBackground,
+            firewall = local.firewall,
+            changes = ConnectionLog.changes.value,
+            theme = local.theme,
+            accent = local.accent,
+        )
+  }
+
+  /** Reads what has no flow of its own: the firewall, its attempts and the trusted networks. */
+  suspend fun refresh() =
+      withContext(Dispatchers.IO) {
+        try {
+          read()
+        } catch (e: Exception) {
+          TSLog.e(TAG, "Reading the device's state failed: $e")
+        }
+      }
+
+  private fun read() {
+    Firewall.init(app)
+    ConnectionLog.load(app)
+    val status: Status = json.decodeFromString(Firewall.status())
+    // A saved document that does not load has no rules to read; the status says why.
+    val loaded = status.error.isEmpty()
+    val rules = if (loaded) rules() else RuleDocument()
+    val attempts: List<Attempt> =
+        if (loaded) json.decodeFromString(Libtailscale.firewallActivity()) else emptyList()
+    val trusted = TrustedNetworks.status(app)
+    local.update {
+      it.copy(
+          firewall =
+              it.firewall.copy(
+                  supported = status.supported,
+                  on = status.on,
+                  active = status.mode != "off",
+                  alwaysOn = status.alwaysOn,
+                  lockdown = status.lockdown,
+                  error = status.error,
+                  rules = rules.apps,
+                  attempts = attempts,
+              ),
+          trusted = trusted,
+          nameInBackground = nameInBackground(),
+      )
+    }
+  }
+
+  private fun rules(): RuleDocument = json.decodeFromString(Libtailscale.firewallRules())
+
+  suspend fun loadApps() =
+      withContext(Dispatchers.IO) {
+        val apps =
+            InstalledAppsManager(app.packageManager).fetchInstalledApps().map {
+              AppInfo(it.packageName, it.name)
+            }
+        local.update { it.copy(firewall = it.firewall.copy(apps = apps)) }
+      }
+
+  private fun nameInBackground(): Boolean {
+    val permission =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+          Manifest.permission.ACCESS_BACKGROUND_LOCATION
+        } else {
+          Manifest.permission.ACCESS_FINE_LOCATION
+        }
+    return app.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
+  }
+
+  fun messageShown() {
+    _message.value = null
+  }
+
+  private fun failed(error: Throwable) {
+    _message.value =
+        error.message?.replaceFirstChar { it.uppercase() } ?: "That did not work. Try again."
+  }
+
+  /** Runs one change after the other, then shows the device as it is. */
+  private fun change(work: () -> Unit) {
+    viewModelScope.launch {
+      try {
+        changing.withLock { withContext(Dispatchers.IO) { work() } }
+      } catch (e: Exception) {
+        failed(e)
+      }
+      refresh()
+    }
+  }
+
+  private fun editPrefs(edit: Ipn.MaskedPrefs.() -> Unit) {
+    Client(viewModelScope).editPrefs(Ipn.MaskedPrefs().apply(edit)) { it.onFailure(::failed) }
+  }
+
+  fun join(server: String?, token: String, device: String) {
+    val prefs =
+        Ipn.MaskedPrefs().apply {
+          ControlURL = server ?: HOSTED
+          Hostname = device
+        }
+    if (token.isEmpty()) requested(true) else local.update { it.copy(joining = true) }
+    main.login(prefs, token.ifEmpty { null }) { result ->
+      result.onFailure {
+        requested(false)
+        local.update { it.copy(joining = false) }
+        failed(it)
+      }
+    }
+    if (token.isEmpty()) return
+    viewModelScope.launch {
+      delay(JOIN_TIMEOUT_MS)
+      if (!local.value.joining) return@launch
+      local.update { it.copy(joining = false) }
+      _message.value =
+          Notifier.health.value?.Warnings?.get("login-state")?.Text?.ifEmpty { null }
+              ?: "The server did not let this phone in. Check its address and the token."
+    }
+  }
+
+  private fun requested(yes: Boolean) {
+    val at = if (yes) System.currentTimeMillis() / 1000 else 0
+    if (at == local.value.requestedAt) return
+    saved.edit { putLong(REQUESTED_AT, at) }
+    local.update { it.copy(requestedAt = at) }
+  }
+
+  fun useOnlyFirewall() = setFirewallOnly(true)
+
+  private fun setFirewallOnly(on: Boolean) {
+    saved.edit { putBoolean(FIREWALL_ONLY, on) }
+    local.update { it.copy(firewallOnly = on) }
+    if (on) nav.open(Tab.Firewall) else nav.home()
+  }
+
+  fun checkAgain() {
+    if (backend == Ipn.State.NeedsLogin) {
+      // Opens the server's sign-in page again.
+      Client(viewModelScope).startLoginInteractive { it.onFailure(::failed) }
+    } else {
+      _message.value = "Your administrator has not approved this phone yet"
+    }
+  }
+
+  fun signOut() {
+    Client(viewModelScope).logout { it.onFailure(::failed) }
+    Notifier.browseToURL.set(null)
+    requested(false)
+    nav.home()
+  }
+
+  fun signInAgain() = main.login()
+
+  fun rename(device: String) = editPrefs { Hostname = device }
+
+  fun connect(on: Boolean) {
+    when {
+      on -> main.showVPNPermissionLauncherIfUnauthorized()
+      // Only the tunnel stops; the VPN service stays for the firewall.
+      Firewall.enabled() -> {
+        TrustedNetworks.onMemberSwitch(app, false)
+        app.setWantRunning(false)
+      }
+      else -> UninitializedApp.get().stopVPN()
+    }
+  }
+
+  fun chooseExit(id: String?) = editPrefs { ExitNodeID = id.orEmpty() }
+
+  fun measureExits() {
+    val exits = Notifier.netmap.value?.Peers.orEmpty().filter { it.isExitNode && !it.isMullvadNode }
+    for (exit in exits.filter { it.Online == true }) {
+      Client(viewModelScope).ping(exit) { result ->
+        result.onSuccess { ping ->
+          if (ping.Err.isNotEmpty()) return@onSuccess
+          val ms = (ping.LatencySeconds * 1000).toInt().coerceAtLeast(1)
+          local.update { it.copy(latency = it.latency + (exit.StableID to ms)) }
+        }
+      }
+    }
+  }
+
+  fun setLanAccess(on: Boolean) = editPrefs { ExitNodeAllowLANAccess = on }
+
+  fun setUseDns(on: Boolean) = editPrefs { CorpDNS = on }
+
+  fun editTrusted(edit: (Trusted) -> Trusted) = change {
+    val config = edit(TrustedNetworks.status(app)).copy(paused = "", anyway = "")
+    Libtailscale.trustedSetConfig(TrustedNetworks.dir(app), json.encodeToString(config))
+    TrustedNetworks.evaluateSoon(app)
+  }
+
+  fun trust(network: TrustedNetwork) = editTrusted { trusted ->
+    trusted.copy(networks = trusted.networks.filter { it.name != network.name } + network)
+  }
+
+  fun distrust(name: String) = editTrusted { trusted ->
+    trusted.copy(networks = trusted.networks.filter { it.name != name })
+  }
+
+  suspend fun here(check: String?): Here =
+      withContext(Dispatchers.IO) {
+        val here = JSONObject(TrustedNetworks.here(app))
+        val target = check ?: here.getString("check")
+        val ssid = here.getString("ssid")
+        when {
+          here.getString("network") != "local" ->
+              Here(ssid, target, "", "Connect to the Wi-Fi network first")
+          target.isEmpty() -> Here(ssid, target, "", "This network names no router")
+          else ->
+              try {
+                Here(ssid, target, TrustedNetworks.pin(app, target))
+              } catch (_: Exception) {
+                Here(
+                    ssid,
+                    target,
+                    "",
+                    "$target does not answer over HTTPS. Enter another device on this network that does, such as nas:443.",
+                )
+              }
+        }
+      }
+
+  fun setFirewall(on: Boolean) = change {
+    Libtailscale.firewallSetOn(on)
+    applyFirewall()
+  }
+
+  fun setAccess(id: String, access: Access) = change {
+    Libtailscale.firewallSetRules(json.encodeToString(rules().apps.with(id, access)))
+    applyFirewall()
+  }
+
+  /**
+   * Runs the VPN service when there are rules to enforce, and not only for a firewall that is off.
+   */
+  private fun applyFirewall() {
+    val running = json.decodeFromString<Status>(Firewall.status()).mode != "off"
+    when {
+      !Firewall.enabled() -> Firewall.stop(app)
+      running -> {}
+      VpnService.prepare(app) == null -> Firewall.start(app)
+      else -> _consentNeeded.tryEmit(Unit)
+    }
+  }
+
+  fun consentGiven() {
+    UninitializedApp.get().getAppScopedViewModel().setVpnPrepared(true)
+    change(::applyFirewall)
+  }
+
+  fun consentRefused() {
+    _message.value = "Without VPN permission Android does not let ZTNET enforce your rules"
+  }
+
+  suspend fun icon(id: String): ImageBitmap? =
+      icons[id]
+          ?: withContext(Dispatchers.IO) {
+            try {
+              val icon = app.packageManager.getApplicationIcon(id).toBitmap(ICON_PX, ICON_PX)
+              icon.asImageBitmap().also { icons[id] = it }
+            } catch (_: PackageManager.NameNotFoundException) {
+              null
+            }
+          }
+
+  fun setTheme(theme: ThemeChoice) {
+    saved.edit { putString(THEME, theme.name) }
+    local.update { it.copy(theme = theme) }
+  }
+
+  fun setAccent(accent: Int) {
+    saved.edit { putInt(ACCENT, accent) }
+    local.update { it.copy(accent = accent) }
+  }
+
+  fun writeBackup(to: Uri) = change {
+    val backup = Libtailscale.backupCreate(app.getLibtailscaleApp(), TrustedNetworks.dir(app))
+    val out = app.contentResolver.openOutputStream(to, "wt") ?: error("The file cannot be written")
+    out.use { it.write(backup.toByteArray()) }
+    _message.value = "Backed up"
+  }
+
+  fun readBackup(from: Uri) {
+    viewModelScope.launch {
+      try {
+        nav.over =
+            withContext(Dispatchers.IO) {
+              val input =
+                  app.contentResolver.openInputStream(from) ?: error("The file cannot be read")
+              val file = input.use { it.readBytes(BACKUP_LIMIT) }.decodeToString()
+              val preview =
+                  Libtailscale.backupPreview(
+                      app.getLibtailscaleApp(),
+                      TrustedNetworks.dir(app),
+                      file,
+                  )
+              Over.Restore(file, json.decodeFromString<RestorePreview>(preview))
+            }
+      } catch (e: Exception) {
+        failed(e)
+      }
+    }
+  }
+
+  private fun InputStream.readBytes(limit: Int): ByteArray {
+    val out = ByteArrayOutputStream()
+    val buffer = ByteArray(8192)
+    while (true) {
+      val count = read(buffer)
+      if (count < 0) return out.toByteArray()
+      out.write(buffer, 0, count)
+      check(out.size() <= limit) { "This file is too large to be a ZTNET backup" }
+    }
+  }
+
+  fun restore(file: String) = change {
+    Libtailscale.backupRestore(app.getLibtailscaleApp(), TrustedNetworks.dir(app), file)
+    TrustedNetworks.evaluateSoon(app)
+    applyFirewall()
+    _message.value = "Restored"
+  }
+
+  fun copy(text: String) {
+    app.getSystemService(ClipboardManager::class.java)
+        .setPrimaryClip(ClipData.newPlainText("ZTNET", text))
+    // From Android 13 the system says so itself.
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) _message.value = "Copied"
+  }
+
+  private companion object {
+    const val TAG = "MemberViewModel"
+    const val HOSTED = "https://controlplane.tailscale.com"
+    const val JOIN_TIMEOUT_MS = 30_000L
+    const val ICON_PX = 96
+    const val BACKUP_LIMIT = 1024 * 1024
+    const val REQUESTED_AT = "requested-at"
+    const val FIREWALL_ONLY = "firewall-only"
+    const val THEME = "theme"
+    const val ACCENT = "accent"
+  }
+}

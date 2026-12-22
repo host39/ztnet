@@ -1,6 +1,6 @@
 # The Firewall on Android
 
-ZTNET enforces per-app firewall rules on Android inside its own VPN service (#33), because Android runs one VPN at a time. The design and its reasons are [ADR-003](adr/003-firewall-enforcement.md); Linux is in [firewall.md](firewall.md). There are no screens yet; they come with #10 and use the calls below.
+ZTNET enforces per-app firewall rules on Android inside its own VPN service (#33), because Android runs one VPN at a time. The design and its reasons are [ADR-003](adr/003-firewall-enforcement.md); Linux is in [firewall.md](firewall.md). The screens are in [android.md](android.md).
 
 ## Rules
 
@@ -24,7 +24,7 @@ The rule document is the one Linux uses, and [`spec/firewall/vectors.json`](../s
 
 `networks` blocks the app's internet on Wi-Fi or on mobile data whatever the mode. `skip_exit` sends the app's internet traffic outside the exit node while its mode still applies. An app without a rule is allowed, and so is everything that is not an app (UIDs below 10000, such as the system's own resolver). Apps that share a UID share the rule of the first of their packages that has one.
 
-The firewall is on while some app has a rule, and only on Android 10 or later. The document is validated before anything changes; a refused document leaves the rules in force. It is saved in the app's no-backup storage (`files/firewall/firewall.json` under `noBackupFilesDir`), so it is not copied by Android backups.
+The firewall runs while some app has a rule, unless the member turned it off (Network Only), and only on Android 10 or later. Off keeps the rules (`firewall-off` beside them says so). The document is validated before anything changes; a refused document leaves the rules in force. It is saved in the app's no-backup storage (`files/firewall/firewall.json` under `noBackupFilesDir`), so it is not copied by Android backups.
 
 ## How It Works
 
@@ -41,13 +41,13 @@ Firewall-only mode needs no tailnet: when Tailscale has no tunnel up (signed out
 
 ## Fail Closed and Boot
 
-- If the service stops, Android routes traffic normally unless the member turned on **Always-on VPN** and **Block connections without VPN** for ZTNET in system settings. ZTNET cannot turn them on; `status` reports `isAlwaysOn` and `isLockdownEnabled` so the screens (#10) can ask.
+- If the service stops, Android routes traffic normally unless the member turned on **Always-on VPN** and **Block connections without VPN** for ZTNET in system settings. ZTNET cannot turn them on; `status` reports `isAlwaysOn` and `isLockdownEnabled`, and the Firewall screen asks for them.
 - With Always-on VPN, Android starts the service after a reboot, the saved rules load before the VPN is built, and firewall-only mode starts if no tailnet is signed in.
 - The member can always open ZTNET and undo a rule: ZTNET's own traffic never passes the filter.
 
 ## Control Path
 
-Until the screens exist, `adb` drives the firewall through a content provider that only holders of the `DUMP` permission (the shell and the system) may call. Package `io.github.host39.ztnet`:
+For tests and support, `adb` drives the firewall through a content provider that only holders of the `DUMP` permission (the shell and the system) may call. Package `io.github.host39.ztnet`:
 
 ```sh
 pkg=io.github.host39.ztnet
@@ -61,7 +61,7 @@ adb shell content call --uri content://$pkg.firewall --method activity
 
 | Method | Result |
 | --- | --- |
-| `status` | `{"enabled","apps","flows","connected","exit","supported","mode","serviceRunning","isAlwaysOn","isLockdownEnabled"}`; `mode` is `off`, `firewall-only` or `combined`; `error` when the saved rules could not load |
+| `status` | `{"on","enabled","apps","flows","connected","exit","supported","mode","serviceRunning","isAlwaysOn","isLockdownEnabled"}`; `on` is the member's switch and `enabled` whether there is something to enforce; `mode` is `off`, `firewall-only` or `combined`; `error` when the saved rules could not load |
 | `rules` | The rule document |
 | `set-rules` | Validates, saves and applies the document in `--arg`; returns it |
 | `activity` | A list of `{"app","destination","domain","reason","count","first","last"}`, times in Unix seconds |
@@ -83,6 +83,6 @@ A refused call answers `error=` with the reason instead of `result=`.
 | Check | Covers |
 | --- | --- |
 | `go test ./libtailscale/firewall` (in `android/`) | Rule validation, the shared vectors, packet and DNS parsing, Activity, and the filter with the forwarder end to end: stand-in apps on a user space stack reach loopback servers through protected sockets, blocked, limited and Wi-Fi-only apps are stopped, DNS answers open listed domains, and the routing to Tailscale in combined mode and with an exit node |
-| `scripts/test-android-firewall.sh <apk>` | On an emulator (CI, Android 10; set `ZTNET_TEST_HOST` to this machine's address for a phone): install, rules through the control path, firewall-only VPN without a tailnet, traffic to a local web server through the filter and the forwarder, rules surviving the app being killed, and a backup restored after a reinstall |
+| `scripts/test-android-firewall.sh <apk>` | On an emulator (CI, Android 10; set `ZTNET_TEST_HOST` to this machine's address for a phone): install, rules through the control path, firewall-only VPN without a tailnet, traffic to a local web server through the filter and the forwarder, rules surviving the app being killed, the screens from Join to a rule changed by hand, and a backup restored after a reinstall |
 
 Not yet checked by a run: blocked and limited real apps on a phone over Wi-Fi and mobile data, combined mode with a real tailnet and exit node, Always-on with lockdown across a reboot, Private DNS, and battery use. They are the acceptance checks of #33 and #10.

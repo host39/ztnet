@@ -57,7 +57,6 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import com.tailscale.ipn.mdm.MDMSettings
-import com.tailscale.ipn.mdm.ShowHide
 import com.tailscale.ipn.ui.dataSource.DNSSettingsDataSourceImpl
 import com.tailscale.ipn.ui.dataSource.ExitNodePickerDataSourceImpl
 import com.tailscale.ipn.ui.dataSource.HealthDataSourceImpl
@@ -111,8 +110,6 @@ import com.tailscale.ipn.ui.view.LoginQRView
 import com.tailscale.ipn.ui.view.LoginWithAuthKeyView
 import com.tailscale.ipn.ui.view.LoginWithCustomControlURLView
 import com.tailscale.ipn.ui.view.MDMSettingsDebugView
-import com.tailscale.ipn.ui.view.MainView
-import com.tailscale.ipn.ui.view.MainViewNavigation
 import com.tailscale.ipn.ui.view.ManagedByView
 import com.tailscale.ipn.ui.view.MullvadExitNodePickerListView
 import com.tailscale.ipn.ui.view.MullvadExitNodePickerView
@@ -140,6 +137,7 @@ import com.tailscale.ipn.ui.viewModel.SettingsNav
 import com.tailscale.ipn.ui.viewModel.UserSwitcherNav
 import com.tailscale.ipn.util.ShareFileHelper
 import com.tailscale.ipn.util.TSLog
+import io.github.host39.ztnet.MemberApp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -191,12 +189,8 @@ class MainActivity : ComponentActivity() {
 
     val rm = getSystemService(Context.RESTRICTIONS_SERVICE) as RestrictionsManager
     MDMSettings.update(App.get(), rm)
-    if (
-        MDMSettings.onboardingFlow.flow.value.value == ShowHide.Hide ||
-            MDMSettings.authKey.flow.value.value != null
-    ) {
-      setIntroScreenViewed(true)
-    }
+    // ZTNET: Join is the first screen, without upstream's introduction before it.
+    setIntroScreenViewed(true)
     // (jonathan) TODO: Force the app to be portrait on small screens until we have
     // proper landscape layout support
     if (!isLandscapeCapable()) {
@@ -359,19 +353,6 @@ class MainActivity : ComponentActivity() {
                   ) + fadeOut(animationSpec = tween(500, easing = LinearOutSlowInEasing))
                 },
             ) {
-              val mainViewNav =
-                  MainViewNavigation(
-                      onNavigateToSettings = { navController.navigate(SettingsRoute) },
-                      onNavigateToPeerDetails = {
-                        navController.navigate(PeerDetailsRoute(it.StableID))
-                      },
-                      onNavigateToExitNodes = { navController.navigate(ExitNodesRoute) },
-                      onNavigateToHealth = { navController.navigate(HealthRoute) },
-                      onNavigateToSearch = {
-                        viewModel.enableSearchAutoFocus()
-                        navController.navigate(SearchRoute)
-                      },
-                  )
               val settingsNav =
                   SettingsNav(
                       onNavigateToBugReport = { navController.navigate(BugReportRoute) },
@@ -417,10 +398,11 @@ class MainActivity : ComponentActivity() {
                   )
 
               composable<MainRoute>(enterTransition = { fadeIn(animationSpec = tween(150)) }) {
-                MainView(
-                    loginAtUrl = ::login,
-                    navigation = mainViewNav,
-                    viewModel = viewModel,
+                // ZTNET member UI (#9)
+                MemberApp(
+                    main = viewModel,
+                    onHealth = { navController.navigate(HealthRoute) },
+                    onMoreSettings = { navController.navigate(SettingsRoute) },
                 )
               }
               composable<SearchRoute> {

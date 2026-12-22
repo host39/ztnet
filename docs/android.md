@@ -1,0 +1,39 @@
+# The Android App
+
+The member's screens on Android (#9, #10) follow the design in [#17](https://github.com/host39/ztnet/issues/17). Under them runs the official Tailscale client ([ADR-001](adr/001-upstream-and-headscale-compatibility.md)); what differs from upstream is in the [README](../README.md#our-custom-changes).
+
+## What Each Screen Does
+
+| Screen | What it does |
+| --- | --- |
+| Join A Network | Server type, server address, invite token and device name; or a sign-in in the browser; or Use Only The Firewall, without any network |
+| Waiting For Approval | Shown until the administrator approves the device; it then connects by itself |
+| Home | The one connect switch with the reason for the current state, the device's own address, exit node, trusted networks, local network access, DNS and a firewall summary. No other device is shown |
+| Exit Node | None, or an exit node the administrator allows, with its latency |
+| Trusted Networks | The networks where ZTNET pauses, or only turns the exit node off ([trusted-networks.md](trusted-networks.md)) |
+| Firewall, App Rule | Network, Firewall or Both; Wi-Fi, mobile data, Skip Exit Node and destinations for each app ([firewall-android.md](firewall-android.md)) |
+| Activity | Blocked attempts of the last seven days with Allow, and the latest 100 connection changes. Allowed traffic is not recorded ([ADR-004](adr/004-no-traffic-logs.md)) |
+| Search | Apps, destinations and settings; for an app also why it is blocked, answered from the phone's own rules and attempts |
+| Settings | DNS, theme and accent, Back Up and Restore ([backup.md](backup.md)), device name, leaving the network; More Settings opens upstream's own settings |
+
+With the connect switch off, a firewall with rules keeps running: only the tunnel stops. Turning ZTNET off from the Quick Settings tile or the notification stops both, and the Firewall screen then says so.
+
+Where the design and the app differ:
+
+- Search has no Ask AI tab, because no model runs on the phone and rules and attempts are not sent anywhere. The answer about an app comes from fixed rules.
+- Activity has no Allowed filter ([ADR-004](adr/004-no-traffic-logs.md)).
+- Mullvad and ProtonVPN are not in the exit list; ProtonVPN is an exit node of the lab ([ADR-007](adr/007-provider-exits.md)).
+- DNS servers are set by the administrator, so there is no list to add to.
+
+## Code
+
+| Path under `android/android/src/main/java/io/github/host39/ztnet/` | Role |
+| --- | --- |
+| `ui/` | The screens, plain Compose without Android classes: `MemberState` in, `MemberActions` out. `Model.kt` holds the rules the screens share and has unit tests |
+| `MemberViewModel.kt` | Builds the state from upstream's client, the firewall and trusted networks, and carries out the actions |
+| `MemberApp.kt` | What needs the activity: VPN consent, permissions, file pickers, the back key and the fonts |
+| `ConnectionLog.kt` | The connection changes and their reasons, kept on the device |
+
+The fonts (Outfit, Inter and JetBrains Mono, SIL Open Font License, text in `assets/fonts-OFL.txt`) are subsets with Latin letters; other scripts fall back to the system's font.
+
+`scripts/test-android-firewall.sh` walks through the screens on an emulator in CI and keeps screenshots.

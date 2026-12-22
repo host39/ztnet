@@ -102,7 +102,7 @@ func protectSocket(fd int) bool {
 }
 
 // FirewallEnabled reports whether the firewall is on: supported on this
-// device and some app has a rule.
+// device, not turned off by the member, and some app has a rule.
 func FirewallEnabled() bool {
 	fw := currentFirewall()
 	return fw != nil && ztnetFirewall.host.Supported() && fw.Enabled()
@@ -126,8 +126,23 @@ func FirewallSetRules(document string) error {
 	if !ztnetFirewall.host.Supported() {
 		return errors.New("the firewall needs Android 10 or later")
 	}
+	return firewallApply(fw, func() error { return fw.SetRules([]byte(document)) })
+}
+
+// FirewallSetOn turns the firewall on or off; its rules stay.
+func FirewallSetOn(on bool) error {
+	fw := currentFirewall()
+	if fw == nil {
+		return firewallUnavailable()
+	}
+	return firewallApply(fw, func() error { return fw.SetOn(on) })
+}
+
+// firewallApply makes a change and has the VPN rebuilt if it turned the
+// firewall on or off.
+func firewallApply(fw *firewall.Firewall, change func() error) error {
 	was := fw.Enabled()
-	if err := fw.SetRules([]byte(document)); err != nil {
+	if err := change(); err != nil {
 		return err
 	}
 	if was != fw.Enabled() {

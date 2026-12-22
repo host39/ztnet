@@ -17,8 +17,8 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 
 | Requirement | Covered by |
 | --- | --- |
-| Join with server address and administrator-issued token | Existing: the inherited Android app has custom control server login (`CustomControlURLLoginDataSource`) and auth key login (`AuthKeyLoginDataSource`). ZTNET flow and screens: #9 (Android), #12 (desktop), #11 (iOS, human-blocked) |
-| Pending approval, own IP, online status, connect/disconnect | #9, #12, #11; design in #17 |
+| Join with server address and administrator-issued token | #9: the Join screen on Android ([android.md](../android.md)), with an invite token or the browser; #12 (desktop), #11 (iOS, human-blocked) |
+| Pending approval, own IP, online status, connect/disconnect | #9 on Android ([android.md](../android.md)); #12, #11; design in #17 |
 | Ordinary users never see the rest of the topology or other devices | #9, #12 acceptance criteria; #8 for the admin side |
 | Hosted Tailscale and Headscale both supported | ADR-001 (Headscale from 0.29 stable); verified per client in #9 and #12 |
 | Administrator issues invites, approves devices, controls access and exit permissions | #8 (Headscale web UI evaluation), hosted Tailscale console; no ZTNET admin UI (ADR-001) |
@@ -28,7 +28,7 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 | Copilot writes through MCP | Deferred: a separate permission decision after #7 |
 | Pause on a trusted home network, resume on leaving, keep a manual disconnect | #13 ([ADR-008](../adr/008-pause-on-trusted-networks.md), [trusted-networks.md](../trusted-networks.md)): Android and Linux; or only the exit node off at home (owner, 2026-12-20) |
 | Reliable, battery-efficient VPN and DNS background handling | #13 (wake-ups only while paused; battery and real transitions checked on devices with the owner); #9 and #12 for the clients |
-| Back up and restore the whole configuration on the device, without an account or a server | #52 ([backup.md](../backup.md)): Android and Linux; the file picker and screens come with #9 and #12. Routers use OpenWrt's own backup ([openwrt.md](../openwrt.md)) |
+| Back up and restore the whole configuration on the device, without an account or a server | #52 ([backup.md](../backup.md)): Android and Linux; on Android in Settings, on Linux with commands until #12. Routers use OpenWrt's own backup ([openwrt.md](../openwrt.md)) |
 | Trusted network automation on routers | Out of scope (requirements exclude stationary routers) |
 | Tailscale SSH and file sharing | Out of scope for the minimal client (#6): no `ssh` rules in the reference policy, file sharing turned off on the server ([access.md](../access.md)) |
 
@@ -37,8 +37,8 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 | Requirement | Covered by |
 | --- | --- |
 | Firewall-only, network-only and combined modes | #10 (screens), [ADR-003](../adr/003-firewall-enforcement.md) (#31), #32 (Linux), #33 (Android) |
-| Per-app Wi-Fi/mobile blocks, IP/domain allowlists, visible attempts, per-app exit bypass (Android first) | #10 (screens), #33 (Android enforcement, [firewall-android.md](../firewall-android.md)), #32 (Linux, without Wi-Fi/mobile) |
-| Explicit firewall bypass toggle | Assessed in #10; may be dropped as redundant |
+| Per-app Wi-Fi/mobile blocks, IP/domain allowlists, visible attempts, per-app exit bypass (Android first) | #10 (screens, [android.md](../android.md)), #33 (Android enforcement, [firewall-android.md](../firewall-android.md)), #32 (Linux, without Wi-Fi/mobile) |
+| Explicit firewall bypass toggle | Dropped: Allow Everything, Skip Exit Node and Network Only cover it (#10) |
 | Firewall on desktop | #10 and #32 on Linux. Windows (#34) parked for later, macOS (#35) parked, probably never (ADR-003) |
 | Firewall enforced by ZTNET with no manual UFW, nftables, iptables, pf or Windows Firewall setup; no lockout; rules kept across reboot | ADR-003 (#31), then #32 and #33 |
 | Firewall on the router | Out of scope (ADR-003): no per-device router firewall; #15 uses fw4 only for its own interface |
@@ -56,7 +56,7 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 | Router as an exit itself | Deferred (ADR-005): left out of the router binary |
 | Shared device component with Headquarter | #3 (decided, host39/headquarter ADR-006); bundle on Linux #27 ([docs/linux.md](../linux.md)), on OpenWrt #28 ([docs/openwrt.md](../openwrt.md)); network status in Headquarter host39/headquarter#105 |
 | System logs, not only application logs, from the bundled Headquarter agent | #27, #28 |
-| Align remaining identifiers with ZTNET | #4: application ID and app name done; README "Our Custom Changes" lists what stays upstream. Icons wait for #17 and #9 |
+| Align remaining identifiers with ZTNET | #4: application ID and app name done; README "Our Custom Changes" lists what stays upstream. Icons: #9 |
 | Verify whether Headscale has an admin UI before building one | #8 |
 
 ## What to Validate

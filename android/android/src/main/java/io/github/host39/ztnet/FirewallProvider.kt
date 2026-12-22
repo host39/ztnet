@@ -13,15 +13,15 @@ import com.tailscale.ipn.UninitializedApp
 import libtailscale.Libtailscale
 
 /**
- * The firewall's control path until the screens exist (#10): `adb shell content call`. The manifest
- * guards it with the DUMP permission, which only the shell and the system hold.
+ * A control path for tests and support: `adb shell content call`. The manifest guards it with the
+ * DUMP permission, which only the shell and the system hold.
  *
  * Methods: `status`, `rules`, `set-rules` (the rule document as the argument), `activity`,
- * `start-vpn` and `stop-vpn`. Trusted networks (#13) until their screens exist: `trusted`,
- * `set-trusted` (`{"enabled","home","networks"}` as the argument), `trusted-here` (the current
- * Wi-Fi name and gateway) and `trusted-pin` (a host:port, the router check on the current network).
- * Backup and restore (#52) until their screens exist: `backup`, `restore-preview` and `restore`,
- * both with the backup as the argument. The result is under `result`, or an error under `error`.
+ * `start-vpn` and `stop-vpn`. Trusted networks (#13): `trusted`, `set-trusted`
+ * (`{"enabled","home","networks"}` as the argument), `trusted-here` (the current Wi-Fi name and
+ * gateway) and `trusted-pin` (a host:port, the router check on the current network). Backup and
+ * restore (#52): `backup`, `restore-preview` and `restore`, both with the backup as the argument.
+ * The result is under `result`, or an error under `error`.
  */
 class FirewallProvider : ContentProvider() {
   override fun onCreate(): Boolean = true

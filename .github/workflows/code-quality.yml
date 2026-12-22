@@ -203,7 +203,17 @@ jobs:
 
       - name: Firewall smoke test
         timeout-minutes: 10
-        run: bash scripts/test-android-firewall.sh "$RUNNER_TEMP/android/tailscale-debug.apk"
+        run: |
+          mkdir -p "$RUNNER_TEMP/screens"
+          bash scripts/test-android-firewall.sh "$RUNNER_TEMP/android/tailscale-debug.apk" "$RUNNER_TEMP/screens"
+
+      - name: Keep the screenshots
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-screens
+          path: ${{ runner.temp }}/screens
+          if-no-files-found: ignore
 
   linux-package:
     name: Linux package (${{ matrix.image }}, ${{ matrix.arch }})

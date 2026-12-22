@@ -1,46 +1,22 @@
+<!-- The ZTNET mark (docs/brand), with open nodes so it also works in one colour. -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="100dp"
-    android:height="100dp"
-    android:viewportWidth="100"
-    android:viewportHeight="100">
-  <path
-      android:pathData="M0,12.5a12.5,12.5 0,1 0,25 0a12.5,12.5 0,1 0,-25 0z"
-      android:fillColor="#000000"
-      android:fillAlpha="0.4"/>
-  <path
-      android:pathData="M37.5,12.5a12.5,12.5 0,1 0,25 0a12.5,12.5 0,1 0,-25 0z"
-      android:fillColor="#000000"
-      android:fillAlpha="0.4"/>
-  <path
-      android:pathData="M75,12.5a12.5,12.5 0,1 0,25 0a12.5,12.5 0,1 0,-25 0z"
-      android:fillColor="#000000"
-      android:fillAlpha="0.4"/>
-  <path
-      android:pathData="M-0,50a12.5,12.5 0,1 0,25 0a12.5,12.5 0,1 0,-25 0z"
-      android:strokeAlpha="0.4"
-      android:fillColor="#000000"
-      android:fillAlpha="0.4"/>
-  <path
-      android:pathData="M37.5,50a12.5,12.5 0,1 0,25 0a12.5,12.5 0,1 0,-25 0z"
-      android:strokeAlpha="0.4"
-      android:fillColor="#000000"
-      android:fillAlpha="0.4"/>
-  <path
-      android:pathData="M75,50a12.5,12.5 0,1 0,25 0a12.5,12.5 0,1 0,-25 0z"
-      android:strokeAlpha="0.4"
-      android:fillColor="#000000"
-      android:fillAlpha="0.4"/>
-  <path
-      android:pathData="M-0,87.5a12.5,12.5 0,1 0,25 0a12.5,12.5 0,1 0,-25 0z"
-      android:fillColor="#000000"
-      android:fillAlpha="0.4"/>
-  <path
-      android:pathData="M37.5,87.5a12.5,12.5 0,1 0,25 0a12.5,12.5 0,1 0,-25 0z"
-      android:strokeAlpha="0.4"
-      android:fillColor="#000000"
-      android:fillAlpha="0.4"/>
-  <path
-      android:pathData="M75,87.5a12.5,12.5 0,1 0,25 0a12.5,12.5 0,1 0,-25 0z"
-      android:fillColor="#000000"
-      android:fillAlpha="0.4"/>
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24"
+    android:alpha="0.4">
+  <group
+      android:scaleX="0.25"
+      android:scaleY="0.25"
+      android:translateX="-4"
+      android:translateY="-4">
+    <path
+        android:pathData="M45,38H83M87.2,43.9L40.8,84.1M45,90H83"
+        android:strokeWidth="10"
+        android:strokeColor="#FFFFFF"/>
+    <path
+        android:pathData="M21,38a13,13 0,1 0,26 0a13,13 0,1 0,-26 0zM29,38a5,5 0,1 0,10 0a5,5 0,1 0,-10 0zM81,38a13,13 0,1 0,26 0a13,13 0,1 0,-26 0zM89,38a5,5 0,1 0,10 0a5,5 0,1 0,-10 0zM21,90a13,13 0,1 0,26 0a13,13 0,1 0,-26 0zM29,90a5,5 0,1 0,10 0a5,5 0,1 0,-10 0zM81,90a13,13 0,1 0,26 0a13,13 0,1 0,-26 0zM89,90a5,5 0,1 0,10 0a5,5 0,1 0,-10 0z"
+        android:fillType="evenOdd"
+        android:fillColor="#FFFFFF"/>
+  </group>
 </vector>
