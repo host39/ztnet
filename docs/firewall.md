@@ -55,12 +55,12 @@ The helper owns `table inet ztnet` and replaces it as a whole with one `nft -f` 
 
 | Part of the table | Role |
 | --- | --- |
-| `chain output` | Accepts loopback, system services (user IDs below `UID_MIN` from `/etc/login.defs`), DNS, DHCP, IPv6 neighbor discovery, multicast, the tailnet and the LAN. Then a verdict map per cgroup level (`socket cgroupv2 level 2` to `10`) sends a known app's packets to its chain; a user process in a cgroup the table does not know yet goes to queue 0 |
+| `chain output` | Accepts loopback, system services (user IDs below `UID_MIN` from `/etc/login.defs`), DNS, DHCP, IPv6 neighbor discovery, multicast, the tailnet and the LAN. Then a verdict map per cgroup level (`socket cgroupv2 level 2` to `10`) sends a known app's packets to its chain; a user process in a cgroup the table does not know yet goes to queue 0. A process directly in a slice or in a user's service manager is asked about for every packet, because an entry for those cgroups would also decide for every app below them |
 | `chain app<n>` | One per Block Everything or Only These Sites rule: the app's sites, then a rate-limited `log group 1` entry and `drop` |
 | `set tailnet4`, `tailnet6` | `100.64.0.0/10`, `fd7a:115c:a1e0::/48` and the routes tailscaled put in table 52 (peers and accepted subnet routes, not the exit node's default route) |
 | `set lan4`, `lan6` | The directly connected subnets of the main routing table, plus `fe80::/10` |
 | `set app<n>_net4`, `_net6`, `_dns4`, `_dns6` | An Only These Sites app's CIDRs, and the addresses its domains resolved to, with the record's TTL (at least 60 seconds) as timeout |
-| `chain dns` | DNS answers (UDP and TCP from port 53) go to queue 1 with `bypass`, only while some app lists domains |
+| `chain dns` | DNS answers (UDP and TCP from port 53, only for connections this device opened) go to queue 1 with `bypass`, only while some app lists domains |
 | `chain route`, `chain postrouting` | Skip Exit Node, only while some app uses it: tailscaled's bypass mark `0x80000` on the app's packets to anything but the tailnet and the LAN, so they use the main routing table instead of table 52, and masquerading for such packets that leave a non-Tailscale interface with a tailnet source address |
 
 Queue 0 (classification). The helper finds the socket behind the packet in `/proc/net`, the process holding it in `/proc/<pid>/fd`, and that process's cgroup and executable. The application ID comes from the unit name below the user's `app.slice` (`app-<launcher>-<id>-<random>.scope`, `.service` or `.slice`). The rule for the ID wins, then the rule for the executable. A program inside an AppImage runs from a mount with a new name at every start, so its `APPDIR` and `APPIMAGE` variables, or those of the process that started it, lead back to the AppImage's file. They count only while the executable lies in `APPDIR`, so a browser that an AppImage opens keeps its own rule. The helper adds the cgroup to the verdict map and answers the waiting packet, so only an app's first packet waits.
@@ -100,7 +100,7 @@ One JSON request per line on the socket, one JSON response per line: `{"ok":true
 - A cgroup is matched once, by the first process the helper sees in it, so an executable rule applies to programs in a unit of their own (`ztnet firewall run`), not to one program inside a terminal's unit.
 - Addresses learned from DNS go to every app that lists the name, because answers reach systemd-resolved before the app.
 - The LAN is always open to the firewall. Whether LAN traffic goes through the exit node stays tailscaled's Local Network Access setting.
-
+- The rules are for programs that do not try to get around them. A program that runs as the member can start itself in another unit or from another path, or, when limited, ask a DNS server of its own choice.
 - A script has no executable of its own: its connections belong to its interpreter. Start it with `ztnet firewall run` under a name with a rule.
 
 ## Checks

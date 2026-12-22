@@ -5,6 +5,8 @@
 # - Block Everything cuts an app off the internet while the LAN and the tailnet stay open;
 # - Only These Sites reaches a listed domain and a listed CIDR and nothing else;
 # - a rule for a path applies to that program, and one for an AppImage to what runs inside it;
+# - a program outside any app's unit does not decide for the apps started after it;
+# - a DNS answer nobody asked for opens nothing;
 # - other apps and system services are unaffected; blocked attempts reach Activity;
 # - a user outside the ztnet group cannot change rules;
 # - a change from a remote session rolls back unless confirmed, a confirmed one is saved;
@@ -87,7 +89,11 @@ environment=()
 app() {
   local id=$1
   shift
-  local unit="$APPS/app-test-$id-1.scope"
+  start_in "$APPS/app-test-$id-1.scope" "$@"
+}
+start_in() {
+  local unit=$1
+  shift
   mkdir -p "$unit"
   # shellcheck disable=SC2016 # expanded by the inner shell
   dev sh -c 'echo $$ > "$1/cgroup.procs" && shift && exec "$@"' sh "$unit" \
@@ -165,6 +171,12 @@ allowed test.opened connect 203.0.113.1 8080
 environment=()
 check "a rule for a path applies to that program, and one for an AppImage only to what runs inside it"
 
+start_in "$APPS" connect 203.0.113.1 8080 || die "a program outside any app's unit lost the internet"
+python=$work/tool
+refused test.late connect 203.0.113.1 8080
+python=$stock
+check "a program outside any app's unit does not decide for the apps started after it"
+
 allowed test.limited fetch site.test 8080
 allowed test.limited connect 203.0.113.9 8080
 refused test.limited connect 203.0.113.1 8080
@@ -177,6 +189,11 @@ grep -q "test.blocked  203.0.113.1  app blocked" "$work/activity" || die "no Blo
 grep -q "test.limited  203.0.113.1 (other.test)  not in sites" "$work/activity" ||
   die "no Only These Sites entry: $(cat "$work/activity")"
 check "blocked attempts reach Activity with app, destination, domain and reason"
+
+nsenter --net=/run/netns/zt-net python3 -I "$NET" forge site.test 203.0.113.1 10.9.0.2
+sleep 1
+refused test.limited connect 203.0.113.1 8080
+check "a DNS answer nobody asked for opens nothing"
 
 if setpriv --reuid "$APP_UID" --regid "$APP_UID" --clear-groups "$helper" block test.other 2>"$work/error"; then
   die "a user outside the ztnet group changed rules"

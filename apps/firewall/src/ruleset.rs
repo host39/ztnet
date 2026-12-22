@@ -50,9 +50,10 @@ pub struct Inputs<'a> {
 }
 
 /// The cgroup path the table keys a cgroup on, and its level; `None` when nftables cannot
-/// quote the path.
+/// quote the path, or when other apps live below it: the table matches a cgroup by its
+/// ancestors too, so an entry for `app.slice` would decide for every app.
 pub fn key(path: &str) -> Option<(String, usize)> {
-    if path.contains(['"', '\n', '\r', '\0']) || path.is_empty() {
+    if path.contains(['"', '\n', '\r', '\0']) || path.is_empty() || holds_units(path) {
         return None;
     }
     let depth = level(path);
@@ -69,6 +70,12 @@ pub fn key(path: &str) -> Option<(String, usize)> {
         .take(deepest)
         .collect();
     Some((ancestor.join("/"), deepest))
+}
+
+/// Whether a cgroup is one systemd puts other units in: a slice, or a user's service manager.
+fn holds_units(path: &str) -> bool {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.ends_with(".slice") || (name.starts_with("user@") && name.ends_with(".service"))
 }
 
 /// The verdict a cgroup gets, and whether it skips the exit node.
@@ -233,6 +240,7 @@ pub fn generate(inputs: &Inputs<'_>) -> String {
         text.push_str(concat!(
             "\tchain dns {\n",
             "\t\ttype filter hook input priority filter; policy accept;\n",
+            "\t\tct state != { established, untracked } accept\n",
             "\t\tudp sport 53 queue num 1 bypass\n",
             "\t\ttcp sport 53 queue num 1 bypass\n",
             "\t}\n",
@@ -472,7 +480,7 @@ mod tests {
         assert!(text.contains("log prefix \"ztnet 1 app\" group 1\n\t\tdrop"));
         assert!(text.contains("log prefix \"ztnet 0 sites\" group 1"));
         assert!(!text.contains("chain app2"));
-        assert!(text.contains("chain dns {"));
+        assert!(text.contains("ct state != { established, untracked } accept\n\t\tudp sport 53"));
         assert!(text.contains("meta skuid >= 1000 queue num 0\n"));
         assert!(text.contains("chain route {"));
         assert!(text.contains("chain postrouting {"));
@@ -484,6 +492,9 @@ mod tests {
         assert_eq!(key(deep), Some(("a/b/c/d/e/f/g/h/i/j".into(), 10)));
         assert_eq!(key("user.slice"), None);
         assert_eq!(key("a/b\"c"), None);
+        // An entry for one of these would decide for every app below it.
+        assert_eq!(key(APP), None);
+        assert_eq!(key("user.slice/user-1000.slice/user@1000.service"), None);
         let policy = policy(r#"{"apps":[{"app":"/usr/bin/curl","mode":"block"}]}"#);
         let added = add_cgroup(
             &policy,

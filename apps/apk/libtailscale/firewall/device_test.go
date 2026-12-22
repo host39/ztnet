@@ -5,6 +5,7 @@ package firewall
 
 import (
 	"context"
+	"encoding/binary"
 	"io"
 	"net"
 	"net/netip"
@@ -372,6 +373,67 @@ func TestCombined(t *testing.T) {
 	fw.SetRoutes(routes)
 	if got := syn(1000, "192.168.1.10"); got != Forward {
 		t.Errorf("LAN with Local Network Access: got %v", got)
+	}
+}
+
+// TestUnknownOwner checks that a flow is decided again when Android could not
+// name its owner at first.
+func TestUnknownOwner(t *testing.T) {
+	host := &fakeHost{packages: map[int][]string{10050: {"org.example.app"}}}
+	host.network.Store(WiFi)
+	fw, err := New(t.TempDir(), host, nil, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fw.Close()
+	if err := fw.SetRules([]byte(`{"apps":[{"app":"org.example.app","mode":"block"}]}`)); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	fw.now = func() time.Time { return now }
+	p := packet{proto: protoUDP, src: phoneAddr, dst: netip.MustParseAddr("198.51.100.1"), sport: 40000, dport: 443}
+	host.uid.Store(-1)
+	if got := fw.decide(p); got != Forward {
+		t.Fatalf("without an owner: got %v", got)
+	}
+	host.uid.Store(10050)
+	now = now.Add(ownerRetry)
+	if got := fw.decide(p); got != Drop {
+		t.Errorf("a blocked app kept its flow: got %v", got)
+	}
+	host.uid.Store(-1)
+	now = now.Add(ownerRetry)
+	if got := fw.decide(p); got != Drop {
+		t.Errorf("a decision about a known owner was not kept: got %v", got)
+	}
+}
+
+// TestUnaskedAnswer checks that a DNS answer counts only for a question from
+// this device.
+func TestUnaskedAnswer(t *testing.T) {
+	fw, err := New(t.TempDir(), &fakeHost{}, nil, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fw.Close()
+	resolver, address := netip.MustParseAddr("100.64.0.9"), netip.MustParseAddr("2001:db8::7")
+	payload := answer(t, 300)
+	size := uint16(len(payload))
+	raw := append([]byte{0x45, 0}, binary.BigEndian.AppendUint16(nil, 28+size)...)
+	raw = append(raw, 0, 0, 0, 0, 64, protoUDP, 0, 0)
+	raw = append(append(raw, resolver.AsSlice()...), phoneAddr.AsSlice()...)
+	for _, field := range []uint16{53, 40000, 8 + size, 0} {
+		raw = binary.BigEndian.AppendUint16(raw, field)
+	}
+	raw = append(raw, payload...)
+	fw.snoop(raw)
+	if names := fw.names.lookup(address, time.Now()); len(names) != 0 {
+		t.Errorf("an answer nobody asked for taught %v", names)
+	}
+	fw.decide(packet{proto: protoUDP, src: phoneAddr, dst: resolver, sport: 40000, dport: 53})
+	fw.snoop(raw)
+	if names := fw.names.lookup(address, time.Now()); len(names) != 1 {
+		t.Errorf("the answer to a question taught %v", names)
 	}
 }
 

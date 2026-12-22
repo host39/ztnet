@@ -227,8 +227,7 @@ impl Queue {
     }
 
     pub fn receive(&mut self) -> io::Result<Vec<Queued>> {
-        let buffer = self.socket.receive()?;
-        Ok(messages(buffer)?.iter().filter_map(queued).collect())
+        packets(self.socket.receive()?)
     }
 
     pub fn verdict(&mut self, id: u32, accept: bool) -> io::Result<()> {
@@ -246,6 +245,16 @@ impl Queue {
             MsgFlags::empty(),
         )?;
         Ok(())
+    }
+}
+
+/// The queued packets of a receive buffer. The kernel drops a waiting packet when its interface
+/// goes away and answers the verdict for it with `ENOENT`, which is no reason to stop.
+fn packets(buffer: &[u8]) -> io::Result<Vec<Queued>> {
+    match messages(buffer) {
+        Ok(messages) => Ok(messages.iter().filter_map(queued).collect()),
+        Err(error) if error.raw_os_error() == Some(Errno::ENOENT as i32) => Ok(Vec::new()),
+        Err(error) => Err(error),
     }
 }
 
@@ -395,5 +404,8 @@ mod tests {
         error.extend((-1i32).to_ne_bytes());
         error.extend([0; 16]);
         assert_eq!(messages(&error).expect_err("error").raw_os_error(), Some(1));
+        assert!(packets(&error).is_err());
+        error[16..20].copy_from_slice(&(-(Errno::ENOENT as i32)).to_ne_bytes());
+        assert_eq!(packets(&error).expect("a verdict that came too late"), []);
     }
 }
