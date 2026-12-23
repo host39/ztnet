@@ -149,7 +149,7 @@ fn pixels(bitmap: HBITMAP) -> Option<Icon> {
         return None;
     }
     // Windows gives blue first, and colors already multiplied by the opacity.
-    for pixel in pixels.chunks_exact_mut(4) {
+    for pixel in pixels.as_chunks_mut::<4>().0 {
         pixel.swap(0, 2);
         let opacity = u32::from(pixel[3]);
         for color in &mut pixel[..3] {
