@@ -178,7 +178,7 @@ mod tests {
 
     use super::*;
     use crate::rules::Rules;
-    use crate::verdict::{Connection, Scope, Verdict};
+    use crate::verdict::{Connection, Scope, Verdict, vectors};
 
     #[derive(Clone, Copy)]
     struct Attempt<'a> {
@@ -249,9 +249,7 @@ mod tests {
             rules: Rules,
             cases: Vec<Case>,
         }
-        let vectors: Vectors =
-            serde_json::from_str(include_str!("../../../spec/firewall/vectors.json"))
-                .expect("vectors");
+        let vectors: Vectors = serde_json::from_str(&vectors()).expect("vectors");
         let policy = vectors.rules.validate().expect("valid");
         let programs = programs(&policy);
         for case in vectors.cases {

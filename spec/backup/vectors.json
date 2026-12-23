@@ -32,7 +32,7 @@
     { "name": "an unknown version", "path": "/version", "value": 2 },
     { "name": "a version that is no number", "path": "/version", "value": "1" },
     { "name": "a date that writes to the terminal", "path": "/created", "value": "2026\u001b[8m" },
-    { "name": "an unknown platform", "path": "/platform", "value": "windows" },
+    { "name": "an unknown platform", "path": "/platform", "value": "router" },
     { "name": "an unknown field", "path": "/node_key", "value": "x" },
     { "name": "an unknown field in a part", "path": "/network/auth_key", "value": "x" },
     { "name": "rules that are no rules", "path": "/firewall", "value": [] },
