@@ -8,7 +8,7 @@
       "signingIdentity": "-",
       "infoPlist": "../../dmg/Info.plist",
       "files": {
-        "MacOS/ztnet": "../../../target/universal-apple-darwin/ztnet"
+        "MacOS/ztnet": "../../../target/aarch64-apple-darwin/release/ztnet"
       }
     }
   }

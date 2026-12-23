@@ -24,7 +24,7 @@ macOS tells the Wi-Fi name only to apps that may know the location. ZTNET does n
 
 ### The Package
 
-One disk image (`apps/dmg/`) for Apple silicon and Intel. The signature is ad hoc: it names nobody and needs no account, but Apple silicon runs no program without one. macOS therefore refuses a downloaded copy until the member allows it.
+One disk image (`apps/dmg/`) for Apple silicon, the only kind of Mac ZTNET supports (the owner, 2026-12-23). The signature is ad hoc: it names nobody and needs no account, but Apple silicon runs no program without one. macOS therefore refuses a downloaded copy until the member allows it.
 
 ## Alternatives
 
@@ -45,4 +45,3 @@ One disk image (`apps/dmg/`) for Apple silicon and Intel. The signature is ad ho
 
 - No Wi-Fi name, rather than asking for the location.
 - macOS 15 as the oldest version.
-- One file for both processors, about twice as large as one for each.

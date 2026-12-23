@@ -1,6 +1,6 @@
 # ZTNET on macOS
 
-One disk image brings the member's window and menu bar item, trusted networks, backups and the `ztnet` command. ZTNET has no firewall on macOS. Why it works this way: [ADR-010](adr/010-macos-app.md). It needs macOS 15 or later, on Apple silicon or Intel.
+One disk image brings the member's window and menu bar item, trusted networks, backups and the `ztnet` command. ZTNET has no firewall on macOS. Why it works this way: [ADR-010](adr/010-macos-app.md). It needs a Mac with Apple silicon and macOS 15 or later.
 
 ## Install
 
@@ -71,4 +71,4 @@ On a Mac with Rust, Node.js and pnpm:
 
 CI's macOS job runs both on `macos-latest` and keeps the disk image and a screenshot as `ztnet-macos`.
 
-Not covered yet, for the owner on a real Mac: opening a downloaded copy, the local network question, the official Tailscale app from the site and from the App Store, a hosted Tailscale sign-in in the browser, moving between Wi-Fi networks, sleep, the menu bar, Start On Login, an exit node, and an Intel Mac.
+Not covered yet, for the owner on a real Mac: opening a downloaded copy, the local network question, the official Tailscale app from the site and from the App Store, a hosted Tailscale sign-in in the browser, moving between Wi-Fi networks, sleep, the menu bar, Start On Login, and an exit node.
