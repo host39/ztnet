@@ -92,7 +92,7 @@ pub fn handle(request: Request, device: &impl Device) -> Result<Value, String> {
             token,
             device: name,
         } => device.as_member(|| join(&server, &token, &name)),
-        Request::SignOut => local_api("POST", "logout", None),
+        Request::SignOut => device.as_member(|| local_api("POST", "logout", None)),
         Request::Exit { id } => exit(&id),
         Request::LocalAccess { on } => preference("ExitNodeAllowLANAccess", json!(on)),
         Request::Dns { on } => preference("CorpDNS", json!(on)),

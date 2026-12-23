@@ -241,8 +241,8 @@ disable_check_updates: true
   $hash = openssl x509 -in "$router.crt" -pubkey -noout | openssl pkey -pubin -outform der -out "$router.der" 2>&1
   $pin = 'sha256//' + [Convert]::ToBase64String(
     [Security.Cryptography.SHA256]::HashData([IO.File]::ReadAllBytes("$router.der")))
-  $page = Start-Process openssl "s_server -accept 8443 -key `"$router.key`" -cert `"$router.crt`" -www -quiet" `
-    -PassThru -WindowStyle Hidden
+  $serve = "s_server -accept 8443 -key `"$router.key`" -cert `"$router.crt`" -www -quiet"
+  $page = Start-Process openssl $serve -PassThru -WindowStyle Hidden
   $started += $page
   Start-Sleep 2
   Ztnet trusted add Home --any-ssid --check 127.0.0.1:8443 | Out-Null
@@ -257,6 +257,15 @@ disable_check_updates: true
   Ztnet trusted add Home --any-ssid --check 127.0.0.1:8443 | Out-Null
   Ztnet trusted list | Write-Host
   Wait-For 'it pauses again' { (& $state) -eq 'Stopped' }
+  # The service notices by itself that the network is another one: another router answers.
+  Stop-Process -Id $page.Id -Force
+  New-NetIPAddress -InterfaceAlias 'Loopback Pseudo-Interface 1' -IPAddress 192.0.2.10 -PrefixLength 32 | Out-Null
+  Wait-For 'it resumes by itself on another network' { (& $state) -eq 'Running' }
+  $page = Start-Process openssl $serve -PassThru -WindowStyle Hidden
+  $started += $page
+  Start-Sleep 2
+  Remove-NetIPAddress -IPAddress 192.0.2.10 -Confirm:$false
+  Wait-For 'it pauses by itself back at home' { (& $state) -eq 'Stopped' }
   Ztnet trusted remove Home | Out-Null
   Wait-For 'it resumes when the network is no longer trusted' { (& $state) -eq 'Running' }
 
@@ -290,6 +299,9 @@ disable_check_updates: true
     Stop-Process -Id $window.Id -Force
     Start-Sleep 1
   }
+
+  Ask @{ op = 'sign_out' } | Out-Null
+  Wait-For 'the device signs out' { (& $state) -eq 'NeedsLogin' }
 
   Start-Process "$env:ProgramFiles\ZTNET\uninstall.exe" '/S' -Wait
   Wait-For 'the uninstaller removes the service' { -not (Get-Service ZTNET -ErrorAction Ignore) }

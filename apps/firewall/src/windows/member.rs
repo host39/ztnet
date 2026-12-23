@@ -4,7 +4,7 @@
 use std::fs;
 
 use serde_json::Value;
-use ztnet_windows::{Connection, Route, wifi_name};
+use ztnet_windows::{Connection, Route, signed_in, wifi_name};
 
 use crate::backup::{self, Home, Trusted, TrustedFiles, TrustedNetwork};
 use crate::control::Request;
@@ -52,9 +52,9 @@ impl Device for Member<'_> {
         let trusted = files.read()?;
         let switch = || {
             if on {
-                stay_connected()
+                stay_connected().map(|_| ())
             } else {
-                preference("WantRunning", false.into())
+                self.disconnect()
             }
         };
         let name = if on { "on" } else { "off" };
@@ -173,9 +173,8 @@ impl Device for Member<'_> {
             running,
         };
         let (next, action) = step(&memory, event, &current);
-        remember(&files, &next)?;
         let on = match action {
-            Action::Nothing => return Ok(()),
+            Action::Nothing => return remember(&files, &next),
             Action::Down => false,
             Action::Up => true,
         };
@@ -189,15 +188,35 @@ impl Device for Member<'_> {
             // Tailscale remembers the exit node it turns off and turns that one on again.
             let endpoint = format!("set-use-exit-node-enabled?enabled={on}");
             local_api("POST", &endpoint, None)?;
+        } else if on {
+            preference("WantRunning", true.into())?;
         } else {
-            preference("WantRunning", on.into())?;
+            self.disconnect()?;
         }
+        remember(&files, &next)?;
         tracing::info!(change, "trusted.changed");
         note(change, network)
     }
 }
 
 impl Member<'_> {
+    /// Tailscale lets only the person who joined the network disconnect it. The service itself
+    /// asks as whoever is signed in.
+    fn disconnect(&self) -> Result<(), String> {
+        let off = || preference("WantRunning", false.into()).map(|_| ());
+        if self.connection.is_some() {
+            return self.as_member(off);
+        }
+        let mut refused = "nobody is signed in to Windows".to_string();
+        for user in signed_in().map_err(|error| error.to_string())? {
+            match user.act(off).map_err(|error| error.to_string()).flatten() {
+                Ok(()) => return Ok(()),
+                Err(error) => refused = error,
+            }
+        }
+        Err(refused)
+    }
+
     fn change(
         &self,
         change: impl FnOnce(&mut Trusted) -> Result<(), String>,
