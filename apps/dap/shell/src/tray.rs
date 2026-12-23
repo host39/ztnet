@@ -12,7 +12,11 @@ use crate::state::Watcher;
 use crate::{helper, show};
 
 const ID: &str = "ztnet";
+#[cfg(not(target_os = "macos"))]
 const ICON: &[u8] = include_bytes!("../../../../docs/brand/icons/icon-64.png");
+/// One color, which the menu bar turns dark or light.
+#[cfg(target_os = "macos")]
+const ICON: &[u8] = include_bytes!("../../../dmg/menu-bar.png");
 
 pub fn create(app: &AppHandle) -> tauri::Result<()> {
     if exists(app) {
@@ -21,9 +25,12 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let latest = app
         .try_state::<Watcher>()
         .and_then(|watcher| watcher.latest());
-    TrayIconBuilder::with_id(ID)
-        .icon(Image::from_bytes(ICON)?)
-        .tooltip("ZTNET")
+    let tray = TrayIconBuilder::with_id(ID);
+    #[cfg(target_os = "macos")]
+    let tray = tray.icon_templated(Image::from_bytes(ICON)?);
+    #[cfg(not(target_os = "macos"))]
+    let tray = tray.icon(Image::from_bytes(ICON)?);
+    tray.tooltip("ZTNET")
         .menu(&menu(app, &latest.unwrap_or_default())?)
         .on_menu_event(|app, event| chosen(app, event.id().as_ref()))
         .build(app)?;
@@ -40,7 +47,7 @@ pub fn remove(app: &AppHandle) {
 
 pub fn update(app: &AppHandle, state: &Value) {
     let (handle, state) = (app.clone(), state.clone());
-    // GTK menus belong to the main thread.
+    // Menus belong to the main thread.
     let _ = app.run_on_main_thread(move || {
         if let (Some(tray), Ok(menu)) = (handle.tray_by_id(ID), menu(&handle, &state)) {
             let _ = tray.set_menu(Some(menu));
@@ -168,11 +175,13 @@ fn menu(app: &AppHandle, state: &Value) -> tauri::Result<Menu<Wry>> {
         &format!("Trusted Network: {}", trusted(state)),
         true,
     )?)?;
-    menu.append(&item(
-        "go:firewall",
-        &format!("Firewall: {}", firewall(state)),
-        true,
-    )?)?;
+    if !cfg!(target_os = "macos") {
+        menu.append(&item(
+            "go:firewall",
+            &format!("Firewall: {}", firewall(state)),
+            true,
+        )?)?;
+    }
     menu.append(&line()?)?;
     menu.append(&item("open", "Open ZTNET", true)?)?;
     menu.append(&item("go:settings", "Settings", true)?)?;

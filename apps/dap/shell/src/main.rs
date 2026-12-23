@@ -1,15 +1,20 @@
 //! ZTNET for the desktop (`docs/desktop.md`): one window and a system tray menu. The app runs as
 //! the member. Everything that needs more goes to ZTNET's service over two local sockets, on
-//! Windows two pipes: one for the firewall, one for the network.
+//! Windows two pipes: one for the firewall, one for the network. macOS has no service and no
+//! firewall; there the app runs the `ztnet` command it brings along.
 
 // Without it Windows opens a console next to the window.
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
+#[cfg(not(target_os = "macos"))]
 mod apps;
 mod helper;
 #[cfg(target_os = "linux")]
 mod linux;
+#[cfg(target_os = "macos")]
+mod macos;
 mod options;
+#[cfg(not(target_os = "macos"))]
 mod program;
 mod state;
 mod tray;
@@ -24,6 +29,8 @@ use tauri_plugin_opener::OpenerExt;
 
 #[cfg(target_os = "linux")]
 use crate::linux as platform;
+#[cfg(target_os = "macos")]
+use crate::macos as platform;
 use crate::options::Options;
 use crate::state::Watcher;
 #[cfg(windows)]
@@ -54,6 +61,8 @@ fn main() {
             // Without a tray, a hidden window could not come back.
             let tray = Options::read(handle).tray && tray::create(handle).is_ok();
             app.manage(Watcher::start(handle.clone()));
+            #[cfg(target_os = "macos")]
+            platform::follow_networks();
             if !tray || !std::env::args().any(|argument| argument == HIDDEN) {
                 show(handle);
             }
@@ -61,7 +70,8 @@ fn main() {
         })
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event
-                && tray::exists(window.app_handle())
+                // On macOS an app stays without its window, and the Dock brings it back.
+                && (cfg!(target_os = "macos") || tray::exists(window.app_handle()))
                 && window.hide().is_ok()
             {
                 api.prevent_close();
@@ -71,9 +81,13 @@ fn main() {
             state,
             refresh,
             network,
+            #[cfg(not(target_os = "macos"))]
             firewall,
+            #[cfg(not(target_os = "macos"))]
             apps::apps,
+            #[cfg(not(target_os = "macos"))]
             program::program,
+            #[cfg(not(target_os = "macos"))]
             program::pick_program,
             copy,
             open_sign_in,
@@ -82,10 +96,17 @@ fn main() {
             options::options,
             options::set_options,
         ])
-        .run(tauri::generate_context!());
-    if result.is_err() {
+        .build(tauri::generate_context!());
+    let Ok(app) = result else {
         std::process::exit(1);
-    }
+    };
+    app.run(|_app, _event| {
+        // A click on the app in the Dock.
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen { .. } = _event {
+            show(_app);
+        }
+    });
 }
 
 pub fn show(app: &AppHandle) {
@@ -115,6 +136,7 @@ fn network(request: Value, watcher: State<'_, Watcher>) -> Result<Value, String>
     result
 }
 
+#[cfg(not(target_os = "macos"))]
 #[tauri::command(async)]
 fn firewall(request: Value, watcher: State<'_, Watcher>) -> Result<Value, String> {
     let result = helper::firewall(&request);

@@ -3,7 +3,7 @@
 //! command is what `ztnet firewall` runs.
 
 use std::fs::{File, OpenOptions};
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io;
 use std::os::unix::fs::{OpenOptionsExt, fchown};
 use std::os::unix::net::UnixStream;
 use std::os::unix::process::CommandExt;
@@ -14,7 +14,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::backup::{self, Home, Plan};
-use crate::control::{self, MAX_REQUEST, Request, Response};
+use crate::control::{self, Request};
 use crate::device::{Device, Here};
 use crate::{apps, cli, daemon, desktop};
 
@@ -31,7 +31,9 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
                 .init();
             daemon_options(&arguments[1..]).and_then(daemon::run)
         }
-        ["desktop"] => desktop(),
+        // systemd starts one for each connection to `/run/ztnet-desktop.sock`, which only root and
+        // the `ztnet` group can open.
+        ["desktop"] => desktop::serve(&Command),
         ["backup" | "restore", ..] => {
             if !nix::unistd::Uid::effective().is_root() {
                 return Err("run as root".into());
@@ -101,14 +103,15 @@ pub fn lock_file() -> PathBuf {
     PathBuf::from("/run/ztnet-trusted.lock")
 }
 
-pub fn tailscaled(patience: Duration) -> io::Result<UnixStream> {
+/// The connection, and the header line that signs a request in: none here.
+pub fn tailscaled(patience: Duration) -> io::Result<(UnixStream, &'static str)> {
     let path = std::env::var_os("ZTNET_TAILSCALED_SOCKET").map_or_else(
         || PathBuf::from("/var/run/tailscale/tailscaled.sock"),
         PathBuf::from,
     );
     let stream = UnixStream::connect(path)?;
     stream.set_read_timeout(Some(patience))?;
-    Ok(stream)
+    Ok((stream, ""))
 }
 
 /// Creates a file for its owner alone: the person who ran sudo. A new file only, so root follows
@@ -128,37 +131,6 @@ pub fn create_private(path: &str) -> io::Result<File> {
         fchown(&file, Some(user), Some(group))?;
     }
     Ok(file)
-}
-
-/// `ztnet-firewalld desktop`: systemd starts one for each connection to
-/// `/run/ztnet-desktop.sock`, which only root and the `ztnet` group can open. Standard input and
-/// output are the connection: one JSON request per line, one JSON response per line.
-fn desktop() -> Result<(), String> {
-    let mut input = BufReader::new(io::stdin().lock());
-    let mut output = io::stdout().lock();
-    loop {
-        let mut line = String::new();
-        let read = (&mut input)
-            .take(MAX_REQUEST)
-            .read_line(&mut line)
-            .map_err(|error| error.to_string())?;
-        if read == 0 {
-            return Ok(());
-        }
-        let result = serde_json::from_str(&line)
-            .map_err(|error| format!("unreadable request: {error}"))
-            .and_then(|request| desktop::handle(request, &Command));
-        let response = match result {
-            Ok(value) => Response::success(value),
-            Err(error) => Response::failure(error),
-        };
-        let mut answer = serde_json::to_vec(&response).map_err(|error| error.to_string())?;
-        answer.push(b'\n');
-        output
-            .write_all(&answer)
-            .and_then(|()| output.flush())
-            .map_err(|error| error.to_string())?;
-    }
 }
 
 /// This device through the `ztnet` command, which owns the connect switch and the trusted

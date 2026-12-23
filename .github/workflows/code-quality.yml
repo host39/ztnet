@@ -409,6 +409,76 @@ jobs:
             ${{ runner.temp }}/screens
           if-no-files-found: ignore
 
+  macos:
+    name: macOS app
+    needs: scope
+    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - name: Require a successful scope check
+        if: needs.scope.result != 'success'
+        run: exit 1
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install Rust
+        run: rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: |
+            .
+            apps/dap/shell
+
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: apps/apk/go.mod
+          cache-dependency-path: apps/apk/go.sum
+
+      - name: Check and test the command
+        run: |
+          cargo clippy --locked -p ztnet-firewall --all-targets -- -D warnings
+          cargo test --locked -p ztnet-firewall
+
+      - name: Build the disk image
+        run: |
+          npm install --global corepack
+          corepack enable
+          bash scripts/macos-dmg.sh
+
+      - name: Check and test the desktop app
+        working-directory: apps/dap/shell
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo test --locked
+
+      - name: Build Headscale and tailscaled
+        env:
+          CGO_ENABLED: "0"
+          GOBIN: ${{ runner.temp }}/bin
+        run: |
+          go install github.com/juanfont/headscale/cmd/headscale@v0.29.8
+          go install tailscale.com/cmd/tailscaled@v1.106.7
+
+      - name: Install it and check it with real connections
+        timeout-minutes: 15
+        run: |
+          bash scripts/test-macos.sh apps/dap/shell/target/universal-apple-darwin/release/bundle/dmg/*.dmg \
+            "$RUNNER_TEMP/bin" "$RUNNER_TEMP/screens"
+
+      - name: Keep the disk image and the screenshot
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ztnet-macos
+          path: |
+            apps/dap/shell/target/universal-apple-darwin/release/bundle/dmg/*.dmg
+            ${{ runner.temp }}/screens
+          if-no-files-found: ignore
+
   firewall:
     name: Firewall helper (network namespace)
     needs: scope

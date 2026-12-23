@@ -3,11 +3,12 @@ import { AllowButton } from "@app/firewall-page";
 import { Icon, type IconName } from "@app/icons";
 import { appName, explain, listApps, plural, targetOf } from "@app/model";
 import { Button, Dialog } from "@app/parts";
+import { hasFirewall, held, trayName } from "@app/system";
 import { Fragment, useEffect, useRef, useState } from "react";
 
 type Hit = { key: string; icon: IconName; title: string; where: string; open: () => void };
 
-const pages: [Page, string, IconName, string][] = [
+const everyPage: [Page, string, IconName, string][] = [
   ["home", "Home", "home", "connect status address"],
   ["exits", "Exit Nodes", "globe", "vpn country"],
   ["trusted", "Trusted Networks", "wifi", "pause home router"],
@@ -17,9 +18,10 @@ const pages: [Page, string, IconName, string][] = [
     "settings",
     "Settings",
     "settings",
-    "theme accent colour backup restore dns device name tray login",
+    `theme accent colour backup restore dns device name login ${trayName}`,
   ],
 ];
+const pages = everyPage.filter(([page]) => hasFirewall || page !== "firewall");
 
 export function Search({ onClose }: { onClose: () => void }) {
   const { state, apps, go, openRule, show } = useApp();
@@ -126,7 +128,9 @@ export function Search({ onClose }: { onClose: () => void }) {
         ))}
         {words.length < 2 && (
           <p className="empty">
-            Find an app, a destination or a page, or ask why an app is blocked
+            {hasFirewall
+              ? "Find an app, a destination or a page, or ask why an app is blocked"
+              : "Find a page or a setting"}
           </p>
         )}
         {words.length >= 2 && hits.length === 0 && !answer && (
@@ -139,14 +143,14 @@ export function Search({ onClose }: { onClose: () => void }) {
 
 const shortcuts = [
   ["Open Help", ["Shift ?"]],
-  ["Search", ["Ctrl K"]],
-  ["Connect Or Disconnect", ["Ctrl Shift C"]],
+  ["Search", [`${held} K`]],
+  ["Connect Or Disconnect", [`${held} Shift C`]],
   ["Go To Home", ["G", "H"]],
   ["Go To Exit Nodes", ["G", "E"]],
   ["Go To Trusted Networks", ["G", "T"]],
-  ["Go To Firewall", ["G", "F"]],
+  ...(hasFirewall ? ([["Go To Firewall", ["G", "F"]]] as const) : []),
   ["Go To Activity", ["G", "A"]],
-  ["Open Settings", ["Ctrl ,"]],
+  ["Open Settings", [`${held} ,`]],
   ["Close A Pop-Up", ["Esc"]],
 ] as const;
 
@@ -160,7 +164,9 @@ const parts = [
     "Trusted Networks",
     "ZTNET pauses where the home router already reaches the lab, and resumes when you leave.",
   ],
-  ["Firewall", "Blocks or limits apps, with or without the private network."],
+  ...(hasFirewall
+    ? ([["Firewall", "Blocks or limits apps, with or without the private network."]] as const)
+    : []),
 ] as const;
 
 export function Help({ onClose }: { onClose: () => void }) {

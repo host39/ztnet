@@ -14,7 +14,7 @@ The file holds no key, token, password or sign-in, so it cannot join the network
 
 Not in the file: Activity, whether the network is paused or connected right now, the machine's Headquarter agent, upstream settings ZTNET does not offer, and on Android the inherited split tunnelling list.
 
-The format is `ztnet-backup` version 1, and the shared cases are in `spec/backup/vectors.json`. A file belongs to one platform, because Linux, Windows and Android name apps differently. An unknown version, field or platform is refused; before 1.0.0 no version is converted.
+The format is `ztnet-backup` version 1, and the shared cases are in `spec/backup/vectors.json`. A file belongs to one platform, because Linux, Windows and Android name apps differently and macOS has no firewall. An unknown version, field or platform is refused; before 1.0.0 no version is converted.
 
 ## Restore
 
@@ -41,6 +41,10 @@ Over SSH the firewall rules follow the same protection as any remote change: run
 ## Windows
 
 The same commands without `sudo` ([windows.md](windows.md)). The file is a new one with the permissions of its folder.
+
+## macOS
+
+The same commands without `sudo` ([macos.md](macos.md#commands)). The file is a new one that only the member reads, and it holds no app rules.
 
 ## Android
 

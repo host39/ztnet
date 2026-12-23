@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ZTNET",
+  "bundle": {
+    "targets": ["dmg"],
+    "macOS": {
+      "minimumSystemVersion": "15.0",
+      "signingIdentity": "-",
+      "infoPlist": "../../dmg/Info.plist",
+      "files": {
+        "MacOS/ztnet": "../../../target/universal-apple-darwin/ztnet"
+      }
+    }
+  }
+}

@@ -34,7 +34,7 @@ import {
   Switch,
 } from "@app/parts";
 import type { App, Attempt } from "@app/state";
-import { onWindows } from "@app/system";
+import { hasFirewall, onWindows } from "@app/system";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 
@@ -464,6 +464,14 @@ export function ActivityPage() {
     .filter((attempt) => app === "" || attempt.app === app)
     .toSorted((one, other) => other.last - one.last);
   const named = [...new Set(wall.activity.map((attempt) => attempt.app))];
+  if (!hasFirewall) {
+    return (
+      <>
+        <PageHead title="Activity" note="Changes to your connection. Traffic is not recorded." />
+        <Changes />
+      </>
+    );
+  }
   return (
     <>
       <PageHead

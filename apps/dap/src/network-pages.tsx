@@ -16,8 +16,14 @@ import {
   Switch,
 } from "@app/parts";
 import type { ExitNode, Here } from "@app/state";
-import { onWindows } from "@app/system";
+import { hasFirewall, onMac, onWindows } from "@app/system";
 import { useCallback, useEffect, useRef, useState } from "react";
+
+const command = onMac
+  ? "/Applications/ZTNET.app/Contents/MacOS/ztnet"
+  : onWindows
+    ? "ztnet"
+    : "sudo ztnet";
 
 type Reach = { milliseconds: number; direct: boolean };
 
@@ -139,7 +145,7 @@ export function ExitNodes() {
               onChange={(on) => ask({ op: "local_access", on })}
             />
           </Row>
-          {!onWindows && (
+          {hasFirewall && !onWindows && (
             <Row title="Apps That Skip The Exit" note="Set per app in Firewall">
               <Button onClick={() => go("firewall")}>
                 {plural(skipping, "App")} <Icon name="forward" size={12} />
@@ -255,6 +261,18 @@ export function TrustedNetworks() {
   );
 }
 
+const noAnswer = (check: string) =>
+  [
+    `The router did not answer over HTTPS${check && ` at ${check}`}. Turn on HTTPS on its web page`,
+    onMac && ", allow ZTNET under Local Network in System Settings, Privacy & Security",
+    `, or trust another device with: ${command} trusted add <name> --check <host:port>`,
+  ]
+    .filter(Boolean)
+    .join("");
+
+/** macOS does not tell a Wi-Fi name, so there the network may be either. */
+const unnamed = onMac ? "This Network" : "Wired Network";
+
 export function AddNetwork({ onClose }: { onClose: () => void }) {
   const { ask, state } = useApp();
   const [here, setHere] = useState<Here | null>(null);
@@ -286,7 +304,7 @@ export function AddNetwork({ onClose }: { onClose: () => void }) {
           <div className="box">
             <Row
               icon={here?.ssid ? "wifi" : "wired"}
-              title={!here ? "Reading The Network" : here.ssid || "Wired Network"}
+              title={!here ? "Reading The Network" : here.ssid || unnamed}
               note={here && !here.online ? "This device is on no network" : "Connected now"}
             />
           </div>
@@ -304,7 +322,7 @@ export function AddNetwork({ onClose }: { onClose: () => void }) {
               <p className="note">
                 {here.passed
                   ? `ZTNET remembers the key of ${here.check}. A network with the same name but another router is not trusted.`
-                  : `The router did not answer over HTTPS${here.check && ` at ${here.check}`}. Turn on HTTPS on its web page, or trust another device with: ${onWindows ? "ztnet" : "sudo ztnet"} trusted add <name> --check <host:port>`}
+                  : noAnswer(here.check)}
               </p>
             </div>
           )}

@@ -22,11 +22,11 @@ pub fn request(
     patience: Duration,
 ) -> Result<Value, String> {
     let unreachable = |error: io::Error| format!("cannot reach tailscaled: {error}");
-    let mut stream = platform::tailscaled(patience).map_err(unreachable)?;
+    let (mut stream, authorization) = platform::tailscaled(patience).map_err(unreachable)?;
     let body = body.map(Value::to_string).unwrap_or_default();
     write!(
         stream,
-        "{method} /localapi/v0/{endpoint} HTTP/1.0\r\nHost: local-tailscaled.sock\r\nContent-Length: {}\r\n\r\n{body}",
+        "{method} /localapi/v0/{endpoint} HTTP/1.0\r\nHost: local-tailscaled.sock\r\n{authorization}Content-Length: {}\r\n\r\n{body}",
         body.len()
     )
     .map_err(unreachable)?;

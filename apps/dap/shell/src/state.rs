@@ -69,13 +69,22 @@ fn read() -> Value {
         }
         Err(error) => json!({ "network": null, "trusted": null, "changes": [], "error": error }),
     };
-    let ask = |op: &str| helper::firewall(&json!({ "op": op }));
-    let firewall = ask("status").and_then(|status| {
-        Ok(json!({ "status": status, "rules": ask("rules")?, "activity": ask("activity")? }))
-    });
-    (state["firewall"], state["firewall_error"]) = match firewall {
+    (state["firewall"], state["firewall_error"]) = match firewall() {
         Ok(firewall) => (firewall, json!("")),
         Err(error) => (Value::Null, json!(error)),
     };
     state
+}
+
+#[cfg(not(target_os = "macos"))]
+fn firewall() -> Result<Value, String> {
+    let ask = |op: &str| helper::firewall(&json!({ "op": op }));
+    let status = ask("status")?;
+    Ok(json!({ "status": status, "rules": ask("rules")?, "activity": ask("activity")? }))
+}
+
+/// macOS has none, and the page shows none.
+#[cfg(target_os = "macos")]
+fn firewall() -> Result<Value, String> {
+    Ok(Value::Null)
 }
