@@ -413,11 +413,11 @@ jobs:
     name: macOS app (${{ matrix.runner }})
     needs: scope
     if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
-    # Intel is off until shortly before the release: the repository variable INTEL_MACS turns it on.
+    # macOS 15 is the oldest one ZTNET supports. Intel is off until shortly before the release: the repository variable INTEL_MACS turns it on.
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(vars.INTEL_MACS == 'true' && '["macos-latest", "macos-26-intel"]' || '["macos-latest"]') }}
+        runner: ${{ fromJSON(vars.INTEL_MACS == 'true' && '["macos-15", "macos-26-intel"]' || '["macos-15"]') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
