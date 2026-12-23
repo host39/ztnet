@@ -3,7 +3,7 @@
 #
 # - the package is `ztnet-desktop`, depends on `ztnet` and brings one desktop entry;
 # - the app opens its window and reads both local services;
-# - the page works: its keyboard shortcut for the connect switch reaches the network service;
+# - the page works: its keyboard shortcut for the on/off switch reaches the network service;
 # - closing the window with a tray keeps the app running, and starting it again brings it back.
 #
 #   scripts/test-desktop.sh <ztnet-desktop.deb> [screenshot.png]

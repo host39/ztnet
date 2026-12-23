@@ -7,7 +7,7 @@
 # - the rules hold while the service is killed or stopped, and nothing listed opens more;
 # - a backup comes back after the rules are gone;
 # - with the official Tailscale app and a Headscale server on this computer: joining, the connect
-#   switch, pausing on a trusted network, Connect Anyway and resuming;
+#   switch, pausing on a trusted network, connecting there with Pause At Home off, and resuming;
 # - the uninstaller leaves no service and no filter.
 #
 #   pwsh scripts/test-windows.ps1 <ZTNET setup.exe> <headscale.exe> [folder for screenshots]
@@ -251,8 +251,17 @@ disable_check_updates: true
   Check 'it says where it paused' ($trusted.paused -eq 'Home')
   Check 'the pin is the one openssl computes' ($trusted.networks[0].pin -eq $pin)
   Ztnet up | Out-Null
-  Wait-For 'Connect Anyway connects' { (& $state) -eq 'Running' }
-  Check 'it remembers Connect Anyway' ((Ask @{ op = 'state' }).trusted.anyway -eq 'Home')
+  Check 'the switch on at home stays paused' ((Ask @{ op = 'state' }).trusted.paused -eq 'Home')
+  Ztnet trusted off | Out-Null
+  Wait-For 'Pause At Home off connects at home' { (& $state) -eq 'Running' }
+  Ztnet down | Out-Null
+  Ztnet trusted on | Out-Null
+  Ztnet trusted off | Out-Null
+  Start-Sleep 3
+  Check 'the setting does not turn on what the switch turned off' ((& $state) -eq 'Stopped')
+  Ztnet up | Out-Null
+  Wait-For 'the switch connects at home with the setting off' { (& $state) -eq 'Running' }
+  Ztnet trusted on | Out-Null
   Ztnet trusted remove Home | Out-Null
   Ztnet trusted add Home --any-ssid --check 127.0.0.1:8443 | Out-Null
   Ztnet trusted list | Write-Host

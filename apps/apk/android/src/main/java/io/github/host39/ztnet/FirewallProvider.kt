@@ -53,8 +53,7 @@ class FirewallProvider : ContentProvider() {
         "trusted" -> result(Libtailscale.trustedStatus(TrustedNetworks.dir(context)))
         "set-trusted" -> {
           if (arg.isNullOrBlank()) return error("set-trusted needs the list as its argument")
-          Libtailscale.trustedSetConfig(TrustedNetworks.dir(context), arg)
-          TrustedNetworks.evaluateSoon(context)
+          TrustedNetworks.save(context, arg)
           result(Libtailscale.trustedStatus(TrustedNetworks.dir(context)))
         }
         "trusted-here" -> result(TrustedNetworks.here(context))

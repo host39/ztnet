@@ -95,7 +95,7 @@ check "the package installs beside the tailscale package with nftables and leave
 hook=/usr/lib/NetworkManager/dispatcher.d/90-ztnet-trusted
 [[ -x "$hook" ]] || die "the trusted network hook is missing"
 installed openssl || die "installing ztnet did not bring openssl"
-grep -q "Pause On Trusted Networks: on" <<< "$(ztnet trusted)" || die "ztnet trusted does not list"
+grep -q "Pause At Home: on" <<< "$(ztnet trusted)" || die "ztnet trusted does not list"
 "$hook" wlan0 up || die "the trusted network hook failed with no trusted network"
 check "the trusted network hook is installed and runs"
 

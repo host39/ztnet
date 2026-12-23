@@ -34,15 +34,15 @@ fun TrustedScreen(state: MemberState, nav: Navigator, actions: MemberActions, no
       Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Press("Add Trusted Network", { nav.over = Over.AddTrusted }, glyph = Glyphs.Plus)
         Words(
-            "ZTNET pauses where your home router already reaches the private network, and resumes when you leave",
+            "Networks where your home router already reaches the private network, so ZTNET can pause there",
             Look.note,
         )
       }
       Rows(
           {
             SwitchRow(
-                "Pause On Trusted Networks",
-                "Saves battery at home",
+                "Pause At Home",
+                trusted.pauseNote,
                 trusted.enabled,
                 onChange = actions::setPauseOnTrusted,
             )
@@ -52,7 +52,7 @@ fun TrustedScreen(state: MemberState, nav: Navigator, actions: MemberActions, no
                 Modifier.padding(14.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-              Words("On A Trusted Network", Look.label)
+              Words("At Home", Look.label)
               Segments(
                   listOf("Pause ZTNET", "Only Turn Exit Off"),
                   if (trusted.exitOnly) 1 else 0,

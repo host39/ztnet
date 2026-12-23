@@ -1,6 +1,11 @@
 # Trusted Networks
 
-On a trusted home network that already reaches the lab, ZTNET pauses the tunnel and resumes it on leaving (#13). Or, with Exit Node Off, it keeps the tunnel and only turns the exit node off at home, so the exit node is used away from home only. Why it works this way: [ADR-008](adr/008-pause-on-trusted-networks.md). Android ([android.md](android.md)) and the Linux desktop app ([desktop.md](desktop.md)) have the screens, and Linux has the `ztnet` command.
+ZTNET has two switches that do not touch each other:
+
+- **On/off** is the member's. Only a person turns it, and nothing turns it on or off by itself. Off is off everywhere.
+- **Pause At Home** says what a ZTNET that is on does on a trusted home network that already reaches the lab (#13). On, it pauses there and resumes on leaving. Off, it stays connected there too, which is how to force a connection at home.
+
+While ZTNET is paused, its on/off switch stays on. With Exit Node Off chosen for home, Pause At Home keeps the tunnel and only turns the exit node off there, so the exit node is used away from home only. Why it works this way: [ADR-008](adr/008-pause-on-trusted-networks.md). Android ([android.md](android.md)) and the Linux desktop app ([desktop.md](desktop.md)) have the screens, and Linux has the `ztnet` command.
 
 ## How a Network Is Trusted
 
@@ -14,9 +19,10 @@ The router needs to answer HTTPS: OpenWrt with LuCI over HTTPS does, and so does
 | --- | --- | --- |
 | Arriving home with the tunnel on (and an exit node, for Exit Node Off) | The tunnel pauses | The exit node goes off; the lab stays reachable |
 | Leaving for another network or mobile data | The tunnel resumes | The exit node comes back |
-| Turning it on at home (the switch, or choosing an exit node) | Connect Anyway: it stays on at home until you leave | The same |
-| Turning the switch off | It stays off, also after leaving | The switch is not about the exit node |
-| Pause On Trusted Networks turned off while paused | Resumes | The exit node comes back |
+| Turning ZTNET on at home, or choosing an exit node there | It is on and waits, paused, until you leave | The exit node waits until you leave |
+| Turning ZTNET off | It stays off, also after leaving and when Pause At Home changes | The same; the exit node choice is kept |
+| Turning Pause At Home off at home | Connects there, if ZTNET is on | The exit node comes back |
+| Turning Pause At Home on at home | Pauses, if ZTNET is on | The exit node goes off |
 
 The firewall ([firewall.md](firewall.md)) keeps working while paused. Nothing about traffic is recorded ([ADR-004](adr/004-no-traffic-logs.md)).
 
@@ -30,11 +36,11 @@ The `ztnet` package installs a NetworkManager hook (`/usr/lib/NetworkManager/dis
 | `sudo ztnet trusted add <name> [--ssid <name> \| --any-ssid] [--check <host:port>]` | Trusts the current network: its Wi-Fi name (or any Wi-Fi name, for a wired network) and the router check, the gateway's port 443 unless `--check` |
 | `ztnet trusted here` | The current network for the desktop app: Wi-Fi name, router check, its key and the trusted network it is, separated by tabs |
 | `sudo ztnet trusted remove <name>` | Forgets a network |
-| `sudo ztnet trusted on` / `off` | Pause On Trusted Networks on or off |
+| `sudo ztnet trusted on` / `off` | Pause At Home on or off |
 | `sudo ztnet trusted home pause` / `exit` | What happens at home: pause the tunnel, or only turn the exit node off |
-| `sudo ztnet up` / `down` | The connect switch: `up` at home is Connect Anyway, `down` stays down |
+| `sudo ztnet up` / `down` | The on/off switch: `down` stays down, `up` at home waits there while Pause At Home is on |
 
-The list, the state and the latest 100 connection changes (time, what happened, which network) live in `/var/lib/ztnet`. A plain `tailscale up` while paused is noticed at the next network change and counts as Connect Anyway. Machines without NetworkManager get no automatic pause.
+The list, the state and the latest 100 connection changes (time, what happened, which network) live in `/var/lib/ztnet`. A plain `tailscale up` while paused is noticed at the next network change and paused again; `ztnet trusted off` is the way to connect at home. Machines without NetworkManager get no automatic pause.
 
 ## Windows
 
@@ -60,7 +66,9 @@ adb shell "content call --uri content://$pkg.firewall --method set-trusted --arg
 adb shell content call --uri content://$pkg.firewall --method trusted
 ```
 
-`home` is `pause` or `exit`; it cannot change while paused.
+`home` is `pause` or `exit`.
+
+Android's Always-on VPN starts ZTNET's service after a restart, and the firewall runs in it. The tunnel stays off then if the member turned ZTNET off or it is paused. The Quick Settings tile stays on while paused, and a tap turns ZTNET off.
 
 ## Checks
 
@@ -68,6 +76,6 @@ adb shell content call --uri content://$pkg.firewall --method trusted
 | --- | --- |
 | `go test ./libtailscale/trusted` (in `apps/apk/`) | The shared decisions (`spec/trusted/vectors.json`), the router check match, the list and the saved state |
 | `scripts/test-trusted.sh --vectors-only` (in `make test`) | The same decisions in the Linux `ztnet` command |
-| `sudo scripts/test-trusted.sh` (CI) | The Linux flow with stand-ins for `tailscale`, `ip`, `nmcli` and the local API, and a local TLS server as the router: pause, resume, Connect Anyway, a `ztnet down` that stays down, a copied Wi-Fi name, the setting, Exit Node Off |
+| `sudo scripts/test-trusted.sh` (CI) | The Linux flow with stand-ins for `tailscale`, `ip`, `nmcli` and the local API, and a local TLS server as the router: pause, resume, `ztnet up` at home, a `ztnet down` that stays down, a copied Wi-Fi name, the setting, Exit Node Off |
 
 Not covered yet, for the owner on real devices: battery use while paused, home Wi-Fi to mobile data and back on a phone (Doze, a stopped app), a real router's HTTPS key, and a desktop with NetworkManager.

@@ -114,7 +114,8 @@ On a trusted network the app pauses the tunnel, or only turns the exit node off,
 | File under `apps/apk/` | Change | Reason |
 | --- | --- | --- |
 | `android/src/main/java/com/tailscale/ipn/NetworkChangeCallback.kt` | Tells `TrustedNetworks` when the default network changes | Arriving and leaving are default network changes |
-| `android/src/main/java/com/tailscale/ipn/IPNService.kt` | Reports start and stop requests to `TrustedNetworks`, except its own pause | A stop from the member stays a stop after leaving; a start at home is Connect Anyway |
+| `android/src/main/java/com/tailscale/ipn/IPNService.kt` | Reports start and stop requests to `TrustedNetworks`, except its own pause. Always-on VPN and a restart leave the tunnel off when the member turned it off or it is paused | Only the member turns ZTNET on; a stop from the member stays a stop after leaving; a start at home waits there while Pause At Home is on |
+| `android/src/main/java/com/tailscale/ipn/QuickToggleService.java` | The tile stays on while paused at home, and a tap then turns ZTNET off | The tile is the on/off switch, which a pause leaves on |
 | `android/src/main/AndroidManifest.xml` | Declares `TrustedNetworkReceiver` (not exported), and `ACCESS_FINE_LOCATION` and `ACCESS_BACKGROUND_LOCATION` | Android wakes the app with it while paused; Android gives the Wi-Fi name only with location, also in the background |
 | `android/src/main/java/io/github/host39/ztnet/FirewallProvider.kt` | `trusted`, `set-trusted`, `trusted-here` and `trusted-pin` methods | The same control path for tests and support |
 

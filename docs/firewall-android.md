@@ -66,7 +66,7 @@ adb shell content call --uri content://$pkg.firewall --method activity
 | `set-rules` | Validates, saves and applies the document in `--arg`; returns it |
 | `activity` | A list of `{"app","destination","domain","reason","count","first","last"}`, times in Unix seconds |
 | `backup`, `restore-preview`, `restore` | Backup and restore ([backup.md](backup.md)) |
-| `start-vpn`, `stop-vpn` | Start or stop the VPN service, as the app's connect switch does |
+| `start-vpn`, `stop-vpn` | Start or stop the VPN service, as the app's on/off switch does |
 
 A refused call answers `error=` with the reason instead of `result=`.
 

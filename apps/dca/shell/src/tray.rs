@@ -63,7 +63,13 @@ fn chosen(app: &AppHandle, id: &str) {
             let Some(state) = app.state::<Watcher>().latest() else {
                 return;
             };
-            json!({ "op": "connect", "on": !connected(&state) })
+            json!({ "op": "connect", "on": !on(&state) })
+        }
+        "pause" => {
+            let Some(state) = app.state::<Watcher>().latest() else {
+                return;
+            };
+            json!({ "op": "pause_on_trusted", "on": state["trusted"]["enabled"] != true })
         }
         "address" => {
             let state = app.state::<Watcher>().latest().unwrap_or_default();
@@ -90,11 +96,17 @@ fn chosen(app: &AppHandle, id: &str) {
     });
 }
 
-fn connected(state: &Value) -> bool {
-    matches!(
-        state["network"]["state"].as_str(),
-        Some("Running" | "Starting")
-    )
+/// Whether the member's switch is on. A pause at home leaves it on.
+fn on(state: &Value) -> bool {
+    match state["network"]["state"].as_str() {
+        Some("Running" | "Starting") => true,
+        Some("Stopped") => state["trusted"]["exit_only"] != true && !paused(state).is_empty(),
+        _ => false,
+    }
+}
+
+fn paused(state: &Value) -> &str {
+    state["trusted"]["paused"].as_str().unwrap_or_default()
 }
 
 fn joined(state: &Value) -> bool {
@@ -105,14 +117,13 @@ fn joined(state: &Value) -> bool {
 }
 
 fn status(state: &Value) -> String {
-    let paused = state["trusted"]["paused"].as_str().unwrap_or_default();
     match state["network"]["state"].as_str() {
         None => "ZTNET Is Not Running".into(),
         Some("Running") => "Connected".into(),
         Some("Starting") => "Connecting".into(),
         Some("NeedsMachineAuth") => "Waiting For Approval".into(),
         Some("NoState" | "NeedsLogin") => "Not On A Network".into(),
-        Some(_) if !paused.is_empty() => format!("Paused At {paused}"),
+        Some(_) if on(state) => format!("Paused At {}", paused(state)),
         Some(_) => "Turned Off".into(),
     }
 }
@@ -134,15 +145,8 @@ fn firewall(state: &Value) -> String {
 }
 
 fn trusted(state: &Value) -> String {
-    let name = |key: &str| {
-        state["trusted"][key]
-            .as_str()
-            .filter(|name| !name.is_empty())
-    };
-    name("paused")
-        .or(name("anyway"))
-        .unwrap_or("Not On One")
-        .into()
+    let count = state["trusted"]["networks"].as_array().map_or(0, Vec::len);
+    format!("Trusted Networks: {count}")
 }
 
 fn menu(app: &AppHandle, state: &Value) -> tauri::Result<Menu<Wry>> {
@@ -152,15 +156,12 @@ fn menu(app: &AppHandle, state: &Value) -> tauri::Result<Menu<Wry>> {
     let menu = Menu::new(app)?;
     menu.append(&item("status", &status(state), false)?)?;
     if joined(state) {
-        let on = connected(state);
-        menu.append(&CheckMenuItem::with_id(
-            app,
-            "connect",
-            "Connect",
-            true,
-            on,
-            None::<&str>,
-        )?)?;
+        let switch = |id: &str, text: &str, on| {
+            CheckMenuItem::with_id(app, id, text, true, on, None::<&str>)
+        };
+        menu.append(&switch("connect", "ZTNET On", on(state))?)?;
+        let pause = state["trusted"]["enabled"] == true;
+        menu.append(&switch("pause", "Pause At Home", pause)?)?;
         if let Some(address) = state["network"]["ipv4"]
             .as_str()
             .filter(|text| !text.is_empty())
@@ -170,11 +171,7 @@ fn menu(app: &AppHandle, state: &Value) -> tauri::Result<Menu<Wry>> {
         menu.append(&line()?)?;
         menu.append(&exits(app, state)?)?;
     }
-    menu.append(&item(
-        "go:trusted",
-        &format!("Trusted Network: {}", trusted(state)),
-        true,
-    )?)?;
+    menu.append(&item("go:trusted", &trusted(state), true)?)?;
     if !cfg!(target_os = "macos") {
         menu.append(&item(
             "go:firewall",
@@ -231,7 +228,8 @@ mod tests {
         assert_eq!(status(&state("Running", "")), "Connected");
         assert_eq!(status(&state("Stopped", "Home")), "Paused At Home");
         assert_eq!(status(&state("Stopped", "")), "Turned Off");
-        assert_eq!(trusted(&state("Stopped", "Home")), "Home");
+        assert!(on(&state("Running", "")) && on(&state("Stopped", "Home")));
+        assert!(!on(&state("Stopped", "")) && !on(&state("NeedsLogin", "Home")));
         assert!(joined(&state("Stopped", "")) && !joined(&state("NeedsLogin", "")));
     }
 

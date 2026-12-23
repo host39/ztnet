@@ -39,15 +39,19 @@ func TrustedEvaluate(dir string, host TrustedHost, tunnel, exit bool) (string, e
 	return trustedStep(dir, host, trusted.KindNetwork, tunnel, exit)
 }
 
-// TrustedMember records the member's connect switch. With trusted.HomeExit
-// the switch is not about the exit node and changes nothing here.
-func TrustedMember(dir string, host TrustedHost, on bool) error {
+// TrustedMember records the member's switch after the tunnel followed it, and
+// returns what is left to do: "down" when it was turned on at home while Pause
+// At Home is on, or "exit-off" when only the exit node goes off there.
+func TrustedMember(dir string, host TrustedHost, on, exit bool) (string, error) {
 	kind := trusted.KindOff
 	if on {
 		kind = trusted.KindOn
 	}
-	_, err := trustedStep(dir, host, kind, on, false)
-	return err
+	action, err := trustedStep(dir, host, kind, on, exit)
+	if action == trusted.Up || !on {
+		action = trusted.None // the tunnel already did
+	}
+	return action, err
 }
 
 func trustedStep(dir string, host TrustedHost, kind string, tunnel, exit bool) (string, error) {
@@ -58,11 +62,13 @@ func trustedStep(dir string, host TrustedHost, kind string, tunnel, exit bool) (
 	if err != nil {
 		return "", err
 	}
-	if cfg.ExitOnly() && kind != trusted.KindNetwork {
-		return "", nil
-	}
 	running := tunnel
 	if cfg.ExitOnly() {
+		// The switch is not about the exit node: on is a change like any other.
+		if kind == trusted.KindOff {
+			return "", nil
+		}
+		kind = trusted.KindNetwork
 		running = tunnel && exit
 	}
 	state := store.State()
@@ -95,7 +101,7 @@ func trustedCurrent(cfg trusted.Config, host TrustedHost) string {
 	return trusted.Match(cfg, host.SSID(), host.Pin)
 }
 
-// TrustedStatus returns {"enabled","home","networks","paused","anyway"}.
+// TrustedStatus returns {"enabled","home","networks","paused"}.
 func TrustedStatus(dir string) (string, error) {
 	trustedMu.Lock()
 	defer trustedMu.Unlock()
@@ -111,8 +117,7 @@ func TrustedStatus(dir string) (string, error) {
 	out, err := json.Marshal(struct {
 		trusted.Config
 		Paused string `json:"paused"`
-		Anyway string `json:"anyway"`
-	}{cfg, state.Paused, state.Anyway})
+	}{cfg, state.Paused})
 	return string(out), err
 }
 
@@ -137,7 +142,7 @@ func TrustedSetConfig(dir, doc string) error {
 		return err
 	}
 	if old.ExitOnly() != cfg.ExitOnly() && store.State().Paused != "" {
-		return errors.New("change what happens at home after leaving the trusted network, or after Connect Anyway")
+		return errors.New("change what happens at home after leaving the trusted network, or after turning Pause At Home off")
 	}
 	return store.SetConfig(cfg)
 }

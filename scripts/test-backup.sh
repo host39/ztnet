@@ -177,7 +177,7 @@ jq '.network.exit_node = "gone.tailnet.example"' "$work/backup" > "$work/gone"
 holds "a missing exit node is named and skipped" "$("$helper" restore --yes "$work/gone")" \
   "Skipped: the exit node gone.tailnet.example"
 
-printf 'paused=Home\nanyway=\n' > "$work/state/trusted-state"
+printf 'paused=Home\n' > "$work/state/trusted-state"
 device '{"ControlURL":"https://headscale.example.lan","InternalExitNodePrior":"n2","ExitNodeAllowLANAccess":true,"RouteAll":true}' Running
 same "the exit node paused at home is in the backup" \
   "$("$helper" backup - | jq -r .network.exit_node)" exit.tailnet.example

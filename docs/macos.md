@@ -37,7 +37,7 @@ The pages are those of the [desktop app](desktop.md), without Firewall.
 | Command | Guide |
 | --- | --- |
 | `ztnet trusted ...` | [trusted-networks.md](trusted-networks.md#linux) |
-| `ztnet up`, `ztnet down` | The connect switch |
+| `ztnet up`, `ztnet down` | The on/off switch |
 | `ztnet backup`, `ztnet restore` | [backup.md](backup.md#linux) |
 
 ## Trusted Networks

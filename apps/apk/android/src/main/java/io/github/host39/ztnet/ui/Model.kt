@@ -94,10 +94,24 @@ data class Trusted(
     val home: String = HOME_PAUSE,
     val networks: List<TrustedNetwork> = emptyList(),
     val paused: String = "",
-    val anyway: String = "",
 ) {
   val exitOnly: Boolean
     get() = home == HOME_EXIT
+
+  /** What Pause At Home does now, under its switch. */
+  val pauseNote: String
+    get() {
+      val names = networks.joinToString(" and ") { it.name }
+      val what = if (exitOnly) "the exit node" else "ZTNET"
+      return when {
+        names.isEmpty() -> "Trust your home network first"
+        !enabled -> "Off, so $what also stays on at $names"
+        paused.isEmpty() ->
+            if (exitOnly) "Turns the exit node off on $names" else "Pauses on $names"
+        exitOnly -> "The exit node is off until you leave $paused. Turn this off to use it here"
+        else -> "Paused until you leave $paused. Turn this off to connect here"
+      }
+    }
 
   companion object {
     const val HOME_PAUSE = "pause"
@@ -280,7 +294,6 @@ data class Change(val at: Long, val kind: String, val network: String = "") {
         when (kind) {
           ON -> "Connected"
           OFF -> "Turned Off"
-          ANYWAY -> "Connected Anyway"
           PAUSED -> "Paused"
           RESUMED -> "Resumed"
           EXIT_OFF -> "Exit Node Off"
@@ -292,16 +305,15 @@ data class Change(val at: Long, val kind: String, val network: String = "") {
         when (kind) {
           ON -> "You turned it on"
           OFF -> "You turned it off, so it stays off everywhere"
-          ANYWAY -> "You chose Connect Anyway on $network"
           PAUSED,
-          EXIT_OFF -> "Because you joined $network, a trusted network"
-          else -> "Because you left $network"
+          EXIT_OFF -> "Because you are on $network, a trusted network"
+          else ->
+              if (network.isEmpty()) "You changed Pause At Home" else "Because you left $network"
         }
 
   companion object {
     const val ON = "on"
     const val OFF = "off"
-    const val ANYWAY = "anyway"
     const val PAUSED = "paused"
     const val RESUMED = "resumed"
     const val EXIT_OFF = "exit-off"
@@ -333,8 +345,10 @@ fun MemberState.linkReason(now: Instant, zone: ZoneId): String {
     Link.Off -> "It stays off until you turn it on, also after you leave a trusted network"
     Link.Connected ->
         when (last?.kind) {
-          Change.RESUMED -> "Resumed ${clock(last.at, now, zone)} · you left ${last.network}"
-          Change.ANYWAY -> "On at ${last.network} because you chose Connect Anyway"
+          Change.RESUMED ->
+              "Resumed ${clock(last.at, now, zone)} · " +
+                  if (last.network.isEmpty()) "you changed Pause At Home"
+                  else "you left ${last.network}"
           Change.ON -> "You turned it on ${clock(last.at, now, zone)}"
           else -> "To $networkLabel"
         }
@@ -407,12 +421,12 @@ data class RestorePreview(
           current.trusted.networks != backup.trusted.networks,
       )
       compare(
-          "Pause On Trusted Networks",
+          "Pause At Home",
           onOff(current.trusted.enabled),
           onOff(backup.trusted.enabled),
       )
       fun home(trusted: Trusted) = if (trusted.exitOnly) "Exit Node Off" else "Pause"
-      compare("On A Trusted Network", home(current.trusted), home(backup.trusted))
+      compare("At Home", home(current.trusted), home(backup.trusted))
       fun exit(network: BackupNetwork) =
           when (network.exitNode) {
             "" -> "None"

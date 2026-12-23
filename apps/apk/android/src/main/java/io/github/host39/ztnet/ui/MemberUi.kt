@@ -237,7 +237,7 @@ fun HelpScreen(state: MemberState, nav: Navigator) {
               "Exit Node" to
                   "Sends internet traffic out through another place. Addresses of the private network never use it.",
               "Trusted Networks" to
-                  "ZTNET pauses where your home router already reaches the private network, and resumes when you leave.",
+                  "Networks where your home router already reaches the private network. With Pause At Home on, ZTNET pauses there and resumes when you leave. With it off, it stays connected there too. Off with the main switch is off everywhere.",
               "Firewall" to
                   "Block an app on Wi-Fi or mobile data, limit it to chosen destinations, or let it skip the exit. Works with or without the private network. The private network and the local network stay open to every app.",
               "Activity" to

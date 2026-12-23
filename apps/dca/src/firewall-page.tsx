@@ -6,6 +6,7 @@ import {
   attemptSite,
   clock,
   describe,
+  isOn,
   isProgram,
   linkOf,
   listApps,
@@ -66,7 +67,7 @@ export function FirewallPage() {
   const [filter, setFilter] = useState<(typeof filters)[number]>("Any Access");
   const wall = wallOf(state);
   const link = linkOf(state);
-  const running = link === "connected" || link === "connecting" || link === "paused";
+  const running = isOn(link);
   const all = listApps(apps, wall);
   const rows = all
     .filter((app) => group === "all" || app.system === (group === "system"))

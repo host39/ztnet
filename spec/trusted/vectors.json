@@ -1,23 +1,25 @@
 {
-  "comment": "Trusted network decisions (#13, ADR-008). current: \"\" no network, \"-\" a network that is not trusted, otherwise the trusted network's name. action: \"\" nothing, \"down\" pause, \"up\" resume.",
+  "comment": "Trusted network decisions (#13, ADR-008). kind: \"network\" a change of the network or a setting, \"on\" and \"off\" the member's switch. current: \"\" no network, \"-\" a network that is not trusted, otherwise the trusted network's name. action: \"\" nothing, \"down\" stop, \"up\" start.",
   "cases": [
     { "name": "a running tunnel pauses on a trusted network", "state": {}, "event": { "kind": "network", "enabled": true, "current": "Home", "running": true }, "expect": { "state": { "paused": "Home" }, "action": "down" } },
-    { "name": "a stopped tunnel is not touched on a trusted network", "state": {}, "event": { "kind": "network", "enabled": true, "current": "Home", "running": false }, "expect": { "state": {}, "action": "" } },
+    { "name": "a tunnel the member turned off is not touched on a trusted network", "state": {}, "event": { "kind": "network", "enabled": true, "current": "Home", "running": false }, "expect": { "state": {}, "action": "" } },
     { "name": "nothing pauses while the setting is off", "state": {}, "event": { "kind": "network", "enabled": false, "current": "Home", "running": true }, "expect": { "state": {}, "action": "" } },
     { "name": "an untrusted network changes nothing", "state": {}, "event": { "kind": "network", "enabled": true, "current": "-", "running": true }, "expect": { "state": {}, "action": "" } },
     { "name": "leaving resumes a paused tunnel", "state": { "paused": "Home" }, "event": { "kind": "network", "enabled": true, "current": "-", "running": false }, "expect": { "state": {}, "action": "up" } },
     { "name": "no network at all waits", "state": { "paused": "Home" }, "event": { "kind": "network", "enabled": true, "current": "", "running": false }, "expect": { "state": { "paused": "Home" }, "action": "" } },
     { "name": "another trusted network stays paused", "state": { "paused": "Home" }, "event": { "kind": "network", "enabled": true, "current": "Lab", "running": false }, "expect": { "state": { "paused": "Lab" }, "action": "" } },
     { "name": "turning the setting off resumes", "state": { "paused": "Home" }, "event": { "kind": "network", "enabled": false, "current": "Home", "running": false }, "expect": { "state": {}, "action": "up" } },
-    { "name": "a tunnel someone started while paused means Connect Anyway", "state": { "paused": "Home" }, "event": { "kind": "network", "enabled": true, "current": "Home", "running": true }, "expect": { "state": { "anyway": "Home" }, "action": "" } },
-    { "name": "Connect Anyway keeps it on there", "state": { "anyway": "Home" }, "event": { "kind": "network", "enabled": true, "current": "Home", "running": true }, "expect": { "state": { "anyway": "Home" }, "action": "" } },
-    { "name": "Connect Anyway survives a moment without a network", "state": { "anyway": "Home" }, "event": { "kind": "network", "enabled": true, "current": "", "running": true }, "expect": { "state": { "anyway": "Home" }, "action": "" } },
-    { "name": "Connect Anyway ends on leaving", "state": { "anyway": "Home" }, "event": { "kind": "network", "enabled": true, "current": "-", "running": true }, "expect": { "state": {}, "action": "" } },
-    { "name": "back home after Connect Anyway ended pauses again", "state": {}, "event": { "kind": "network", "enabled": true, "current": "Home", "running": true }, "expect": { "state": { "paused": "Home" }, "action": "down" } },
-    { "name": "the member's switch on at a trusted network is Connect Anyway", "state": { "paused": "Home" }, "event": { "kind": "on", "enabled": true, "current": "Home", "running": true }, "expect": { "state": { "anyway": "Home" }, "action": "" } },
-    { "name": "the member's switch on elsewhere clears the pause", "state": { "paused": "Home" }, "event": { "kind": "on", "enabled": true, "current": "-", "running": true }, "expect": { "state": {}, "action": "" } },
-    { "name": "the member's switch off stays off after leaving", "state": { "paused": "Home" }, "event": { "kind": "off", "enabled": true, "current": "Home", "running": false }, "expect": { "state": {}, "action": "" } },
+    { "name": "the setting off keeps it running at home", "state": {}, "event": { "kind": "network", "enabled": false, "current": "Home", "running": true }, "expect": { "state": {}, "action": "" } },
+    { "name": "turning the setting on pauses at home", "state": {}, "event": { "kind": "network", "enabled": true, "current": "Home", "running": true }, "expect": { "state": { "paused": "Home" }, "action": "down" } },
+    { "name": "a tunnel something else started while paused pauses again", "state": { "paused": "Home" }, "event": { "kind": "network", "enabled": true, "current": "Home", "running": true }, "expect": { "state": { "paused": "Home" }, "action": "down" } },
+    { "name": "a tunnel something else started elsewhere only clears the pause", "state": { "paused": "Home" }, "event": { "kind": "network", "enabled": true, "current": "-", "running": true }, "expect": { "state": {}, "action": "" } },
+    { "name": "the member's switch on at a trusted network waits there", "state": {}, "event": { "kind": "on", "enabled": true, "current": "Home", "running": false }, "expect": { "state": { "paused": "Home" }, "action": "" } },
+    { "name": "the member's switch on at a trusted network pauses a tunnel that already started", "state": {}, "event": { "kind": "on", "enabled": true, "current": "Home", "running": true }, "expect": { "state": { "paused": "Home" }, "action": "down" } },
+    { "name": "the member's switch on while paused stays paused", "state": { "paused": "Home" }, "event": { "kind": "on", "enabled": true, "current": "Home", "running": false }, "expect": { "state": { "paused": "Home" }, "action": "" } },
+    { "name": "the member's switch on with the setting off connects at home", "state": {}, "event": { "kind": "on", "enabled": false, "current": "Home", "running": false }, "expect": { "state": {}, "action": "up" } },
+    { "name": "the member's switch on elsewhere connects", "state": { "paused": "Home" }, "event": { "kind": "on", "enabled": true, "current": "-", "running": false }, "expect": { "state": {}, "action": "up" } },
+    { "name": "the member's switch off ends the pause", "state": { "paused": "Home" }, "event": { "kind": "off", "enabled": true, "current": "Home", "running": false }, "expect": { "state": {}, "action": "down" } },
     { "name": "then leaving does not resume", "state": {}, "event": { "kind": "network", "enabled": true, "current": "-", "running": false }, "expect": { "state": {}, "action": "" } },
-    { "name": "the member's switch off ends Connect Anyway", "state": { "anyway": "Home" }, "event": { "kind": "off", "enabled": true, "current": "Home", "running": false }, "expect": { "state": {}, "action": "" } }
+    { "name": "the member's switch off elsewhere stops", "state": {}, "event": { "kind": "off", "enabled": true, "current": "-", "running": true }, "expect": { "state": {}, "action": "down" } }
   ]
 }

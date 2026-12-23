@@ -106,9 +106,29 @@ class ModelTest {
         "Resumed 10:20 · you left Home",
         reason(Link.Connected, Change(at - 600, Change.RESUMED, "Home")),
     )
+    assertEquals(
+        "Resumed 10:20 · you changed Pause At Home",
+        reason(Link.Connected, Change(at - 600, Change.RESUMED)),
+    )
     assertEquals("To Home Lab", reason(Link.Connected))
     assertEquals("Yesterday 09:30", clock(at - 90_000, now, ZoneOffset.UTC))
     assertEquals("Dec 12", clock(at - 864_000, now, ZoneOffset.UTC))
+  }
+
+  @Test
+  fun pauseAtHomeSaysWhatItDoes() {
+    val home = TrustedNetwork("Home", check = "192.0.2.1:443", pin = "")
+    val trusted = Trusted(networks = listOf(home))
+    assertEquals("Trust your home network first", Trusted().pauseNote)
+    assertEquals("Pauses on Home", trusted.pauseNote)
+    assertEquals(
+        "Paused until you leave Home. Turn this off to connect here",
+        trusted.copy(paused = "Home").pauseNote,
+    )
+    assertEquals(
+        "Off, so ZTNET also stays on at Home",
+        trusted.copy(enabled = false).pauseNote,
+    )
   }
 
   @Test
@@ -128,7 +148,7 @@ class ModelTest {
     assertEquals(
         listOf(
             Difference("App Rules", "0", "1"),
-            Difference("Pause On Trusted Networks", "On", "Off"),
+            Difference("Pause At Home", "On", "Off"),
             Difference("Exit Node", "exit", "None"),
         ),
         preview.differences,

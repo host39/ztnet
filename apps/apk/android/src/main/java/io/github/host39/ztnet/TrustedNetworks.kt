@@ -27,6 +27,7 @@ import androidx.work.WorkerParameters
 import com.tailscale.ipn.App
 import com.tailscale.ipn.IPNService
 import com.tailscale.ipn.NetworkChangeCallback
+import com.tailscale.ipn.QuickToggleService
 import com.tailscale.ipn.StartVPNWorker
 import com.tailscale.ipn.UninitializedApp
 import com.tailscale.ipn.ui.localapi.Client
@@ -45,15 +46,16 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.net.ssl.SSLContext
 import javax.net.ssl.SSLSocket
 import javax.net.ssl.X509TrustManager
+import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import libtailscale.Libtailscale
 import org.json.JSONObject
 
 /**
- * Pause On Trusted Networks (#13, ADR-008): pauses a running tunnel on a trusted network and
- * resumes it on leaving, or with "home": "exit" only turns the exit node off there. The decision
- * and the saved state are in Go (`libtailscale/trusted`); this object reports the network, runs the
- * router check and starts or stops the tunnel.
+ * Pause At Home (#13, ADR-008): pauses a running tunnel on a trusted network and resumes it on
+ * leaving, or with "home": "exit" only turns the exit node off there. The decision and the saved
+ * state are in Go (`libtailscale/trusted`); this object reports the network, runs the router check
+ * and starts or stops the tunnel.
  *
  * While the app runs, upstream's network callback calls [onNetworkChanged]. While paused, a network
  * request with a PendingIntent and a periodic check wake the app even if Android stopped it.
@@ -63,6 +65,9 @@ object TrustedNetworks {
   private const val PERIODIC_WORK = "ztnet-trusted-check"
   private const val RESUME_WORK = "ztnet-trusted-resume"
   private const val CHECK_TIMEOUT_MS = 3000
+
+  /** Whether the member turned ZTNET off, for the starts Android makes by itself. */
+  private const val OFF = "off"
 
   /** Marks the stop intent this object sends, so IPNService does not count it as the member's. */
   const val EXTRA_PAUSE = "io.github.host39.ztnet.TRUSTED_PAUSE"
@@ -91,57 +96,108 @@ object TrustedNetworks {
     executor.submit { evaluate(app) }.get()
   }
 
-  /** The member's connect switch, from IPNService. */
+  /**
+   * The member's on/off switch, from IPNService. Only the member turns it: off stays off, and on at
+   * home waits there while Pause At Home is on.
+   */
   @JvmStatic
   fun onMemberSwitch(context: Context, on: Boolean) {
     val app = context.applicationContext
+    prefs(app).edit().putBoolean(OFF, !on).apply()
     executor.execute {
       try {
-        Libtailscale.trustedMember(dir(app), Host(app), on)
-        val anyway = if (on) status(app).anyway else ""
-        when {
-          !on -> ConnectionLog.add(app, Change.OFF)
-          anyway.isNotEmpty() -> ConnectionLog.add(app, Change.ANYWAY, anyway)
-          else -> ConnectionLog.add(app, Change.ON)
-        }
+        val before = status(app)
+        val left = before.paused
+        // Turning it on again while it is paused changes nothing.
+        if (!on || left.isEmpty() || before.exitOnly)
+            ConnectionLog.add(app, if (on) Change.ON else Change.OFF)
+        act(app, Libtailscale.trustedMember(dir(app), Host(app), on, usesExit()), left)
       } catch (e: Exception) {
-        TSLog.e(TAG, "Recording the connect switch failed: $e")
+        TSLog.e(TAG, "Recording the switch failed: $e")
       }
-      watch(app)
+      settled(app)
     }
   }
+
+  /** Whether the tunnel has to stay off: the member turned it off, or it is paused at home. */
+  @JvmStatic
+  fun staysOff(context: Context): Boolean =
+      prefs(context).getBoolean(OFF, false) || pausedAtHome(context)
+
+  /** Whether the whole tunnel is paused, with the member's switch still on. */
+  @JvmStatic
+  fun pausedAtHome(context: Context): Boolean =
+      try {
+        status(context).let { it.paused.isNotEmpty() && !it.exitOnly }
+      } catch (e: Exception) {
+        TSLog.e(TAG, "Reading the trusted networks failed: $e")
+        false
+      }
+
+  private fun prefs(context: Context) =
+      context.getSharedPreferences("ztnet-trusted", Context.MODE_PRIVATE)
+
+  private fun usesExit() = Notifier.prefs.value?.activeExitNodeID != null
 
   private fun evaluate(context: Context) {
     val app = context.applicationContext
     try {
-      val ipn = App.get()
+      App.get()
       val tunnel =
           Notifier.state.value == Ipn.State.Running || Notifier.state.value == Ipn.State.Starting
-      val exit = Notifier.prefs.value?.activeExitNodeID != null
       val left = status(app).paused
-      when (Libtailscale.trustedEvaluate(dir(app), Host(app), tunnel, exit)) {
-        "down" -> {
-          ConnectionLog.add(app, Change.PAUSED, status(app).paused)
-          pause(app)
-        }
-        "up" -> {
-          ConnectionLog.add(app, Change.RESUMED, left)
-          resume(app)
-        }
-        // Upstream remembers the exit node it turns off and turns that one on again.
-        "exit-off" -> {
-          ConnectionLog.add(app, Change.EXIT_OFF, status(app).paused)
-          Client(ipn.applicationScope).setUseExitNode(false) {}
-        }
-        "exit-on" -> {
-          ConnectionLog.add(app, Change.EXIT_ON, left)
-          Client(ipn.applicationScope).setUseExitNode(true) {}
-        }
-      }
+      act(app, Libtailscale.trustedEvaluate(dir(app), Host(app), tunnel, usesExit()), left)
     } catch (e: Exception) {
       TSLog.e(TAG, "Trusted network check failed: $e")
     }
+    settled(app)
+  }
+
+  /** Does what the decision says. [left] is the network it was paused on before. */
+  private fun act(app: Context, action: String, left: String) {
+    val now = status(app)
+    // Without a name it was the setting, not another network.
+    val from = if (now.enabled) left else ""
+    when (action) {
+      "down" -> {
+        if (left.isEmpty()) ConnectionLog.add(app, Change.PAUSED, now.paused)
+        pause(app)
+      }
+      "up" -> {
+        ConnectionLog.add(app, Change.RESUMED, from)
+        resume(app)
+      }
+      // Upstream remembers the exit node it turns off and turns that one on again.
+      "exit-off" -> {
+        if (left.isEmpty()) ConnectionLog.add(app, Change.EXIT_OFF, now.paused)
+        Client(App.get().applicationScope).setUseExitNode(false) {}
+      }
+      "exit-on" -> {
+        ConnectionLog.add(app, Change.EXIT_ON, from)
+        Client(App.get().applicationScope).setUseExitNode(true) {}
+      }
+    }
+  }
+
+  private fun settled(app: Context) {
     watch(app)
+    QuickToggleService.updateTile()
+  }
+
+  /**
+   * Saves {"enabled","home","networks"} and checks again. While something is paused, a change of
+   * what pauses is undone the old way first.
+   */
+  fun save(context: Context, document: String) {
+    val wanted = json.decodeFromString<Trusted>(document)
+    val now = status(context)
+    if (now.paused.isNotEmpty() && now.exitOnly != wanted.exitOnly) {
+      val off = Json.encodeToString(now.copy(enabled = false, paused = ""))
+      Libtailscale.trustedSetConfig(dir(context), off)
+      evaluateNow(context)
+    }
+    Libtailscale.trustedSetConfig(dir(context), document)
+    evaluateSoon(context)
   }
 
   /** Evaluates off the main thread, for the control path after a list change. */
@@ -193,7 +249,7 @@ object TrustedNetworks {
   // networks already up at once, so it happens once per pause and boot, never on every check.
   private fun watch(context: Context) {
     val paused = Libtailscale.trustedPaused(dir(context))
-    val prefs = context.getSharedPreferences("ztnet-trusted", Context.MODE_PRIVATE)
+    val prefs = prefs(context)
     val boot = Settings.Global.getInt(context.contentResolver, Settings.Global.BOOT_COUNT, 0)
     val watching = prefs.getInt("watching-boot", -1)
     if (paused == (watching == boot)) return

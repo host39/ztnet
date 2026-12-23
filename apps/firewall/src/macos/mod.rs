@@ -30,12 +30,13 @@ const CHANGES: [u8; 3] = [0x0c, 0x0d, 0x0e];
 const USAGE: &str = "\
 Usage: ztnet backup <file|->            Save this Mac's configuration to a new file
        ztnet restore [--yes] <file|->   Replace the configuration with a saved one
-       ztnet up | down                  The connect switch
+       ztnet up | down                  The on/off switch
        ztnet trusted [list | add <name> [--check <host:port>] | remove <name>
                      | on | off | home <pause|exit>]
 
-`ztnet down` stays down on every network. While the ZTNET app is open, it pauses a running
-network on a trusted network and resumes it on leaving; `ztnet up` there means Connect Anyway.
+`ztnet up` and `ztnet down` are the on/off switch, and only you turn it: off stays off on every
+network. While the ZTNET app is open and Pause At Home is on (`trusted on`), ZTNET pauses on a
+trusted network and resumes on leaving; with it off (`trusted off`) it stays connected there too.
 `trusted add` trusts the current network by the router check, the TLS key at the gateway's port
 443 unless --check. `home exit` keeps the network on at home and only turns the exit node off
 there. The network needs the official Tailscale app. There is no firewall on macOS.";

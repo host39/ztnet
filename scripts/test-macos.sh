@@ -3,8 +3,8 @@
 #
 # - the disk image holds one app that runs on this Mac's processor, with a whole signature;
 # - it works as the member, refuses root and has no firewall;
-# - with tailscaled and a Headscale server on this Mac: joining, the connect switch, pausing on a
-#   trusted network, Connect Anyway, and a backup that comes back;
+# - with tailscaled and a Headscale server on this Mac: joining, the on/off switch, pausing on a
+#   trusted network, connecting there with Pause At Home off, and a backup that comes back;
 # - the open app pauses and resumes the network by itself, and nothing of it runs after its end;
 # - it finds the app from Tailscale's site, played by a stand-in, by its port and token files.
 #
@@ -186,8 +186,18 @@ until_true "it pauses on a trusted network" network_is Stopped
 check "it says where it paused" is trusted.paused Home
 check "the pin is the one openssl computes" is trusted.networks.0.pin "$pin"
 run up
-until_true "Connect Anyway connects" network_is Running
-check "it remembers Connect Anyway" is trusted.anyway Home
+check "the switch on at home stays paused" is trusted.paused Home
+run trusted off
+until_true "Pause At Home off connects at home" network_is Running
+run down
+run trusted on
+run trusted off
+sleep 3
+check "the setting does not turn on what the switch turned off" network_is Stopped
+run up
+until_true "the switch connects at home with the setting off" network_is Running
+run trusted on
+until_true "Pause At Home on pauses again" network_is Stopped
 run backup "$work/backup.json"
 check "only the member reads the backup" test "$(stat -f %Lp "$work/backup.json")" = 600
 run trusted remove Home

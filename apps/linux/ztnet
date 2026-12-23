@@ -29,7 +29,7 @@ Usage: ztnet setup --auth-key-file <path|-> [--login-server <url>]
        ztnet firewall <command>    (see `ztnet firewall help`)
        ztnet backup <file|->       Save this device's configuration to a new file
        ztnet restore [--yes] <file|->   Replace the configuration with a saved one
-       ztnet up | down             The connect switch
+       ztnet up | down             The on/off switch
        ztnet trusted [list | add <name> [--ssid <name> | --any-ssid] [--check <host:port>]
                      | remove <name> | on | off | home <pause|exit> | here | check]
 
@@ -47,11 +47,12 @@ the Headquarter agent release this package names, writes its config and enrolls 
 
 Only one of the two secrets can come from standard input.
 
-`ztnet down` stays down on every network. On a trusted network ZTNET pauses a running
-network and resumes it on leaving; `ztnet up` there means Connect Anyway. `trusted add`
+`ztnet up` and `ztnet down` are the on/off switch, and only you turn it: off stays off on
+every network. While Pause At Home is on, ZTNET pauses on a trusted network and resumes on
+leaving; with it off, it stays connected there too. `trusted add`
 trusts the current network: its Wi-Fi name (unless --any-ssid) and the router check, the
 TLS key of an HTTPS server on it (the gateway's port 443 unless --check). `on` and `off`
-turn Pause On Trusted Networks on or off. `home exit` keeps the network on at home and only
+turn Pause At Home on or off. `home exit` keeps the network on at home and only
 turns the exit node off there, and on again elsewhere; `home pause` pauses it all (default).
 USAGE
 }
@@ -173,33 +174,25 @@ setup() {
 
 # The decision, the same as apps/apk/libtailscale/trusted Step (spec/trusted/vectors.json).
 # current is "" without a network, "-" when it is not trusted, or the trusted network's name.
-# Sets next_paused, next_anyway and action ("", down or up).
+# Sets next_paused and action ("", down or up).
 trusted_step() {
-  local paused=$1 anyway=$2 kind=$3 enabled=$4 current=$5 running=$6 trusted=no
-  if [[ -n "$current" && "$current" != - ]]; then trusted=yes; fi
-  action='' next_paused='' next_anyway=''
-  case "$kind" in
-    on)
-      if [[ $trusted == yes ]]; then next_anyway=$current; fi
-      return 0
-      ;;
-    off) return 0 ;;
-  esac
-  if [[ -n "$anyway" && -n "$current" && "$current" != "$anyway" ]]; then anyway=''; fi
-  next_paused=$paused next_anyway=$anyway
-  if [[ -n "$paused" ]]; then
-    if [[ $running == yes ]]; then
-      next_paused=''
-      if [[ $trusted == yes ]]; then next_anyway=$current; fi
-    elif [[ $enabled != yes || "$current" == - ]]; then
-      next_paused='' action=up
-    elif [[ $trusted == yes ]]; then
-      next_paused=$current
+  local paused=$1 kind=$2 enabled=$3 current=$4 running=$5 here=no
+  if [[ $enabled == yes && -n "$current" && "$current" != - ]]; then here=yes; fi
+  action='' next_paused=''
+  if [[ $kind == off ]]; then
+    action=down
+  elif [[ $here == yes && ( $kind == on || -n "$paused" || $running == yes ) ]]; then
+    next_paused=$current
+    if [[ $running == yes ]]; then action=down; fi
+  elif [[ $kind == on ]]; then
+    action=up
+  elif [[ -n "$paused" ]]; then
+    if [[ $enabled == yes && -z "$current" ]]; then
+      next_paused=$paused
+    elif [[ $running != yes ]]; then
+      action=up
     fi
-  elif [[ $enabled == yes && $trusted == yes && $running == yes && "$anyway" != "$current" ]]; then
-    next_paused=$current action=down
   fi
-  return 0
 }
 
 # Remembers a connection change and the network it was about, for the desktop app: the latest 100.
@@ -218,10 +211,9 @@ trusted_lock() {
 }
 
 trusted_load() {
-  paused='' anyway='' enabled=yes exit_only=no
+  paused='' enabled=yes exit_only=no
   if [[ -r "$TRUSTED_STATE" ]]; then
     paused=$(sed -n 's/^paused=//p' "$TRUSTED_STATE")
-    anyway=$(sed -n 's/^anyway=//p' "$TRUSTED_STATE")
   fi
   if [[ -e "$TRUSTED_OFF" ]]; then enabled=no; fi
   if [[ -e "$TRUSTED_EXIT" ]]; then exit_only=yes; fi
@@ -229,7 +221,7 @@ trusted_load() {
 
 trusted_save() {
   mkdir -p "${TRUSTED_STATE%/*}"
-  printf 'paused=%s\nanyway=%s\n' "$next_paused" "$next_anyway" > "$TRUSTED_STATE.tmp"
+  printf 'paused=%s\n' "$next_paused" > "$TRUSTED_STATE.tmp"
   mv -f -- "$TRUSTED_STATE.tmp" "$TRUSTED_STATE"
 }
 
@@ -245,8 +237,15 @@ tunnel_running() {
   fi
 }
 
-# Upstream remembers the exit node it turns off and turns that one on again.
+# Upstream remembers the exit node it turns off and turns that one on again. There is none to turn
+# on when the member chose None in the meantime.
 use_exit_node() {
+  if [[ "$1" == true ]]; then
+    local prefs
+    prefs=$(curl --fail --silent --show-error --unix-socket "$TAILSCALED_SOCKET" \
+      "http://local-tailscaled.sock/localapi/v0/prefs")
+    [[ "$prefs" =~ \"InternalExitNodePrior\":\ *\"[^\"] ]] || return 0
+  fi
   curl --fail --silent --show-error --unix-socket "$TAILSCALED_SOCKET" -X POST \
     "http://local-tailscaled.sock/localapi/v0/set-use-exit-node-enabled?enabled=$1" > /dev/null
 }
@@ -311,6 +310,16 @@ trusted_current() {
   echo -
 }
 
+# Pauses (down) or resumes (up) what pauses at home: the network, or only the exit node.
+trusted_act() {
+  case "$1/$exit_only" in
+    down/no) tailscale down ;;
+    up/no) tailscale up ;;
+    down/yes) use_exit_node false ;;
+    up/yes) use_exit_node true ;;
+  esac
+}
+
 # After a network change: pauses or resumes.
 trusted_check() {
   local running current
@@ -318,30 +327,30 @@ trusted_check() {
   trusted_load
   running=$(tunnel_running)
   # Nothing to pause or resume: no router check.
-  if [[ -z "$paused" && -z "$anyway" && ( $running != yes || $enabled != yes ) ]]; then return 0; fi
+  if [[ -z "$paused" && ( $running != yes || $enabled != yes ) ]]; then return 0; fi
   current=$(trusted_current)
-  trusted_step "$paused" "$anyway" network "$enabled" "$current" "$running"
+  trusted_step "$paused" network "$enabled" "$current" "$running"
+  trusted_act "$action"
   trusted_save
-  case "$action/$exit_only" in
-    down/no) tailscale down ;;
-    up/no) tailscale up ;;
-    down/yes) use_exit_node false ;;
-    up/yes) use_exit_node true ;;
-  esac
   case "$action" in
     down)
+      # Something else turned it on in the meantime; Activity has the pause already.
+      [[ -z "$paused" ]] || return 0
       note "$([[ $exit_only == yes ]] && echo exit-off || echo paused)" "$current"
       logger -t ztnet "paused on the trusted network $current" || true
       ;;
     up)
-      note "$([[ $exit_only == yes ]] && echo exit-on || echo resumed)" "$paused"
-      logger -t ztnet "resumed after leaving a trusted network" || true
+      note "$([[ $exit_only == yes ]] && echo exit-on || echo resumed)" \
+        "$([[ $enabled == yes ]] && echo "$paused")"
+      logger -t ztnet "resumed" || true
       ;;
   esac
 }
 
-# The member's connect switch: `up` on a trusted network is Connect Anyway, `down` stays down.
+# The member's on/off switch. Only the member turns it: `down` stays down everywhere, and `up` on a
+# trusted network waits there while Pause At Home is on.
 switch() {
+  local current running
   [[ $EUID -eq 0 ]] || fail "run as root"
   trusted_lock
   trusted_load
@@ -349,26 +358,34 @@ switch() {
   if [[ $exit_only == yes ]]; then
     if [[ "$1" == on ]]; then tailscale up; else tailscale down; fi
     note "$1"
+    # An exit node chosen while it was off is still to go off at home.
+    if [[ "$1" == on ]]; then trusted_check; fi
     return 0
   fi
   if [[ "$1" == on ]]; then
-    tailscale up
-    trusted_step "$paused" "$anyway" on "$enabled" "$(trusted_current)" yes
-    note on "$next_anyway"
+    current=$(trusted_current)
+    running=$(tunnel_running)
+    trusted_step "$paused" on "$enabled" "$current" "$running"
   else
-    trusted_step "$paused" "$anyway" off "$enabled" '' no
-    tailscale down
-    note off "$paused"
+    trusted_step "$paused" off "$enabled" '' yes
   fi
+  trusted_act "$action"
+  # Turning it on again while it is paused changes nothing.
+  if [[ -z "$next_paused" || "$next_paused" != "$paused" ]]; then
+    note "$1"
+    [[ -z "$next_paused" ]] || note paused "$next_paused"
+  fi
+  [[ -z "$next_paused" ]] ||
+    echo "ztnet: on, and paused on $next_paused until you leave (ztnet trusted off connects here)"
   trusted_save
 }
 
 trusted_list() {
   local name want check pin
   if [[ -e "$TRUSTED_OFF" ]]; then
-    echo "Pause On Trusted Networks: off"
+    echo "Pause At Home: off"
   else
-    echo "Pause On Trusted Networks: on"
+    echo "Pause At Home: on"
   fi
   trusted_load
   if [[ $exit_only == yes ]]; then
@@ -377,7 +394,6 @@ trusted_list() {
     echo "At home: paused"
   fi
   [[ -z "$paused" ]] || echo "Paused on: $paused"
-  [[ -z "$anyway" ]] || echo "Connect Anyway on: $anyway"
   while IFS=$'\037' read -r name want check pin; do
     printf '%s\tWi-Fi %s\trouter check %s %s\n' "$name" "${want:-(any)}" "$check" "$pin"
   done < <(trusted_networks)
@@ -442,10 +458,10 @@ trusted() {
     list) trusted_list ;;
     here) trusted_here ;;
     step)
-      # For scripts/test-trusted.sh: paused anyway kind enabled current running.
-      [[ $# -eq 6 ]] || fail "trusted step needs six values"
+      # For scripts/test-trusted.sh: paused kind enabled current running.
+      [[ $# -eq 5 ]] || fail "trusted step needs five values"
       trusted_step "$@"
-      printf '%s\t%s\t%s\n' "$next_paused" "$next_anyway" "$action"
+      printf '%s\t%s\n' "$next_paused" "$action"
       ;;
     add | remove | on | off | home | check)
       [[ $EUID -eq 0 ]] || fail "run as root"
@@ -459,12 +475,16 @@ trusted() {
           ;;
         on) rm -f -- "$TRUSTED_OFF" ;;
         home)
+          trusted_lock
           trusted_load
           [[ "${1-}" == pause || "${1-}" == exit ]] || fail "trusted home needs pause or exit"
           local wanted=no
           if [[ "$1" == exit ]]; then wanted=yes; fi
           if [[ -n "$paused" && $wanted != "$exit_only" ]]; then
-            fail "change what happens at home after leaving the trusted network, or after Connect Anyway"
+            # Undone the old way first; the check below pauses the new way.
+            trusted_act up
+            next_paused=''
+            trusted_save
           fi
           mkdir -p "${TRUSTED_EXIT%/*}"
           if [[ "$1" == exit ]]; then touch -- "$TRUSTED_EXIT"; else rm -f -- "$TRUSTED_EXIT"; fi

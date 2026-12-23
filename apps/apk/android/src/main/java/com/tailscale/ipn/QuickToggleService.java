@@ -9,6 +9,8 @@ import android.os.Build;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
 
+import io.github.host39.ztnet.TrustedNetworks;
+
 public class QuickToggleService extends TileService {
     // lock protects the static fields below it.
     private static final Object lock = new Object();
@@ -30,11 +32,13 @@ public class QuickToggleService extends TileService {
         if (t == null) {
             return;
         }
+        // ZTNET trusted networks: a pause at home leaves the member's switch on.
+        boolean paused = TrustedNetworks.pausedAtHome(app);
         t.setLabel("Tailscale");
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            t.setSubtitle(act ? app.getString(R.string.connected) : app.getString(R.string.not_connected));
+            t.setSubtitle(paused ? "Paused at home" : act ? app.getString(R.string.connected) : app.getString(R.string.not_connected));
         }
-        t.setState(act ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
+        t.setState(act || paused ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
         t.updateTile();
     }
 
@@ -87,6 +91,9 @@ public class QuickToggleService extends TileService {
       }
       if (needsToStop) {
           app.stopVPN();
+      } else if (TrustedNetworks.pausedAtHome(app)) {
+          // ZTNET trusted networks: the tunnel is down already, so only the switch goes off.
+          TrustedNetworks.onMemberSwitch(app, false);
       } else {
           boolean vpnPrepared = App.get().getAppScopedViewModel().getVpnPrepared().getValue();
           if (vpnPrepared) {

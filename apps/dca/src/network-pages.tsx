@@ -1,6 +1,6 @@
 import { useApp, wallOf } from "@app/context";
 import { Icon } from "@app/icons";
-import { accessOf, clock, linkOf, plural } from "@app/model";
+import { accessOf, clock, linkOf, pauseNote, plural } from "@app/model";
 import {
   Button,
   Card,
@@ -52,9 +52,10 @@ export function ExitNodes() {
   }, [connected, exits, measure]);
   const skipping = wallOf(state).rules.apps.filter((rule) => accessOf(rule).skipExit).length;
   const use = (id: string) => ask({ op: "exit", id });
+  const offHere = state.trusted?.exit_only && state.trusted.paused;
   const button = (id: string, online: boolean) =>
     network?.exit === id ? (
-      <Pill tone="accent">In Use</Pill>
+      <Pill tone="accent">{id && offHere ? "Off Here" : "In Use"}</Pill>
     ) : (
       <Button onClick={() => use(id)} disabled={!network || !online}>
         Use
@@ -162,7 +163,6 @@ export function TrustedNetworks() {
   const { state, now, ask, show } = useApp();
   const trusted = state.trusted;
   if (!trusted) return <PageHead title="Trusted Networks" />;
-  const on = trusted.paused || trusted.anyway;
   const lastPause = (name: string) => {
     const change = state.changes.find(
       (one) => (one.event === "paused" || one.event === "exit-off") && one.network === name
@@ -173,7 +173,7 @@ export function TrustedNetworks() {
     <>
       <PageHead
         title="Trusted Networks"
-        note="Networks where your home router already reaches the lab, so ZTNET pauses to save battery"
+        note="Networks where your home router already reaches the lab, so ZTNET can pause there"
       >
         <Button kind="primary" icon="plus" onClick={() => show("add-network")}>
           Add Trusted Network
@@ -182,37 +182,21 @@ export function TrustedNetworks() {
       <Card>
         <Row
           icon={trusted.paused ? "pause" : "wifi"}
-          title={`Right Now: ${on ? `On ${on}` : "Not On A Trusted Network"}`}
-          note={
-            trusted.anyway
-              ? "ZTNET stays on here because you chose Connect Anyway"
-              : trusted.paused
-                ? trusted.exit_only
-                  ? "The exit node is off until you leave"
-                  : "ZTNET is paused until you leave"
-                : "ZTNET follows your connect switch"
-          }
-        >
-          {trusted.paused && !trusted.exit_only && (
-            <Button onClick={() => ask({ op: "connect", on: true })}>Connect Anyway</Button>
-          )}
-        </Row>
-        <Row
-          title="Pause On Trusted Networks"
-          note="If you turned ZTNET off yourself, it stays off everywhere"
+          title="Pause At Home"
+          note={`${pauseNote(trusted)}. If you turned ZTNET off yourself, it stays off everywhere.`}
         >
           <Switch
-            label="Pause On Trusted Networks"
+            label="Pause At Home"
             on={trusted.enabled}
             onChange={(enabled) => ask({ op: "pause_on_trusted", on: enabled })}
           />
         </Row>
         <Row
-          title="On A Trusted Network"
+          title="At Home"
           note="Pause everything, or stay connected and only stop using the exit node"
         >
           <Segments
-            label="On A Trusted Network"
+            label="At Home"
             options={
               [
                 ["pause", "Pause"],
@@ -335,7 +319,7 @@ export function AddNetwork({ onClose }: { onClose: () => void }) {
               <Switch label="Any Wi-Fi Name" on={any} onChange={setAny} />
             </div>
           )}
-          {state.trusted?.exit_only === false && (
+          {state.trusted?.enabled && !state.trusted.exit_only && (
             <p className="note">
               ZTNET pauses when you join this network and resumes when you leave.
             </p>
