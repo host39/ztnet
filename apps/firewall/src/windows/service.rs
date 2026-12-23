@@ -146,8 +146,10 @@ impl Drop for Ended {
 
 /// Rolls back unconfirmed remote changes, saves Activity, and follows routes and programs.
 fn keep(shared: &Shared) {
-    for tick in 1_u64.. {
+    let mut tick: u64 = 0;
+    loop {
         thread::sleep(Duration::from_secs(1));
+        tick += 1;
         let mut state = lock(shared);
         state.expire();
         if tick.is_multiple_of(15) {

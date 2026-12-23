@@ -165,8 +165,10 @@ fn parse(data: &[u8]) -> Option<DnsAnswer> {
 /// UTF-16 up to its zero, and what follows.
 fn text(data: &[u8]) -> Option<(String, &[u8])> {
     let units: Vec<u16> = data
-        .chunks_exact(2)
-        .map(|unit| u16::from_le_bytes([unit[0], unit[1]]))
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|unit| u16::from_le_bytes(*unit))
         .take_while(|unit| *unit != 0)
         .collect();
     let rest = data.get(units.len() * 2 + 2..)?;
