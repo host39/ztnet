@@ -50,7 +50,7 @@ From Remote Desktop, SSH or a scheduled task a change of rules is undone after 6
 | Requests about the firewall and the network | The pipes `\\.\pipe\ProtectedPrefix\Administrators\ZTNET\firewall` and `...\network`, with the requests of [firewall.md](firewall.md#local-api) and [desktop.md](desktop.md#how-it-works) |
 | The filters, to look at | `netsh wfp show filters`, names starting with `ZTNET:` |
 
-The log holds the service's own errors, never traffic ([ADR-004](adr/004-no-traffic-logs.md)). Trusted networks are checked when Windows reports a change of addresses.
+The log holds the service's own errors, never traffic ([ADR-004](adr/004-no-traffic-logs.md)). Trusted networks are checked when Windows reports a change of addresses. Tailscale lets only the person who joined the network disconnect it, so ZTNET pauses by itself only while that person is signed in to Windows; it tries again every minute until then.
 
 ## Working on It
 
