@@ -1,6 +1,6 @@
 # ZTNET on macOS
 
-One disk image brings the member's window and menu bar item, trusted networks, backups and the `ztnet` command. ZTNET has no firewall on macOS. Why it works this way: [ADR-010](adr/010-macos-app.md). It needs a Mac with Apple silicon and macOS 15 or later.
+One disk image brings the member's window and menu bar item, trusted networks, backups and the `ztnet` command. ZTNET has no firewall on macOS. Why it works this way: [ADR-010](adr/010-macos-app.md). It needs macOS 15 or later on Apple silicon; Intel is [switched off for now](#working-on-it).
 
 ## Install
 
@@ -66,9 +66,9 @@ On a Mac with Rust, Node.js and pnpm:
 
 | Command | Does |
 | --- | --- |
-| `bash scripts/macos-dmg.sh` | Builds the disk image |
+| `bash scripts/macos-dmg.sh` | Builds the disk image for Apple silicon; with `universal` for Intel too |
 | `bash scripts/test-macos.sh <dmg> <folder> [folder]` | Installs it and checks it with real connections, with `headscale` and `tailscaled` from the first folder and a screenshot in the second. It changes the Mac, so only on a throwaway one |
 
-CI's macOS job runs both on `macos-latest` and keeps the disk image and a screenshot as `ztnet-macos`.
+CI's macOS job runs both on `macos-latest` and keeps the disk image and a screenshot as `ztnet-macos-latest`. Intel is off until shortly before the release: with the repository variable `INTEL_MACS` set to `true`, the job builds for both processors and also runs on an Intel Mac.
 
-Not covered yet, for the owner on a real Mac: opening a downloaded copy, the local network question, the official Tailscale app from the site and from the App Store, a hosted Tailscale sign-in in the browser, moving between Wi-Fi networks, sleep, the menu bar, Start On Login, and an exit node.
+Not covered yet, for the owner on a real Mac: opening a downloaded copy, the local network question, the official Tailscale app from the site and from the App Store, a hosted Tailscale sign-in in the browser, moving between Wi-Fi networks, sleep, the menu bar, Start On Login, an exit node, and an Intel Mac.
