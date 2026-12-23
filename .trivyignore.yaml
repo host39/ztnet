@@ -1,0 +1,5 @@
+misconfigurations:
+  - id: DS-0002
+    paths:
+      - apps/apk/docker/Dockerfile.android-integration
+    statement: Runs the Android integration tests, never deployed

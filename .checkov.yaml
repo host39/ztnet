@@ -1,0 +1,3 @@
+skip-path:
+  # Upstream workflows, kept for easier syncing. GitHub does not run them from here.
+  - apps/apk/.github
