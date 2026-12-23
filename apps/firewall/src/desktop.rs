@@ -1,27 +1,23 @@
-//! `ztnet-firewalld desktop`: the desktop app's way to the network (`docs/desktop.md`). systemd
-//! starts one for each connection to `/run/ztnet-desktop.sock`, which only root and the `ztnet`
-//! group can open. Standard input and output are the connection: one JSON request per line, one
-//! JSON response per line. Trusted networks and the connect switch stay with the `ztnet` command,
-//! so the app and the command line decide the same way.
+//! The desktop app's requests about the network (`docs/desktop.md`): one JSON request, one JSON
+//! response. The connect switch and the trusted networks go through the `Device`, so the app and
+//! the command line decide the same way.
 
 use std::fs;
-use std::io::{self, BufRead, BufReader, Read, Write};
-use std::process::{Command, Stdio};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::backup::{self, Home, Plan, TrustedFiles};
-use crate::control::{MAX_REQUEST, Response};
+use crate::device::Device;
 use crate::tailscaled::{self, local_api};
 
 /// The connection changes kept for Activity.
 const CHANGES: usize = 100;
 
-#[derive(Debug, PartialEq, Eq, Deserialize)]
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
-enum Request {
+pub enum Request {
     State,
     /// The one connect switch; on at a trusted network means Connect Anyway.
     Connect {
@@ -57,6 +53,9 @@ enum Request {
         name: String,
         /// Accept any Wi-Fi name, or a wired network, with the same router.
         any: bool,
+        /// Another device than the router to check, `host:port`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        check: Option<String>,
     },
     Distrust {
         name: String,
@@ -84,80 +83,48 @@ struct Change {
     network: String,
 }
 
-pub fn run() -> Result<(), String> {
-    let mut input = BufReader::new(io::stdin().lock());
-    let mut output = io::stdout().lock();
-    loop {
-        let mut line = String::new();
-        let read = (&mut input)
-            .take(MAX_REQUEST)
-            .read_line(&mut line)
-            .map_err(|error| error.to_string())?;
-        if read == 0 {
-            return Ok(());
-        }
-        let result = serde_json::from_str(&line)
-            .map_err(|error| format!("unreadable request: {error}"))
-            .and_then(handle);
-        let response = match result {
-            Ok(value) => Response::success(value),
-            Err(error) => Response::failure(error),
-        };
-        let mut answer = serde_json::to_vec(&response).map_err(|error| error.to_string())?;
-        answer.push(b'\n');
-        output
-            .write_all(&answer)
-            .and_then(|()| output.flush())
-            .map_err(|error| error.to_string())?;
-    }
-}
-
-fn handle(request: Request) -> Result<Value, String> {
+pub fn handle(request: Request, device: &impl Device) -> Result<Value, String> {
     match request {
         Request::State => state(),
-        Request::Connect { on } => ztnet(&[if on { "up" } else { "down" }]),
+        Request::Connect { on } => device.connect(on).map(|()| Value::Null),
         Request::Join {
             server,
             token,
-            device,
-        } => join(&server, &token, &device),
+            device: name,
+        } => device.as_member(|| join(&server, &token, &name)),
         Request::SignOut => local_api("POST", "logout", None),
         Request::Exit { id } => exit(&id),
         Request::LocalAccess { on } => preference("ExitNodeAllowLANAccess", json!(on)),
         Request::Dns { on } => preference("CorpDNS", json!(on)),
-        Request::Rename { device } => {
-            preference("Hostname", json!(valid_device(&device)?)).map(|_| Value::Null)
-        }
+        Request::Rename { device: name } => preference("Hostname", json!(valid_device(&name)?)),
         Request::Ping { address } => ping(address),
-        Request::Here => here(),
-        Request::Trust { name, any } => {
-            // The name is an argument of its own, but must not read as an option.
-            if name.starts_with('-') {
-                return Err("the name cannot start with a dash".into());
-            }
-            if any {
-                ztnet(&["trusted", "add", &name, "--any-ssid"])
-            } else {
-                ztnet(&["trusted", "add", &name])
-            }
-        }
-        Request::Distrust { name } => ztnet(&["trusted", "remove", &name]),
-        Request::PauseOnTrusted { on } => ztnet(&["trusted", if on { "on" } else { "off" }]),
-        Request::AtHome { exit_only } => {
-            ztnet(&["trusted", "home", if exit_only { "exit" } else { "pause" }])
-        }
-        Request::Backup => backup::document().map(Value::String),
-        Request::Preview { backup } => {
-            let plan = Plan::new(&backup)?;
+        Request::Here => {
+            let here = device.here()?;
             Ok(json!({
-                "created": plan.created(),
-                "changes": plan.changes,
-                "skipped": plan.skipped,
+                "online": here.is_some(),
+                "ssid": here.as_ref().map_or("", |here| &here.ssid),
+                "check": here.as_ref().map_or("", |here| &here.check),
+                "passed": here.as_ref().is_some_and(|here| !here.pin.is_empty()),
+                "trusted": here.as_ref().map_or("", |here| &here.trusted),
             }))
         }
+        Request::Trust { name, any, check } => device
+            .trust(&name, any, check.as_deref())
+            .map(|()| Value::Null),
+        Request::Distrust { name } => device.distrust(&name).map(|()| Value::Null),
+        Request::PauseOnTrusted { on } => device.pause_on_trusted(on).map(|()| Value::Null),
+        Request::AtHome { exit_only } => {
+            let home = if exit_only { Home::Exit } else { Home::Pause };
+            device.at_home(home).map(|()| Value::Null)
+        }
+        Request::Backup => backup::document(device).map(Value::String),
+        Request::Preview { backup } => {
+            let plan = Plan::new(&backup, device)?;
+            serde_json::to_value(plan.preview).map_err(|error| error.to_string())
+        }
         Request::Restore { backup } => {
-            let pending = Plan::new(&backup)?.apply()?;
-            ztnet(&["trusted", "check"])?;
+            let pending = Plan::new(&backup, device)?.apply(device)?;
+            device.check()?;
             Ok(json!({ "pending": pending }))
         }
     }
@@ -240,7 +207,7 @@ fn network(status: &Value, preferences: &Value) -> Value {
     })
 }
 
-fn text(value: &Value) -> &str {
+pub fn text(value: &Value) -> &str {
     value.as_str().unwrap_or_default()
 }
 
@@ -268,7 +235,7 @@ fn changes(list: &str) -> Vec<Change> {
     changes
 }
 
-fn note(event: &str, name: &str) -> Result<(), String> {
+pub fn note(event: &str, name: &str) -> Result<(), String> {
     let path = TrustedFiles::new().path("changes");
     let list = backup::read_or_empty(&path)?;
     let lines: Vec<&str> = list.lines().collect();
@@ -314,22 +281,38 @@ fn join(server: &str, token: &str, device: &str) -> Result<Value, String> {
         return Err("the server address must start with https:// or http://".into());
     }
     let status = local_api("GET", "status", None)?;
+    let mut preferences = local_api("GET", "prefs", None)?;
     if !matches!(backend_state(&status), "NoState" | "NeedsLogin") {
+        // On Windows a network belongs to whoever joined it, and shows only while they use it.
+        if cfg!(windows) && text(&preferences["ControlURL"]) == server {
+            return stay_connected();
+        }
         return Err("this device already belongs to a network".into());
     }
-    let mut preferences = local_api("GET", "prefs", None)?;
     preferences["ControlURL"] = json!(server);
     preferences["Hostname"] = json!(valid_device(device)?);
     preferences["WantRunning"] = json!(true);
     preferences["LoggedOut"] = json!(false);
     // On by default (#6, ADR-006), as `ztnet setup` does.
     preferences["ExitNodeAllowLANAccess"] = json!(true);
+    preferences["ForceDaemon"] = json!(cfg!(windows));
     let start = json!({ "UpdatePrefs": preferences, "AuthKey": token });
     local_api("POST", "start", Some(&start))?;
     local_api("POST", "login-interactive", None)
 }
 
-fn preference(name: &str, value: Value) -> Result<Value, String> {
+/// Connects. On Windows the network then also stays on without a window or a signed-in person.
+pub fn stay_connected() -> Result<Value, String> {
+    let change = json!({
+        "WantRunning": true,
+        "WantRunningSet": true,
+        "ForceDaemon": cfg!(windows),
+        "ForceDaemonSet": cfg!(windows),
+    });
+    local_api("PATCH", "prefs", Some(&change)).map(|_| Value::Null)
+}
+
+pub fn preference(name: &str, value: Value) -> Result<Value, String> {
     let mut change = json!({});
     change[name] = value;
     change[format!("{name}Set")] = json!(true);
@@ -380,42 +363,9 @@ fn ping(address: std::net::IpAddr) -> Result<Value, String> {
     }))
 }
 
-fn here() -> Result<Value, String> {
-    let answer = ztnet(&["trusted", "here"])?;
-    let mut fields = text(&answer).trim_end_matches('\n').split('\t');
-    let mut next = || fields.next().unwrap_or_default().to_string();
-    let (ssid, check, pin, trusted) = (next(), next(), next(), next());
-    Ok(json!({
-        "online": !trusted.is_empty(),
-        "ssid": ssid,
-        "check": check,
-        "passed": !pin.is_empty(),
-        "trusted": if trusted == "-" { "" } else { &trusted },
-    }))
-}
-
-/// Runs the `ztnet` command and returns what it printed.
-fn ztnet(arguments: &[&str]) -> Result<Value, String> {
-    let program = std::env::var_os("ZTNET_COMMAND").unwrap_or_else(|| "/usr/bin/ztnet".into());
-    let output = Command::new(program)
-        .args(arguments)
-        // Standard input and output are the app's connection.
-        .stdin(Stdio::null())
-        .output()
-        .map_err(|error| format!("cannot run ztnet: {error}"))?;
-    if output.status.success() {
-        return Ok(Value::String(
-            String::from_utf8_lossy(&output.stdout).into_owned(),
-        ));
-    }
-    let error = String::from_utf8_lossy(&output.stderr);
-    let last = error.lines().last().unwrap_or("ztnet failed");
-    Err(last.strip_prefix("ztnet: ").unwrap_or(last).into())
-}
-
 /// tailscaled stays in `NoState` until the server answers. With a key the device belongs to a
 /// network all the same and is on its way to it.
-fn backend_state(status: &Value) -> &str {
+pub fn backend_state(status: &Value) -> &str {
     match text(&status["BackendState"]) {
         "NoState" if status["HaveNodeKey"] == true => "Starting",
         state => state,

@@ -1,6 +1,6 @@
 [package]
 name = "ztnet-firewall"
-description = "The ZTNET firewall helper for Linux: per-app rules enforced with one nftables table."
+description = "The ZTNET helper for Linux and Windows: per-app rules enforced with nftables or the Windows Filtering Platform."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -12,13 +12,25 @@ name = "ztnet-firewalld"
 path = "src/main.rs"
 
 [dependencies]
-nix = { version = "0.32.0", default-features = false, features = ["net", "socket", "user", "fs"] }
-sd-notify = "0.5.0"
 serde = { version = "1.0.230", features = ["derive"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+nix = { version = "0.32.0", default-features = false, features = ["net", "socket", "user", "fs"] }
+sd-notify = "0.5.0"
+
+[target.'cfg(windows)'.dependencies]
+aws-lc-rs = { version = "1.16.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
+base64 = "0.22.1"
+rustls = { workspace = true, features = ["tls12"] }
+ztnet-windows = { path = "../../packages/windows" }
+
+[dev-dependencies]
+# The filters are planned, and tested, without Windows.
+ztnet-windows = { path = "../../packages/windows" }
 
 [lints]
 workspace = true

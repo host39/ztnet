@@ -1,14 +1,20 @@
-//! ZTNET for the Linux desktop (`docs/desktop.md`): one window and a system tray menu. The app
-//! runs as the member. Everything that needs more goes to two local sockets of the `ztnet`
-//! package: the firewall helper and `ztnet-firewalld desktop`.
+//! ZTNET for the desktop (`docs/desktop.md`): one window and a system tray menu. The app runs as
+//! the member. Everything that needs more goes to ZTNET's service over two local sockets, on
+//! Windows two pipes: one for the firewall, one for the network.
+
+// Without it Windows opens a console next to the window.
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 mod apps;
 mod helper;
+#[cfg(target_os = "linux")]
+mod linux;
 mod options;
-mod origin;
 mod program;
 mod state;
 mod tray;
+#[cfg(windows)]
+mod windows;
 
 use serde_json::Value;
 use tauri::{AppHandle, Manager, State, WindowEvent};
@@ -16,8 +22,12 @@ use tauri_plugin_clipboard_manager::ClipboardExt;
 use tauri_plugin_dialog::DialogExt;
 use tauri_plugin_opener::OpenerExt;
 
+#[cfg(target_os = "linux")]
+use crate::linux as platform;
 use crate::options::Options;
 use crate::state::Watcher;
+#[cfg(windows)]
+use crate::windows as platform;
 
 /// What start on login passes: the app starts in the tray, without a window.
 const HIDDEN: &str = "--hidden";
@@ -136,7 +146,6 @@ fn open_sign_in(app: AppHandle, address: String) -> Result<(), String> {
 #[tauri::command(async)]
 fn save_backup(app: AppHandle, backup: String) -> Result<bool, String> {
     use std::io::Write;
-    use std::os::unix::fs::OpenOptionsExt;
 
     let picked = app
         .dialog()
@@ -147,11 +156,7 @@ fn save_backup(app: AppHandle, backup: String) -> Result<bool, String> {
     let Some(file) = picked else { return Ok(false) };
     let path = file.into_path().map_err(|error| error.to_string())?;
     // It names apps, sites and Wi-Fi networks, so only the member reads it.
-    std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
+    platform::private_file()
         .open(&path)
         .and_then(|mut file| writeln!(file, "{backup}").and_then(|()| file.sync_all()))
         .map(|()| true)

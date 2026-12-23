@@ -3,6 +3,7 @@ import { Mark } from "@app/icons";
 import { HOSTED, hostName, linkOf, networkName, serverName, serverUrl } from "@app/model";
 import { Button, Card, Dialog, Field, Notice, PageHead, Row, Segments, Switch } from "@app/parts";
 import type { Preview } from "@app/state";
+import { systemName } from "@app/system";
 import { ACCENTS, type Look, readLook, saveLook } from "@app/theme";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
@@ -172,7 +173,7 @@ export function Settings() {
             )}
           </Card>
           <Card title="About">
-            <Row title="ZTNET Version" note={`${version} · Linux`} />
+            <Row title="ZTNET Version" note={`${version} · ${systemName}`} />
           </Card>
         </div>
       </div>

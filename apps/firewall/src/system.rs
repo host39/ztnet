@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use crate::rules::Network;
-use crate::ruleset::Routes;
+use crate::state::Routes;
 
 /// Runs `nft -f -` with the given commands as one transaction.
 pub fn nft(commands: &str) -> Result<(), String> {

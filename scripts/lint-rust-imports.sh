@@ -6,7 +6,7 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
-matches="$(grep -rnE --include='*.rs' '^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?use[[:space:]]+super::' apps |
+matches="$(grep -rnE --include='*.rs' '^[[:space:]]*(pub(\([a-z]+\))?[[:space:]]+)?use[[:space:]]+super::' apps packages |
   grep -vE 'use[[:space:]]+super::\*;' || true)"
 
 if [[ -n "$matches" ]]; then

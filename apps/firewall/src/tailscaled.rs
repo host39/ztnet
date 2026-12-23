@@ -1,11 +1,11 @@
 //! The client of tailscaled's local API.
 
 use std::io::{self, Read, Write};
-use std::os::unix::net::UnixStream;
-use std::path::PathBuf;
 use std::time::Duration;
 
 use serde_json::Value;
+
+use crate::platform;
 
 /// tailscaled answers its settings and status at once.
 const PATIENCE: Duration = Duration::from_secs(30);
@@ -21,15 +21,8 @@ pub fn request(
     body: Option<&Value>,
     patience: Duration,
 ) -> Result<Value, String> {
-    let path = std::env::var_os("ZTNET_TAILSCALED_SOCKET").map_or_else(
-        || PathBuf::from("/var/run/tailscale/tailscaled.sock"),
-        PathBuf::from,
-    );
     let unreachable = |error: io::Error| format!("cannot reach tailscaled: {error}");
-    let mut stream = UnixStream::connect(path).map_err(unreachable)?;
-    stream
-        .set_read_timeout(Some(patience))
-        .map_err(unreachable)?;
+    let mut stream = platform::tailscaled(patience).map_err(unreachable)?;
     let body = body.map(Value::to_string).unwrap_or_default();
     write!(
         stream,

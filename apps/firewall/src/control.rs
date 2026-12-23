@@ -1,11 +1,10 @@
-//! The local API on `/run/ztnet/firewall.sock`: one JSON request per line, one JSON response
+//! The local API on `/run/ztnet/firewall.sock`, on Windows on a named pipe: one JSON request per line, one JSON response
 //! per line. The `ztnet firewall` command and the desktop app use it; only root and members of
 //! the `ztnet` group can connect and are accepted.
 
 use std::io::{self, BufRead, BufReader, Read, Write};
-use std::os::unix::net::UnixStream;
-use std::path::Path;
 
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -72,10 +71,11 @@ impl Response {
 pub struct Status {
     /// Whether the member has the firewall on.
     pub on: bool,
-    /// Whether the kernel holds ZTNET's table.
+    /// Whether the system holds the rules.
     pub enforcing: bool,
     pub apps: usize,
-    /// Cgroups the helper has matched to a rule or found to be no app.
+    /// Cgroups the helper has matched to a rule or found to be no app; on Windows the programs
+    /// that have a rule.
     pub cgroups: usize,
     /// Seconds left to confirm a change made from a remote session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -92,43 +92,35 @@ pub struct Changed {
 pub type Activity = Vec<Entry>;
 
 /// Reads one request line, at most `MAX_REQUEST` bytes.
-pub fn read_request(stream: &UnixStream) -> io::Result<Request> {
+pub fn read_request<T: DeserializeOwned>(stream: impl Read) -> io::Result<T> {
     let mut line = String::new();
     BufReader::new(stream.take(MAX_REQUEST)).read_line(&mut line)?;
     serde_json::from_str(&line).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-pub fn write_response(mut stream: &UnixStream, response: &Response) -> io::Result<()> {
+pub fn write_response(mut stream: impl Write, response: &Response) -> io::Result<()> {
     let mut line = serde_json::to_vec(response)?;
     line.push(b'\n');
     stream.write_all(&line)
 }
 
 /// Sends one request to the helper and returns its result.
-pub fn call(socket: &Path, request: &Request) -> Result<Value, String> {
-    let stream = UnixStream::connect(socket).map_err(|error| match error.kind() {
-        io::ErrorKind::PermissionDenied => {
-            format!("cannot reach the firewall helper at {}: only root and the ztnet group may change rules", socket.display())
-        }
-        _ => format!("cannot reach the firewall helper at {}: {error}", socket.display()),
-    })?;
+pub fn call(mut stream: impl Read + Write, request: &impl Serialize) -> Result<Value, String> {
     let mut line = serde_json::to_vec(request).map_err(|error| error.to_string())?;
     line.push(b'\n');
-    (&stream)
-        .write_all(&line)
-        .map_err(|error| error.to_string())?;
+    stream.write_all(&line).map_err(|error| error.to_string())?;
     let mut answer = String::new();
-    BufReader::new(&stream)
+    BufReader::new(stream)
         .read_line(&mut answer)
         .map_err(|error| error.to_string())?;
     let response: Response = serde_json::from_str(&answer)
-        .map_err(|_| "the firewall helper closed the connection".to_string())?;
+        .map_err(|_| "ZTNET's service closed the connection".to_string())?;
     if response.ok {
         Ok(response.result.unwrap_or(Value::Null))
     } else {
         Err(response
             .error
-            .unwrap_or_else(|| "the firewall helper refused the request".into()))
+            .unwrap_or_else(|| "ZTNET's service refused the request".into()))
     }
 }
 

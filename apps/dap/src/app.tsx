@@ -8,6 +8,7 @@ import { Button, IconButton, Pill, Row } from "@app/parts";
 import { Help, Search } from "@app/search";
 import { Join, Leave, Settings } from "@app/settings";
 import { type App, firewall, type NetworkRequest, network, type State } from "@app/state";
+import { systemName } from "@app/system";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -323,7 +324,9 @@ function Waiting() {
         </div>
         <div className="box">
           <Row title="Server">{serverName(network)}</Row>
-          <Row title="Device">{network.device} · Linux</Row>
+          <Row title="Device">
+            {network.device} · {systemName}
+          </Row>
           <Row title="Requested">{clock(since, now)}</Row>
           <Row title="Status">
             <Pill tone="accent" icon="clock">

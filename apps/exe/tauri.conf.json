@@ -1,0 +1,17 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ZTNET",
+  "bundle": {
+    "targets": ["nsis"],
+    "resources": {
+      "../../../target/release/ztnet-firewalld.exe": "ztnet.exe"
+    },
+    "windows": {
+      "nsis": {
+        "installMode": "perMachine",
+        "installerIcon": "../../../docs/brand/icons/favicon.ico",
+        "installerHooks": "../../exe/installer.nsh"
+      }
+    }
+  }
+}

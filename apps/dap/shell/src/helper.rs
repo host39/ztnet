@@ -1,39 +1,38 @@
-//! The local sockets of the `ztnet` package: one JSON request per line, one JSON answer.
+//! ZTNET's service, over two local sockets or pipes: one JSON request per line, one JSON answer.
 
-use std::io::{BufRead, BufReader, ErrorKind, Write};
-use std::os::unix::net::UnixStream;
+use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::time::Duration;
 
 use serde_json::Value;
+
+use crate::platform;
 
 /// Longer than anything a helper does; joining and resuming wait for tailscaled.
 const PATIENCE: Duration = Duration::from_secs(60);
 
 pub fn network(request: &Value) -> Result<Value, String> {
-    call("ZTNET_DESKTOP_SOCKET", "/run/ztnet-desktop.sock", request)
+    call(platform::network(PATIENCE), request)
 }
 
 pub fn firewall(request: &Value) -> Result<Value, String> {
-    call("ZTNET_FIREWALL_SOCKET", "/run/ztnet/firewall.sock", request)
+    call(platform::firewall(PATIENCE), request)
 }
 
-fn call(variable: &str, socket: &str, request: &Value) -> Result<Value, String> {
-    let socket = std::env::var(variable).unwrap_or_else(|_| socket.into());
-    let stream = UnixStream::connect(&socket).map_err(|error| match error.kind() {
-        ErrorKind::PermissionDenied => {
-            "You are not in the ztnet group yet. Sign out of this computer and in again after installing ZTNET.".to_string()
-        }
+fn call(stream: std::io::Result<impl Read + Write>, request: &Value) -> Result<Value, String> {
+    let stream = stream.map_err(|error| match error.kind() {
+        ErrorKind::PermissionDenied => platform::NOT_ALLOWED.to_string(),
         ErrorKind::NotFound | ErrorKind::ConnectionRefused => {
             "ZTNET's service is not running on this computer.".to_string()
         }
         _ => format!("Cannot reach ZTNET's service: {error}"),
     })?;
-    exchange(&stream, request)
-        .map_err(|error| format!("ZTNET's service did not answer: {error}"))?
+    exchange(stream, request).map_err(|error| format!("ZTNET's service did not answer: {error}"))?
 }
 
-fn exchange(mut stream: &UnixStream, request: &Value) -> std::io::Result<Result<Value, String>> {
-    stream.set_read_timeout(Some(PATIENCE))?;
+fn exchange(
+    mut stream: impl Read + Write,
+    request: &Value,
+) -> std::io::Result<Result<Value, String>> {
     stream.write_all(format!("{request}\n").as_bytes())?;
     let mut line = String::new();
     BufReader::new(stream).read_line(&mut line)?;
@@ -56,9 +55,32 @@ fn sentence(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::io::Cursor;
+
     use serde_json::json;
 
     use super::*;
+
+    struct Helper {
+        asked: Vec<u8>,
+        answer: Cursor<String>,
+    }
+
+    impl Read for Helper {
+        fn read(&mut self, buffer: &mut [u8]) -> std::io::Result<usize> {
+            self.answer.read(buffer)
+        }
+    }
+
+    impl Write for Helper {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.asked.write(bytes)
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
 
     #[test]
     fn reads_answers_and_refusals() {
@@ -73,12 +95,13 @@ mod tests {
                 Err("No such app".to_string()),
             ),
         ] {
-            let (app, mut helper) = UnixStream::pair().expect("pair");
-            writeln!(helper, "{line}").expect("write");
-            assert_eq!(
-                exchange(&app, &json!({"op": "status"})).expect("exchange"),
-                expected
-            );
+            let mut helper = Helper {
+                asked: Vec::new(),
+                answer: Cursor::new(format!("{line}\n")),
+            };
+            let answer = exchange(&mut helper, &json!({"op": "status"})).expect("exchange");
+            assert_eq!(answer, expected);
+            assert_eq!(helper.asked, b"{\"op\":\"status\"}\n");
         }
     }
 }

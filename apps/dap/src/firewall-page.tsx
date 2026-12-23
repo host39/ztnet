@@ -34,6 +34,7 @@ import {
   Switch,
 } from "@app/parts";
 import type { App, Attempt } from "@app/state";
+import { onWindows } from "@app/system";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 
@@ -44,6 +45,9 @@ const groups = [
 ] as const;
 
 const filters = ["Any Access", "Blocked", "Limited", "Skips Exit", "Has Attempts"] as const;
+
+/** Windows cannot send one app around the exit node. */
+const offered = filters.filter((filter) => !onWindows || filter !== "Skips Exit");
 
 const modes = [
   ["network", "Network Only"],
@@ -89,7 +93,6 @@ export function FirewallPage() {
   return (
     <>
       <PageHead title="Firewall" note="Works with or without the private network">
-        <Pill tone="accent">Linux Only For Now</Pill>
         <Segments
           label="Mode"
           options={modes}
@@ -121,7 +124,7 @@ export function FirewallPage() {
       )}
       <div className="filters">
         <Segments label="Apps" options={groups} value={group} onChange={setGroup} />
-        <Chips options={filters} value={filter} onChange={setFilter} />
+        <Chips options={offered} value={filter} onChange={setFilter} />
       </div>
       <div className={opened ? "columns rule-open" : ""}>
         <Card>
@@ -131,7 +134,7 @@ export function FirewallPage() {
                 <th>App</th>
                 <th>Access</th>
                 <th>Destinations</th>
-                <th>Route</th>
+                {!onWindows && <th>Route</th>}
                 <th>Attempts This Week</th>
               </tr>
             </thead>
@@ -162,13 +165,15 @@ export function FirewallPage() {
                       <span className="note">{access.allowed ? "Any" : "None"}</span>
                     )}
                   </td>
-                  <td>
-                    {access.skipExit ? (
-                      <Pill tone="warning">Skips Exit</Pill>
-                    ) : (
-                      <span className="note">Through Exit</span>
-                    )}
-                  </td>
+                  {!onWindows && (
+                    <td>
+                      {access.skipExit ? (
+                        <Pill tone="warning">Skips Exit</Pill>
+                      ) : (
+                        <span className="note">Through Exit</span>
+                      )}
+                    </td>
+                  )}
                   <td className={tries > 0 ? "warning" : "note"}>{tries}</td>
                 </tr>
               ))}
@@ -226,19 +231,23 @@ function RulePanel({ app, onClose }: { app: App; onClose: () => void }) {
       {isProgram(app.id) && (
         <div className="program">
           <p className="mono">{app.id}</p>
-          <p className="note">
-            Started from a terminal, a program shares the terminal's rule. This command gives it its
-            own.
-          </p>
+          {!onWindows && (
+            <p className="note">
+              Started from a terminal, a program shares the terminal's rule. This command gives it
+              its own.
+            </p>
+          )}
           <div className="buttons">
-            <Button
-              icon="copy"
-              onClick={() =>
-                copy(`ztnet firewall run ${quote(app.id)} -- ${quote(app.id)}`, "Command")
-              }
-            >
-              Copy Command
-            </Button>
+            {!onWindows && (
+              <Button
+                icon="copy"
+                onClick={() =>
+                  copy(`ztnet firewall run ${quote(app.id)} -- ${quote(app.id)}`, "Command")
+                }
+              >
+                Copy Command
+              </Button>
+            )}
             {wall.rules.apps.some((rule) => rule.app === app.id) && (
               <Button
                 onClick={() => {
@@ -291,24 +300,26 @@ function RulePanel({ app, onClose }: { app: App; onClose: () => void }) {
           )}
         </div>
       )}
-      <Row
-        title="Route"
-        note={
-          access.skipExit ? "Uses the normal connection, not the exit" : "Follows the exit node"
-        }
-      >
-        <Segments
-          label="Route"
-          options={
-            [
-              ["exit", "Exit"],
-              ["skip", "Skip Exit"],
-            ] as const
+      {!onWindows && (
+        <Row
+          title="Route"
+          note={
+            access.skipExit ? "Uses the normal connection, not the exit" : "Follows the exit node"
           }
-          value={access.skipExit ? "skip" : "exit"}
-          onChange={(value) => setAccess(app.id, { ...access, skipExit: value === "skip" })}
-        />
-      </Row>
+        >
+          <Segments
+            label="Route"
+            options={
+              [
+                ["exit", "Exit"],
+                ["skip", "Skip Exit"],
+              ] as const
+            }
+            value={access.skipExit ? "skip" : "exit"}
+            onChange={(value) => setAccess(app.id, { ...access, skipExit: value === "skip" })}
+          />
+        </Row>
+      )}
       <div className="panel-title">
         <h3 className="grow">Blocked Attempts</h3>
         <span className="note">This Week</span>
@@ -436,7 +447,9 @@ export function AddRule({ onClose }: { onClose: () => void }) {
           <Button onClick={() => add(() => invoke<string | null>("pick_program"))}>
             Choose A File
           </Button>
-          <span className="note">Any program on this computer, AppImages included</span>
+          <span className="note">
+            Any program on this computer{!onWindows && ", AppImages included"}
+          </span>
         </div>
       </div>
     </Dialog>

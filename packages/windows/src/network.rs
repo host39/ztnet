@@ -1,0 +1,180 @@
+use std::ffi::c_void;
+use std::io;
+use std::net::IpAddr;
+use std::ptr::null_mut;
+
+use windows::Win32::Foundation::{ERROR_NOT_FOUND, HANDLE};
+use windows::Win32::NetworkManagement::IpHelper::{
+    FreeMibTable, GetIfEntry2, GetIpForwardTable2, GetIpInterfaceEntry, MIB_IF_ROW2,
+    MIB_IPFORWARD_ROW2, MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW,
+    NotifyUnicastIpAddressChange,
+};
+use windows::Win32::NetworkManagement::WiFi::{
+    WLAN_CONNECTION_ATTRIBUTES, WlanCloseHandle, WlanEnumInterfaces, WlanFreeMemory,
+    WlanOpenHandle, WlanQueryInterface, wlan_intf_opcode_current_connection,
+};
+use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_INET};
+
+use crate::security::check;
+
+/// A route of this computer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Route {
+    pub destination: IpAddr,
+    pub prefix: u8,
+    /// None for a network this computer is connected to itself.
+    pub gateway: Option<IpAddr>,
+    /// The name Windows shows for the interface, and its number.
+    pub interface: String,
+    pub interface_id: u128,
+    /// The lower one wins between two routes to the same place.
+    pub metric: u32,
+}
+
+pub fn routes() -> io::Result<Vec<Route>> {
+    let mut table = null_mut();
+    // SAFETY: the out pointer is valid for the call.
+    let result = unsafe { GetIpForwardTable2(AF_UNSPEC, &mut table) };
+    if result == ERROR_NOT_FOUND {
+        return Ok(Vec::new());
+    }
+    check(result)?;
+    // SAFETY: Windows returned a table with `NumEntries` rows, which lives until freed.
+    unsafe {
+        let first = (&raw const (*table).Table).cast::<MIB_IPFORWARD_ROW2>();
+        let rows = std::slice::from_raw_parts(first, (*table).NumEntries as usize);
+        let routes = rows.iter().filter_map(route).collect();
+        FreeMibTable(table.cast_const().cast());
+        Ok(routes)
+    }
+}
+
+fn route(row: &MIB_IPFORWARD_ROW2) -> Option<Route> {
+    if row.Loopback {
+        return None;
+    }
+    let gateway = address(&row.NextHop)?;
+    let mut interface = MIB_IF_ROW2 {
+        InterfaceLuid: row.InterfaceLuid,
+        ..Default::default()
+    };
+    // SAFETY: the row is valid and names its interface.
+    check(unsafe { GetIfEntry2(&mut interface) }).ok()?;
+    let mut settings = MIB_IPINTERFACE_ROW {
+        // SAFETY: every address starts with its family.
+        Family: unsafe { row.NextHop.si_family },
+        InterfaceLuid: row.InterfaceLuid,
+        ..Default::default()
+    };
+    // SAFETY: the row is valid and names its interface and family.
+    check(unsafe { GetIpInterfaceEntry(&mut settings) }).ok()?;
+    let name = &interface.Alias;
+    let end = name.iter().position(|unit| *unit == 0)?;
+    Some(Route {
+        destination: address(&row.DestinationPrefix.Prefix)?,
+        prefix: row.DestinationPrefix.PrefixLength,
+        gateway: (!gateway.is_unspecified()).then_some(gateway),
+        interface: String::from_utf16_lossy(&name[..end]),
+        interface_id: interface.InterfaceGuid.to_u128(),
+        metric: row.Metric.saturating_add(settings.Metric),
+    })
+}
+
+fn address(address: &SOCKADDR_INET) -> Option<IpAddr> {
+    // SAFETY: the family says which member is set, and each address is plain bytes.
+    unsafe {
+        match address.si_family {
+            AF_INET => {
+                let bytes = address.Ipv4.sin_addr.S_un.S_addr.to_ne_bytes();
+                Some(IpAddr::from(bytes))
+            }
+            AF_INET6 => Some(IpAddr::from(address.Ipv6.sin6_addr.u.Byte)),
+            _ => None,
+        }
+    }
+}
+
+/// Calls `tell` whenever this computer gets or loses an address, until the program ends.
+pub fn on_address_change(tell: impl Fn() + Send + Sync + 'static) -> io::Result<()> {
+    let tell: Box<Box<dyn Fn() + Send + Sync>> = Box::new(Box::new(tell));
+    let mut handle = HANDLE::default();
+    // SAFETY: the callback's context is leaked, so it is valid for as long as Windows calls it.
+    check(unsafe {
+        NotifyUnicastIpAddressChange(
+            AF_UNSPEC,
+            Some(changed),
+            Some(Box::into_raw(tell).cast_const().cast()),
+            false,
+            &mut handle,
+        )
+    })
+}
+
+/// # Safety
+///
+/// Windows calls it with the context given at the registration.
+unsafe extern "system" fn changed(
+    context: *const c_void,
+    _row: *const MIB_UNICASTIPADDRESS_ROW,
+    _kind: MIB_NOTIFICATION_TYPE,
+) {
+    // SAFETY: as above.
+    let tell = unsafe { &*context.cast::<Box<dyn Fn() + Send + Sync>>() };
+    tell();
+}
+
+/// The name of the Wi-Fi network an interface is on. None for a wired one, and where Windows keeps
+/// the name from programs that may not know the location.
+pub fn wifi_name(interface_id: u128) -> Option<String> {
+    let mut client = HANDLE::default();
+    let mut version = 0;
+    // SAFETY: the out pointers are valid for the call.
+    if unsafe { WlanOpenHandle(2, None, &mut version, &mut client) } != 0 {
+        return None;
+    }
+    let name = connected_name(client, interface_id);
+    // SAFETY: the handle is open and not used again.
+    unsafe { WlanCloseHandle(client, None) };
+    name
+}
+
+fn connected_name(client: HANDLE, interface_id: u128) -> Option<String> {
+    let mut list = null_mut();
+    // SAFETY: the handle is open and the out pointer valid for the call.
+    if unsafe { WlanEnumInterfaces(client, None, &mut list) } != 0 {
+        return None;
+    }
+    // SAFETY: Windows returned a list of `dwNumberOfItems` interfaces, which lives until freed.
+    unsafe {
+        let first = (&raw const (*list).InterfaceInfo).cast();
+        let count = (*list).dwNumberOfItems as usize;
+        let interfaces: &[windows::Win32::NetworkManagement::WiFi::WLAN_INTERFACE_INFO] =
+            std::slice::from_raw_parts(first, count);
+        let name = interfaces.iter().find_map(|interface| {
+            if interface.InterfaceGuid.to_u128() != interface_id {
+                return None;
+            }
+            let mut size = 0;
+            let mut data = null_mut();
+            let code = WlanQueryInterface(
+                client,
+                &interface.InterfaceGuid,
+                wlan_intf_opcode_current_connection,
+                None,
+                &mut size,
+                &mut data,
+                None,
+            );
+            if code != 0 {
+                return None;
+            }
+            let connection = data.cast::<WLAN_CONNECTION_ATTRIBUTES>().read_unaligned();
+            WlanFreeMemory(data);
+            let ssid = connection.wlanAssociationAttributes.dot11Ssid;
+            let bytes = ssid.ucSSID.get(..ssid.uSSIDLength as usize)?;
+            Some(String::from_utf8_lossy(bytes).into_owned())
+        });
+        WlanFreeMemory(list.cast_const().cast());
+        name.filter(|name| !name.is_empty())
+    }
+}

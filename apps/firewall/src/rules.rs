@@ -7,7 +7,8 @@ use std::net::IpAddr;
 
 use serde::{Deserialize, Serialize};
 
-/// The rule document, `/etc/ztnet/firewall.json` on Linux.
+/// The rule document, `/etc/ztnet/firewall.json` on Linux, `C:\ProgramData\ZTNET\firewall.json`
+/// on Windows.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rules {
@@ -19,7 +20,7 @@ pub struct Rules {
 #[serde(deny_unknown_fields)]
 pub struct AppRule {
     /// A desktop application ID or an absolute executable path on Linux, a package name on
-    /// Android.
+    /// Android, an absolute executable path or a Store app's package family name on Windows.
     pub app: String,
     pub mode: Mode,
     /// Domain names and CIDRs, only for `limit`.
@@ -85,14 +86,14 @@ impl Network {
             Some(_) => return None,
             None => bits,
         };
-        Some(Self {
-            address: mask(address, prefix),
-            prefix,
-        })
+        Some(Self::new(address, prefix))
     }
 
-    pub fn contains(&self, address: IpAddr) -> bool {
-        address.is_ipv4() == self.address.is_ipv4() && mask(address, self.prefix) == self.address
+    pub fn new(address: IpAddr, prefix: u8) -> Self {
+        Self {
+            address: mask(address, prefix),
+            prefix,
+        }
     }
 
     pub fn is_ipv4(&self) -> bool {
@@ -161,7 +162,7 @@ impl Rules {
             if !valid_app(&rule.app) {
                 return Err(RuleError::App(rule.app.clone()));
             }
-            if !seen.insert(rule.app.as_str()) {
+            if !seen.insert(app_key(&rule.app)) {
                 return Err(RuleError::Duplicate(rule.app.clone()));
             }
             match (rule.mode, rule.sites.is_empty()) {
@@ -207,11 +208,44 @@ impl Rules {
     }
 }
 
+/// Windows does not tell upper and lower case apart in paths and package names.
+fn app_key(app: &str) -> String {
+    if cfg!(windows) {
+        app.to_lowercase()
+    } else {
+        app.into()
+    }
+}
+
+/// Whether two names mean the same app on this system.
+pub fn same_app(one: &str, other: &str) -> bool {
+    one == other || app_key(one) == app_key(other)
+}
+
+/// `C:\...\program.exe`, with nothing in it that would mean another file.
+fn windows_program(path: &str) -> bool {
+    let Some((disk, rest)) = path.split_once(":\\") else {
+        return false;
+    };
+    let name = |part: &str| {
+        !part.is_empty()
+            && !part.ends_with(['.', ' '])
+            && !part.contains(['/', ':', '*', '?', '"', '<', '>', '|'])
+    };
+    disk.len() == 1
+        && disk.bytes().all(|byte| byte.is_ascii_alphabetic())
+        && rest.to_ascii_lowercase().ends_with(".exe")
+        && rest.split('\\').all(name)
+}
+
 /// An application ID (reverse DNS or a plain desktop file name), an Android package name, or an
-/// absolute executable path.
+/// absolute executable path. On Windows the package family name of a Store app, or a path.
 fn valid_app(app: &str) -> bool {
     if app.is_empty() || app.len() > 255 || app.chars().any(char::is_control) {
         return false;
+    }
+    if cfg!(windows) && app.contains(['\\', '/']) {
+        return windows_program(app);
     }
     if app.starts_with('/') {
         return !app.ends_with('/') && !app.split('/').any(|part| part == "." || part == "..");
@@ -240,125 +274,6 @@ pub fn domain(text: &str) -> Option<String> {
     (valid && !numeric).then_some(name)
 }
 
-impl Policy {
-    pub fn find(&self, app: &str) -> Option<(usize, &App)> {
-        self.apps
-            .iter()
-            .enumerate()
-            .find(|(_, rule)| rule.app == app)
-    }
-
-    /// The rule for a process: the application ID first, then the executable path.
-    pub fn lookup(&self, app_id: Option<&str>, executable: Option<&str>) -> Option<(usize, &App)> {
-        app_id
-            .and_then(|app| self.find(app))
-            .or_else(|| executable.and_then(|path| self.find(path)))
-    }
-
-    pub fn needs_dns(&self) -> bool {
-        self.apps
-            .iter()
-            .any(|app| app.mode == Mode::Limit && !app.domains.is_empty())
-    }
-
-    /// What the rules decide for one connection. The nftables ruleset on Linux and the packet
-    /// filter on Android both implement this; the shared test vectors check it.
-    pub fn verdict(&self, connection: &Connection) -> Verdict {
-        let allow = |exit| Verdict {
-            allow: true,
-            reason: None,
-            exit,
-        };
-        if connection.path != Scope::Internet {
-            return allow(Exit::None);
-        }
-        let Some((_, app)) = connection.app.as_deref().and_then(|app| self.find(app)) else {
-            return allow(Exit::Use);
-        };
-        let exit = if app.skip_exit { Exit::Skip } else { Exit::Use };
-        let network_allowed = match connection.network {
-            Some(Medium::Wifi) => app.wifi,
-            Some(Medium::Mobile) => app.mobile,
-            None => true,
-        };
-        if !network_allowed {
-            return Verdict {
-                allow: false,
-                reason: Some(Reason::Network),
-                exit,
-            };
-        }
-        match app.mode {
-            Mode::Allow => allow(exit),
-            Mode::Block => Verdict {
-                allow: false,
-                reason: Some(Reason::App),
-                exit,
-            },
-            Mode::Limit => {
-                let listed = app
-                    .networks
-                    .iter()
-                    .any(|network| network.contains(connection.destination))
-                    || connection
-                        .domain
-                        .as_deref()
-                        .is_some_and(|name| app.lists(name));
-                if listed {
-                    allow(exit)
-                } else {
-                    Verdict {
-                        allow: false,
-                        reason: Some(Reason::Sites),
-                        exit,
-                    }
-                }
-            }
-        }
-    }
-}
-
-/// One connection attempt, as the shared test vectors describe it.
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Connection {
-    /// `None` for anything that is not an app: system services, the kernel.
-    #[serde(default)]
-    pub app: Option<String>,
-    pub destination: IpAddr,
-    /// The name the destination was resolved from, when DNS showed it.
-    #[serde(default)]
-    pub domain: Option<String>,
-    pub path: Scope,
-    /// Android only.
-    #[serde(default)]
-    pub network: Option<Medium>,
-}
-
-/// Where a destination lies. Everything but the internet is always open.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Scope {
-    Internet,
-    Tailnet,
-    Lan,
-    Dns,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Medium {
-    Wifi,
-    Mobile,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Verdict {
-    pub allow: bool,
-    pub reason: Option<Reason>,
-    pub exit: Exit,
-}
-
 /// Why an attempt was blocked; Activity shows it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -379,16 +294,6 @@ impl Reason {
             Self::Sites => "not in sites",
         }
     }
-}
-
-/// Whether internet traffic uses the exit node: `none` off the internet, `skip` for Skip Exit
-/// Node, `use` otherwise (it goes through the exit node when one is on).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Exit {
-    None,
-    Use,
-    Skip,
 }
 
 #[cfg(test)]
@@ -464,49 +369,19 @@ mod tests {
     }
 
     #[test]
-    fn executable_paths_are_apps() {
-        let policy = rules(r#"{"apps":[{"app":"/usr/bin/curl","mode":"block"}]}"#)
-            .validate()
-            .expect("valid");
-        assert_eq!(
-            policy
-                .lookup(Some("org.gnome.Terminal"), Some("/usr/bin/curl"))
-                .map(|(index, _)| index),
-            Some(0)
-        );
-        assert!(
-            policy
-                .lookup(Some("org.gnome.Terminal"), Some("/usr/bin/wget"))
-                .is_none()
-        );
-    }
-
-    /// The test vectors Linux and Android share (`spec/firewall/vectors.json`).
-    #[test]
-    fn shared_vectors() {
-        #[derive(Deserialize)]
-        struct Case {
-            name: String,
-            connection: Connection,
-            expect: Verdict,
-        }
-        #[derive(Deserialize)]
-        struct Vectors {
-            rules: Rules,
-            cases: Vec<Case>,
-        }
-        let vectors: Vectors =
-            serde_json::from_str(include_str!("../../../spec/firewall/vectors.json"))
-                .expect("vectors");
-        let policy = vectors.rules.validate().expect("valid rules");
-        assert!(!vectors.cases.is_empty());
-        for case in vectors.cases {
-            assert_eq!(
-                policy.verdict(&case.connection),
-                case.expect,
-                "{}",
-                case.name
-            );
+    fn windows_programs_are_full_paths() {
+        assert!(windows_program(r"C:\Program Files\Example\app.exe"));
+        for path in [
+            r"app.exe",
+            r"\\server\share\app.exe",
+            r"C:app.exe",
+            r"C:\a\..\app.exe",
+            r"C:\a\\app.exe",
+            r"C:\a\app.exe:stream.exe",
+            r"C:\a/app.exe",
+            r"C:\a\readme.txt",
+        ] {
+            assert!(!windows_program(path), "{path}");
         }
     }
 }

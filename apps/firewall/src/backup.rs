@@ -4,30 +4,29 @@
 //! holds no key, token or sign-in state.
 
 use std::collections::HashSet;
-use std::fs::{self, File, OpenOptions};
+use std::fs::{self, File};
 use std::io::{self, BufRead, IsTerminal, Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, fchown};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::control::{self, Changed, Request};
+use crate::cli::{complain, say, timestamp};
+use crate::control::{Changed, Request};
+use crate::device::Device;
+use crate::platform::{self, PLATFORM};
 use crate::rules::{AppRule, Mode, Rules};
 use crate::tailscaled::local_api;
-use crate::{complain, say, socket, timestamp};
 
 const FORMAT: &str = "ztnet-backup";
 const VERSION: u64 = 1;
-const PLATFORM: &str = "linux";
 const MAX_SIZE: u64 = 1 << 20;
-const LOCK: &str = "/run/ztnet-trusted.lock";
 /// What an empty control server address means to tailscaled.
 const HOSTED: &str = "https://controlplane.tailscale.com";
 const AUTO_EXIT: &str = "auto:any";
 
-pub const USAGE: &str = "\
+const USAGE: &str = "\
 Usage: ztnet backup <file|->
        ztnet restore [--yes] <file|->
 
@@ -67,11 +66,11 @@ pub enum Home {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct TrustedNetwork {
-    name: String,
+    pub name: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
-    ssid: String,
-    check: String,
-    pin: String,
+    pub ssid: String,
+    pub check: String,
+    pub pin: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -143,7 +142,7 @@ impl Trusted {
     }
 }
 
-fn valid_check(check: &str) -> bool {
+pub fn valid_check(check: &str) -> bool {
     let Some((host, port)) = check.rsplit_once(':') else {
         return false;
     };
@@ -197,16 +196,16 @@ impl Network {
     }
 }
 
-/// The trusted network files of the `ztnet` command (`apps/linux/ztnet`).
+/// The trusted network files, on Linux those of the `ztnet` command (`apps/linux/ztnet`).
 pub struct TrustedFiles {
     directory: PathBuf,
 }
 
 impl TrustedFiles {
     pub fn new() -> Self {
-        let directory = std::env::var_os("ZTNET_STATE_DIR")
-            .map_or_else(|| PathBuf::from("/var/lib/ztnet"), PathBuf::from);
-        Self { directory }
+        Self {
+            directory: platform::state_directory(),
+        }
     }
 
     pub fn path(&self, name: &str) -> PathBuf {
@@ -238,7 +237,7 @@ impl TrustedFiles {
         })
     }
 
-    fn write(&self, trusted: &Trusted) -> Result<(), String> {
+    pub fn write(&self, trusted: &Trusted) -> Result<(), String> {
         let mut list = String::new();
         for network in &trusted.networks {
             let fields = [&network.name, &network.ssid, &network.check, &network.pin];
@@ -405,27 +404,32 @@ fn device_name(peer: &Value) -> String {
 
 /// Held while the trusted networks, what is paused or the list of changes is written.
 pub fn lock() -> Result<File, String> {
-    File::create(LOCK)
+    let path = platform::lock_file();
+    File::create(&path)
         .and_then(|file| file.lock().map(|()| file))
-        .map_err(|error| format!("{LOCK}: {error}"))
+        .map_err(|error| format!("{}: {error}", path.display()))
 }
 
-fn firewall_rules() -> Result<Rules, String> {
-    let rules = control::call(&socket(), &Request::Rules)?;
+fn firewall_rules(device: &impl Device) -> Result<Rules, String> {
+    let rules = device.firewall(Request::Rules)?;
     serde_json::from_value(rules).map_err(|error| error.to_string())
 }
 
 /// Returns the seconds left to confirm a change from a remote session.
-fn replace_firewall(rules: &Rules) -> Result<Option<u64>, String> {
+fn replace_firewall(rules: &Rules, device: &impl Device) -> Result<Option<u64>, String> {
     let request = Request::Replace {
         rules: rules.clone(),
     };
-    let changed: Changed = serde_json::from_value(control::call(&socket(), &request)?)
-        .map_err(|error| error.to_string())?;
+    let changed: Changed =
+        serde_json::from_value(device.firewall(request)?).map_err(|error| error.to_string())?;
     Ok(changed.pending)
 }
 
-fn current(files: &TrustedFiles, tailscaled: &Tailscaled) -> Result<Backup, String> {
+fn current(
+    files: &TrustedFiles,
+    tailscaled: &Tailscaled,
+    device: &impl Device,
+) -> Result<Backup, String> {
     let trusted = files.read()?;
     let exit_paused = trusted.home == Home::Exit && files.paused()?;
     let seconds = SystemTime::now()
@@ -436,58 +440,46 @@ fn current(files: &TrustedFiles, tailscaled: &Tailscaled) -> Result<Backup, Stri
         version: VERSION,
         platform: PLATFORM.into(),
         created: timestamp(seconds),
-        firewall: firewall_rules()?,
+        firewall: firewall_rules(device)?,
         network: tailscaled.network(exit_paused),
         trusted,
     })
 }
 
-pub fn run(arguments: &[String]) -> Result<(), String> {
+/// `ztnet backup` and `ztnet restore`. `prepare` checks a backup and returns what restoring it
+/// does, and the restore itself, with the seconds left to confirm the firewall rules.
+pub fn run<Apply: FnOnce() -> Result<Option<u64>, String>>(
+    arguments: &[String],
+    document: impl FnOnce() -> Result<String, String>,
+    prepare: impl FnOnce(&str) -> Result<(Preview, Apply), String>,
+) -> Result<(), String> {
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    if !nix::unistd::Uid::effective().is_root() {
-        return Err("run as root".into());
-    }
-    match words.as_slice() {
-        ["backup", target] => save(target),
-        ["restore", "--yes", source] | ["restore", source, "--yes"] => restore(source, true),
-        ["restore", source] => restore(source, false),
-        _ => Err(format!("unknown command\n\n{USAGE}")),
-    }
+    let (source, yes) = match words.as_slice() {
+        ["backup", target] => return save(target, &document()?),
+        ["restore", "--yes", source] | ["restore", source, "--yes"] => (*source, true),
+        ["restore", source] => (*source, false),
+        _ => return Err(format!("unknown command\n\n{USAGE}")),
+    };
+    let (preview, apply) =
+        prepare(&read_source(source)?).map_err(|error| format!("{source}: {error}"))?;
+    restore(source, yes, &preview, apply)
 }
 
 /// This device's configuration as the text of a backup file.
-pub fn document() -> Result<String, String> {
+pub fn document(device: &impl Device) -> Result<String, String> {
     let _lock = lock()?;
-    let backup = current(&TrustedFiles::new(), &Tailscaled::read()?)?;
+    let backup = current(&TrustedFiles::new(), &Tailscaled::read()?, device)?;
     serde_json::to_string_pretty(&backup).map_err(|error| error.to_string())
 }
 
-fn save(target: &str) -> Result<(), String> {
-    let text = document()?;
+fn save(target: &str, text: &str) -> Result<(), String> {
     if target == "-" {
-        say(&text);
+        say(text);
         return Ok(());
     }
-    let failed = |error: io::Error| format!("{target}: {error}");
-    // A new file only, so root follows no link and overwrites nothing.
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(target)
-        .map_err(failed)?;
-    writeln!(file, "{text}")
-        .and_then(|()| file.sync_all())
-        .map_err(failed)?;
-    // The person who ran sudo owns the file.
-    let id = |name| {
-        std::env::var(name)
-            .ok()
-            .and_then(|id| id.parse::<u32>().ok())
-    };
-    if let (Some(user), Some(group)) = (id("SUDO_UID"), id("SUDO_GID")) {
-        fchown(&file, Some(user), Some(group)).map_err(failed)?;
-    }
+    platform::create_private(target)
+        .and_then(|mut file| writeln!(file, "{text}").and_then(|()| file.sync_all()))
+        .map_err(|error| format!("{target}: {error}"))?;
     say(&format!(
         "Saved to {target}. It holds no keys, but it names your apps, sites and Wi-Fi networks."
     ));
@@ -510,18 +502,24 @@ pub struct Plan {
     wanted: Backup,
     now: Backup,
     settings: Value,
+    pub preview: Preview,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct Preview {
+    created: String,
     /// One line for each difference, now and in the backup.
-    pub changes: Vec<String>,
+    changes: Vec<String>,
     /// What this device or network cannot take.
-    pub skipped: Vec<String>,
+    skipped: Vec<String>,
 }
 
 impl Plan {
-    pub fn new(text: &str) -> Result<Self, String> {
+    pub fn new(text: &str, device: &impl Device) -> Result<Self, String> {
         let wanted = parse(text).map_err(|error| format!("it cannot be restored: {error}"))?;
         let files = TrustedFiles::new();
         let tailscaled = Tailscaled::read()?;
-        let now = current(&files, &tailscaled)?;
+        let now = current(&files, &tailscaled, device)?;
         let home = |backup: &Backup| backup.trusted.home;
         let exit_changes =
             home(&now) == Home::Exit && wanted.network.exit_node != now.network.exit_node;
@@ -530,24 +528,23 @@ impl Plan {
         }
         let (settings, skipped) = tailscaled.change(&wanted.network, &now.network);
         Ok(Self {
-            changes: differences(&now, &wanted),
+            preview: Preview {
+                created: wanted.created.clone(),
+                changes: differences(&now, &wanted),
+                skipped,
+            },
             wanted,
             now,
             settings,
-            skipped,
         })
     }
 
-    pub fn created(&self) -> &str {
-        &self.wanted.created
-    }
-
     /// Returns the seconds left to confirm the firewall rules, from a remote session.
-    pub fn apply(&self) -> Result<Option<u64>, String> {
+    pub fn apply(&self, device: &impl Device) -> Result<Option<u64>, String> {
         let (wanted, now) = (&self.wanted, &self.now);
         let files = TrustedFiles::new();
         let _lock = lock()?;
-        let mut latest = current(&files, &Tailscaled::read()?)?;
+        let mut latest = current(&files, &Tailscaled::read()?, device)?;
         latest.created.clone_from(&now.created);
         if latest != *now {
             return Err(
@@ -557,7 +554,7 @@ impl Plan {
         let pending = if wanted.firewall == now.firewall {
             None
         } else {
-            replace_firewall(&wanted.firewall)?
+            replace_firewall(&wanted.firewall, device)?
         };
         // tailscaled takes its settings as one change, so it comes last and needs no undo.
         if let Err(error) = files
@@ -566,7 +563,7 @@ impl Plan {
         {
             let undone = files
                 .write(&now.trusted)
-                .and_then(|()| replace_firewall(&now.firewall).map(|_| ()));
+                .and_then(|()| replace_firewall(&now.firewall, device).map(|_| ()));
             return Err(match undone {
                 Ok(()) => format!("{error}; the previous configuration is back"),
                 Err(undo) => {
@@ -578,23 +575,27 @@ impl Plan {
     }
 }
 
-fn restore(source: &str, yes: bool) -> Result<(), String> {
-    let plan = Plan::new(&read_source(source)?).map_err(|error| format!("{source}: {error}"))?;
-    for skip in &plan.skipped {
+fn restore(
+    source: &str,
+    yes: bool,
+    preview: &Preview,
+    apply: impl FnOnce() -> Result<Option<u64>, String>,
+) -> Result<(), String> {
+    for skip in &preview.skipped {
         say(&format!("Skipped: {skip}"));
     }
-    if plan.changes.is_empty() {
+    if preview.changes.is_empty() {
         say("This device already matches the backup.");
         return Ok(());
     }
-    say(&format!("From the backup of {}:", plan.created()));
-    for line in &plan.changes {
+    say(&format!("From the backup of {}:", preview.created));
+    for line in &preview.changes {
         say(&format!("  {line}"));
     }
     if !yes && !confirmed(source)? {
         return Err("nothing was changed".into());
     }
-    let pending = plan.apply()?;
+    let pending = apply()?;
     say("Restored.");
     if let Some(seconds) = pending {
         say(&format!(
@@ -743,7 +744,7 @@ mod tests {
         other["platform"] = json!("android");
         assert_eq!(
             parse(&other.to_string()).expect_err("another platform"),
-            "made on \"android\", not linux"
+            format!("made on \"android\", not {PLATFORM}")
         );
     }
 

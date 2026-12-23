@@ -1,6 +1,7 @@
 import {
   accessOf,
   allowing,
+  appName,
   attemptSite,
   clock,
   describe as describeChange,
@@ -146,6 +147,9 @@ test("a program added by its path stays in the list while it is allowed", () => 
   expect(listApps([], { ...wall, rules, activity: [] })).toEqual([
     { id: path, name: "Paint.AppImage", icon: "", system: false },
   ]);
+  const windows = "D:\\Games\\Chess\\Chess.exe";
+  expect(ruleOf(windows, open)).toEqual({ app: windows, mode: "allow" });
+  expect(appName([], windows)).toBe("Chess");
   expect(quote(path)).toBe(path);
   expect(quote("/opt/it's here")).toBe("'/opt/it'\\''s here'");
 });

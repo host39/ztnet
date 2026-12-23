@@ -1,9 +1,9 @@
-# The desktop app needs WebKitGTK to build, so it is a workspace of its own.
+# The desktop app needs WebKitGTK to build on Linux, so it is a workspace of its own.
 [workspace]
 
 [package]
 name = "ztnet-desktop"
-description = "ZTNET for the Linux desktop: a window and a system tray menu over the ztnet package."
+description = "ZTNET for the desktop: a window and a system tray menu over ZTNET's service."
 version = "0.0.0"
 edition = "2024"
 rust-version = "1.94"
@@ -23,6 +23,10 @@ tauri-plugin-clipboard-manager = "2.4.0"
 tauri-plugin-dialog = "2.9.0"
 tauri-plugin-opener = "2.7.3"
 tauri-plugin-single-instance = "2.5.5"
+
+[target.'cfg(windows)'.dependencies]
+png = "0.18.0"
+ztnet-windows = { path = "../../../packages/windows" }
 
 [lints.rust]
 unsafe_code = "forbid"
