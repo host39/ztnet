@@ -2,7 +2,7 @@ import { type AppContext, Context, type Mode, type Page, type Popup, useApp } fr
 import { ActivityPage, AddRule, FirewallPage } from "@app/firewall-page";
 import { Home, useNow } from "@app/home";
 import { Icon, type IconName, Mark } from "@app/icons";
-import { type Access, clock, linkOf, networkName, ruleOf, serverName } from "@app/model";
+import { type Access, clock, isOn, linkOf, networkName, ruleOf, serverName } from "@app/model";
 import { AddNetwork, ExitNodes, Problems, TrustedNetworks } from "@app/network-pages";
 import { Button, IconButton, Pill, Row } from "@app/parts";
 import { Help, Search } from "@app/search";
@@ -161,7 +161,7 @@ function Shortcuts({ popup }: { popup: Popup }) {
     const toggle = () => {
       const link = linkOf(state);
       if (link === "none") show("join");
-      else ask({ op: "connect", on: link === "off" || link === "paused" });
+      else ask({ op: "connect", on: !isOn(link) });
     };
     const settings = () => {
       show(null);

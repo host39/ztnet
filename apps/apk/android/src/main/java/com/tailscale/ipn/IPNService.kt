@@ -62,9 +62,14 @@ open class IPNService : VpnService(), libtailscale.IPNService {
           START_NOT_STICKY
         }
         ACTION_RESTART_VPN -> {
-          app.setWantRunning(false) {
+          // ZTNET trusted networks: a restart does not turn on what is off or paused.
+          if (!TrustedNetworks.staysOff(this)) {
+            app.setWantRunning(false) {
+              close()
+              app.startVPN()
+            }
+          } else if (!Firewall.enabled()) {
             close()
-            app.startVPN()
           }
           START_NOT_STICKY
         }
@@ -99,7 +104,8 @@ open class IPNService : VpnService(), libtailscale.IPNService {
                 UninitializedApp.getExitNodeName(Notifier.prefs.value, Notifier.netmap.value)
             app.notifyStatus(true, hideDisconnectAction.value, exitNodeName)
           }
-          app.setWantRunning(true)
+          // ZTNET trusted networks: only the member turns ZTNET on; the firewall runs either way.
+          if (!TrustedNetworks.staysOff(this)) app.setWantRunning(true)
           Libtailscale.requestVPN(this)
           START_STICKY
         }

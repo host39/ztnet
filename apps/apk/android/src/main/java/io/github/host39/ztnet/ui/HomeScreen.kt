@@ -29,7 +29,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import java.time.Instant
 import java.time.ZoneId
 
@@ -67,8 +66,8 @@ fun HomeScreen(
       )
     }
     extras()
-    if (state.link == Link.Paused) PausedCard(state, nav, actions, now)
-    else StatusCard(state, nav, actions, now)
+    StatusCard(state, nav, actions, now)
+    if (state.joined && state.trusted.networks.isNotEmpty()) PauseCard(state, actions)
     if (state.joined) TrafficCard(state, nav, actions)
     FirewallCard(state, nav)
   }
@@ -77,21 +76,31 @@ fun HomeScreen(
 @Composable
 private fun StatusCard(state: MemberState, nav: Navigator, actions: MemberActions, now: Now) {
   val colors = Look.colors
-  val on = state.link == Link.Connected || state.link == Link.Connecting
+  // Only the member turns the switch. A pause at home leaves it on.
+  val paused = state.link == Link.Paused
+  val on = paused || state.link == Link.Connected || state.link == Link.Connecting
   Card {
     Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
       Row(
           verticalAlignment = Alignment.CenterVertically,
           horizontalArrangement = Arrangement.spacedBy(12.dp),
       ) {
-        Tile(48.dp, if (on) colors.goodTint else colors.quietTint) {
-          Glyph(Glyphs.Shield, if (on) colors.good else colors.quiet, Modifier.size(24.dp))
+        when {
+          paused ->
+              Tile(48.dp, colors.warningTint) {
+                Glyph(Glyphs.Pause, colors.warning, Modifier.size(24.dp))
+              }
+          else ->
+              Tile(48.dp, if (on) colors.goodTint else colors.quietTint) {
+                Glyph(Glyphs.Shield, if (on) colors.good else colors.quiet, Modifier.size(24.dp))
+              }
         }
         Column(Modifier.weight(1f)) {
           Title(
               when (state.link) {
                 Link.Connected -> "Connected"
                 Link.Connecting -> "Connecting"
+                Link.Paused -> "Paused At Home"
                 Link.NotJoined -> "Not Joined"
                 else -> "Off"
               }
@@ -107,7 +116,7 @@ private fun StatusCard(state: MemberState, nav: Navigator, actions: MemberAction
                       Role.Switch,
                       onValueChange = actions::connect,
                   )
-                  .semantics { contentDescription = "Connect" }
+                  .semantics { contentDescription = "ZTNET" }
                   .alpha(if (state.switchLocked) 0.5f else 1f)
                   .padding(4.dp)
           ) {
@@ -132,6 +141,7 @@ private fun StatusCard(state: MemberState, nav: Navigator, actions: MemberAction
             when (state.link) {
               Link.Connected -> Pill("Online", Tone.Good, Glyphs.Check)
               Link.Connecting -> Pill("Connecting", Tone.Accent, Glyphs.Clock)
+              Link.Paused -> Pill("Paused", Tone.Warning, Glyphs.Pause)
               else -> Pill("Off", Tone.Quiet)
             }
           }
@@ -150,6 +160,19 @@ private fun StatusCard(state: MemberState, nav: Navigator, actions: MemberAction
 }
 
 @Composable
+private fun PauseCard(state: MemberState, actions: MemberActions) {
+  Rows({
+    SwitchRow(
+        "Pause At Home",
+        state.trusted.pauseNote,
+        state.trusted.enabled,
+        Glyphs.Pause,
+        onChange = actions::setPauseOnTrusted,
+    )
+  })
+}
+
+@Composable
 private fun RowScope.Fact(label: String, value: @Composable RowScope.() -> Unit) {
   Column(
       Modifier.weight(1f)
@@ -164,52 +187,6 @@ private fun RowScope.Fact(label: String, value: @Composable RowScope.() -> Unit)
         verticalAlignment = Alignment.CenterVertically,
         content = value,
     )
-  }
-}
-
-@Composable
-private fun PausedCard(state: MemberState, nav: Navigator, actions: MemberActions, now: Now) {
-  val colors = Look.colors
-  Card {
-    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(13.dp)) {
-      Row(
-          verticalAlignment = Alignment.CenterVertically,
-          horizontalArrangement = Arrangement.spacedBy(12.dp),
-      ) {
-        Tile(48.dp, colors.warningTint) {
-          Glyph(Glyphs.Pause, colors.warning, Modifier.size(24.dp))
-        }
-        Column {
-          Title("Paused At Home")
-          Words(state.linkReason(now.at, now.zone), Look.note)
-        }
-      }
-      Box(
-          Modifier.fillMaxWidth()
-              .clip(RoundedCornerShape(8.dp))
-              .background(colors.inset)
-              .padding(12.dp)
-      ) {
-        Words(
-            "Your home router already reaches the private network, so ZTNET is resting to save battery. It resumes on its own when you leave this network. Connect Anyway keeps it on here until you turn it off.",
-            Look.body.copy(fontSize = 13.5.sp),
-        )
-      }
-      Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-        Press(
-            "Connect Anyway",
-            { actions.connect(true) },
-            Modifier.weight(1f),
-            large = true,
-        )
-        Press(
-            "Trusted Networks",
-            { nav.open(Place.TrustedNetworks) },
-            Modifier.weight(1f),
-            large = true,
-        )
-      }
-    }
   }
 }
 

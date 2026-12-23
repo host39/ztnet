@@ -7,7 +7,7 @@ A phone, laptop or desktop saves its whole ZTNET configuration to one file and r
 | Part | Holds |
 | --- | --- |
 | `firewall` | The per-app rules ([firewall.md](firewall.md)) |
-| `trusted` | Pause On Trusted Networks, what happens at home, and the trusted networks with their Wi-Fi names and router checks ([trusted-networks.md](trusted-networks.md)) |
+| `trusted` | Pause At Home, what happens at home, and the trusted networks with their Wi-Fi names and router checks ([trusted-networks.md](trusted-networks.md)) |
 | `network` | The control server address, the exit node by its name (`auto:any` for an automatic one), local network access with an exit node, tailnet DNS and accepted routes |
 
 The file holds no key, token, password or sign-in, so it cannot join the network. After a reinstall sign in first, then restore. It is plain JSON that names the person's apps, allowed sites and Wi-Fi networks, so keep it as private as those are; Linux writes it readable by its owner only.
@@ -24,7 +24,7 @@ A restore replaces the configuration, all of it or nothing:
 2. The changes are shown, and Linux asks before it goes on.
 3. If any step fails, the previous configuration comes back.
 
-What this network does not have is skipped and named: an exit node that is gone, or another control server while the device is signed in. A device that is not signed in takes the control server from the file. While the network is paused at home, a restore that changes what is paused is refused; do it after leaving, or after Connect Anyway.
+What this network does not have is skipped and named: an exit node that is gone, or another control server while the device is signed in. A device that is not signed in takes the control server from the file. While the network is paused at home, a restore that changes what is paused is refused; do it after leaving, or after turning Pause At Home off.
 
 ## Linux
 

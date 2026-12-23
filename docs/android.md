@@ -8,7 +8,7 @@ The member's screens on Android (#9, #10) follow the design in [#17](https://git
 | --- | --- |
 | Join A Network | Server type, server address, invite token and device name; or a sign-in in the browser; or Use Only The Firewall, without any network |
 | Waiting For Approval | Shown until the administrator approves the device; it then connects by itself |
-| Home | The one connect switch with the reason for the current state, the device's own address, exit node, trusted networks, local network access, DNS and a firewall summary. No other device is shown |
+| Home | The on/off switch, Pause At Home once a network is trusted, with the reason for the current state, the device's own address, exit node, trusted networks, local network access, DNS and a firewall summary. No other device is shown |
 | Exit Node | None, or an exit node the administrator allows, with its latency |
 | Trusted Networks | The networks where ZTNET pauses, or only turns the exit node off ([trusted-networks.md](trusted-networks.md)) |
 | Firewall, App Rule | User Apps (what the member installed), System Apps (what came with the phone, also when updated since) or both; Network, Firewall or Both; Wi-Fi, mobile data, Skip Exit Node and destinations for each app ([firewall-android.md](firewall-android.md)) |
@@ -16,7 +16,7 @@ The member's screens on Android (#9, #10) follow the design in [#17](https://git
 | Search | Apps, destinations and settings; for an app also why it is blocked, answered from the phone's own rules and attempts |
 | Settings | DNS, theme and accent, Back Up and Restore ([backup.md](backup.md)), device name, leaving the network; More Settings opens upstream's own settings |
 
-With the connect switch off, a firewall with rules keeps running: only the tunnel stops. Turning ZTNET off from the Quick Settings tile or the notification stops both, and the Firewall screen then says so.
+With ZTNET off, a firewall with rules keeps running: only the tunnel stops. Turning ZTNET off from the Quick Settings tile or the notification stops both, and the Firewall screen then says so.
 
 Where the design and the app differ:
 

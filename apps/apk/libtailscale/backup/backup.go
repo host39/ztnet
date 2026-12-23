@@ -204,7 +204,7 @@ func Plan(device Device, data []byte, now time.Time) (Preview, *ipn.MaskedPrefs,
 	}
 	exitChanges := current.Trusted.ExitOnly() && wanted.Network.ExitNode != current.Network.ExitNode
 	if device.Paused() && (wanted.Trusted.Home != current.Trusted.Home || exitChanges) {
-		return Preview{}, nil, errors.New("the backup changes what is paused right now; restore it after leaving the trusted network, or after Connect Anyway")
+		return Preview{}, nil, errors.New("the backup changes what is paused right now; restore it after leaving the trusted network, or after turning Pause At Home off")
 	}
 	change, skipped := change(device.Status(), wanted.Network, current.Network)
 	return Preview{Current: current, Backup: wanted, Skipped: skipped}, change, nil

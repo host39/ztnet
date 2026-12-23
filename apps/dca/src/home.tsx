@@ -5,10 +5,12 @@ import {
   appName,
   clock,
   describe,
+  isOn,
   isToday,
   linkOf,
   linkReason,
   networkName,
+  pauseNote,
   plural,
   serverName,
   targetOf,
@@ -130,19 +132,17 @@ function Status() {
             {linkReason(state, now)}. Server: {serverName(network)}.
           </p>
         </div>
-        {link === "paused" && (
-          <Button onClick={() => connect(true)} disabled={busy}>
-            Connect Anyway
-          </Button>
-        )}
-        <Switch
-          large
-          label="Connect"
-          disabled={busy}
-          on={link === "connected" || link === "connecting"}
-          onChange={connect}
-        />
+        <Switch large label="ZTNET" disabled={busy} on={isOn(link)} onChange={connect} />
       </div>
+      {trusted && trusted.networks.length > 0 && (
+        <Row icon="pause" title="Pause At Home" note={pauseNote(trusted)}>
+          <Switch
+            label="Pause At Home"
+            on={trusted.enabled}
+            onChange={(on) => ask({ op: "pause_on_trusted", on })}
+          />
+        </Row>
+      )}
       {network.health.length > 0 && link === "connected" && (
         <Notice tone="warning">{network.health[0]}</Notice>
       )}
@@ -159,6 +159,7 @@ function Traffic({ network }: { network: Network }) {
   const { state, go, ask } = useApp();
   const exit = network.exits.find((one) => one.id === network.exit);
   const trusted = state.trusted;
+  const offHere = trusted?.exit_only && trusted.paused;
   const names = trusted?.networks.map((one) => one.name) ?? [];
   return (
     <Card title="How Traffic Leaves This Device">
@@ -167,7 +168,9 @@ function Traffic({ network }: { network: Network }) {
         title="Exit Node"
         note={
           exit
-            ? `Internet traffic goes out through ${exit.name}`
+            ? offHere
+              ? `Off on ${trusted?.paused}, on again when you leave`
+              : `Internet traffic goes out through ${exit.name}`
             : "Internet traffic goes out through your normal connection"
         }
       >
@@ -204,8 +207,8 @@ function Traffic({ network }: { network: Network }) {
         title="Trusted Networks"
         note={
           names.length === 0
-            ? "ZTNET pauses on a network you trust and resumes when you leave"
-            : `${trusted?.exit_only ? "The exit node is off" : "Pauses"} on ${names.join(" and ")}`
+            ? "Trust your home network, and ZTNET can pause there"
+            : names.join(" and ")
         }
       >
         <Button onClick={() => go("trusted")}>

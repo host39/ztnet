@@ -1,24 +1,24 @@
-//! When to pause on a trusted network (ADR-008): the same decision as the `ztnet` command on
+//! When to pause at home, on a trusted network (ADR-008): the same decision as the `ztnet` command on
 //! Linux and the Android app, checked by `spec/trusted/vectors.json`.
 
-/// What is paused, and where the member chose Connect Anyway: names of trusted networks, or
-/// empty.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Memory {
-    pub paused: String,
-    pub anyway: String,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Event {
-    /// The member turned the network on or off.
+pub enum Kind {
+    /// The member's on/off switch. Only the member turns it.
     On,
     Off,
     /// The network or a setting changed.
-    Network {
-        enabled: bool,
-        running: bool,
-    },
+    Network,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Event<'a> {
+    pub kind: Kind,
+    /// Pause At Home is on.
+    pub enabled: bool,
+    pub running: bool,
+    /// Empty without a network, `-` on one that is not trusted, otherwise the trusted network's
+    /// name.
+    pub current: &'a str,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,42 +28,25 @@ pub enum Action {
     Up,
 }
 
-/// `current` is empty without a network, `-` on one that is not trusted, otherwise the trusted
-/// network's name.
-pub fn step(memory: &Memory, event: Event, current: &str) -> (Memory, Action) {
-    let trusted = !current.is_empty() && current != "-";
-    let here = || if trusted { current } else { "" }.to_string();
-    let (enabled, running) = match event {
-        Event::On => {
-            let anyway = here();
-            let paused = String::new();
-            return (Memory { paused, anyway }, Action::Nothing);
-        }
-        Event::Off => return (Memory::default(), Action::Nothing),
-        Event::Network { enabled, running } => (enabled, running),
-    };
-    let mut next = memory.clone();
-    if !current.is_empty() && current != next.anyway {
-        next.anyway.clear();
+/// `paused` is the trusted network it is paused on, or empty. Returns the next one and what to do.
+pub fn step(paused: &str, event: Event) -> (String, Action) {
+    let Event {
+        kind,
+        enabled,
+        running,
+        current,
+    } = event;
+    let here = enabled && !current.is_empty() && current != "-";
+    let waiting = kind == Kind::On || !paused.is_empty();
+    match kind {
+        Kind::Off => (String::new(), Action::Down),
+        _ if here && running => (current.into(), Action::Down),
+        _ if here && waiting => (current.into(), Action::Nothing),
+        Kind::On => (String::new(), Action::Up),
+        Kind::Network if enabled && current.is_empty() => (paused.into(), Action::Nothing),
+        Kind::Network if waiting && !running => (String::new(), Action::Up),
+        Kind::Network => (String::new(), Action::Nothing),
     }
-    if !next.paused.is_empty() {
-        if running {
-            // Someone turned it on elsewhere.
-            next.paused.clear();
-            if trusted {
-                next.anyway = here();
-            }
-        } else if !enabled || current == "-" {
-            next.paused.clear();
-            return (next, Action::Up);
-        } else if trusted {
-            next.paused = here();
-        }
-    } else if enabled && trusted && running && next.anyway != current {
-        next.paused = here();
-        return (next, Action::Down);
-    }
-    (next, Action::Nothing)
 }
 
 #[cfg(test)]
@@ -76,8 +59,6 @@ mod tests {
     struct State {
         #[serde(default)]
         paused: String,
-        #[serde(default)]
-        anyway: String,
     }
 
     #[derive(Deserialize)]
@@ -110,13 +91,6 @@ mod tests {
         cases: Vec<Case>,
     }
 
-    fn memory(state: State) -> Memory {
-        Memory {
-            paused: state.paused,
-            anyway: state.anyway,
-        }
-    }
-
     #[test]
     fn follows_the_shared_vectors() {
         let vectors: Vectors =
@@ -124,13 +98,15 @@ mod tests {
                 .expect("vectors");
         assert!(!vectors.cases.is_empty());
         for case in vectors.cases {
-            let event = match case.event.kind.as_str() {
-                "on" => Event::On,
-                "off" => Event::Off,
-                _ => Event::Network {
-                    enabled: case.event.enabled,
-                    running: case.event.running,
+            let event = Event {
+                kind: match case.event.kind.as_str() {
+                    "on" => Kind::On,
+                    "off" => Kind::Off,
+                    _ => Kind::Network,
                 },
+                enabled: case.event.enabled,
+                running: case.event.running,
+                current: &case.event.current,
             };
             let action = match case.expect.action.as_str() {
                 "down" => Action::Down,
@@ -138,8 +114,8 @@ mod tests {
                 _ => Action::Nothing,
             };
             assert_eq!(
-                step(&memory(case.state), event, &case.event.current),
-                (memory(case.expect.state), action),
+                step(&case.state.paused, event),
+                (case.expect.state.paused, action),
                 "{}",
                 case.name
             );

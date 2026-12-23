@@ -6,7 +6,7 @@ Accepted. The owner approved macOS on 2026-12-23, without a developer account, w
 
 ## Context
 
-The member's window exists for Linux and Windows as one Tauri app ([desktop.md](../desktop.md)). There it talks to a local service, which the firewall needs. Apple's content filter needs a paid account, so macOS has no firewall (#35 is closed as not planned), and what is left is the network: joining, the connect switch, exit nodes, trusted networks and backups.
+The member's window exists for Linux and Windows as one Tauri app ([desktop.md](../desktop.md)). There it talks to a local service, which the firewall needs. Apple's content filter needs a paid account, so macOS has no firewall (#35 is closed as not planned), and what is left is the network: joining, the on/off switch, exit nodes, trusted networks and backups.
 
 ## Decision
 

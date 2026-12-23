@@ -55,17 +55,15 @@ fn list_trusted(ask: impl Fn(Request) -> Result<Value, String>) -> Result<(), St
     let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
     let either = |flag: &str, yes, no| if trusted[flag] == true { yes } else { no };
     say(&format!(
-        "Pause On Trusted Networks: {}",
+        "Pause At Home: {}",
         either("enabled", "on", "off")
     ));
     say(&format!(
         "At home: {}",
         either("exit_only", "exit node off", "paused")
     ));
-    for (name, label) in [("paused", "Paused on"), ("anyway", "Connect Anyway on")] {
-        if !text(&trusted[name]).is_empty() {
-            say(&format!("{label}: {}", text(&trusted[name])));
-        }
+    if !text(&trusted["paused"]).is_empty() {
+        say(&format!("Paused on: {}", text(&trusted["paused"])));
     }
     for network in trusted["networks"].as_array().into_iter().flatten() {
         let ssid = match text(&network["ssid"]) {

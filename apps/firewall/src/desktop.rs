@@ -1,5 +1,5 @@
 //! The desktop app's requests about the network (`docs/desktop.md`): one JSON request, one JSON
-//! response. The connect switch and the trusted networks go through the `Device`, so the app and
+//! response. The on/off switch and the trusted networks go through the `Device`, so the app and
 //! the command line decide the same way.
 
 use std::fs;
@@ -23,7 +23,8 @@ const CHANGES: usize = 100;
 #[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Request {
     State,
-    /// The one connect switch; on at a trusted network means Connect Anyway.
+    /// The on/off switch, which only the member turns. On at a trusted network waits there while
+    /// Pause At Home is on.
     Connect {
         on: bool,
     },
@@ -64,6 +65,7 @@ pub enum Request {
     Distrust {
         name: String,
     },
+    /// Pause At Home.
     PauseOnTrusted {
         on: bool,
     },
@@ -97,7 +99,11 @@ pub fn handle(request: Request, device: &impl Device) -> Result<Value, String> {
             device: name,
         } => device.as_member(|| join(&server, &token, &name)),
         Request::SignOut => device.as_member(|| local_api("POST", "logout", None)),
-        Request::Exit { id } => exit(&id),
+        Request::Exit { id } => {
+            exit(&id)?;
+            // Where the exit node is off at home, the new one goes off too.
+            device.check().map(|()| Value::Null)
+        }
         Request::LocalAccess { on } => preference("ExitNodeAllowLANAccess", json!(on)),
         Request::Dns { on } => preference("CorpDNS", json!(on)),
         Request::Rename { device: name } => preference("Hostname", json!(valid_device(&name)?)),
@@ -167,20 +173,18 @@ fn state() -> Result<Value, String> {
     let preferences = local_api("GET", "prefs", None)?;
     let files = TrustedFiles::new();
     let trusted = files.read()?;
-    let memory = backup::read_or_empty(&files.path("trusted-state"))?;
-    let remembered = |name: &str| {
-        memory
-            .lines()
-            .find_map(|line| line.strip_prefix(name))
-            .unwrap_or_default()
-    };
+    let paused = files.paused()?;
+    let mut network = network(&status, &preferences);
+    if trusted.home == Home::Exit && !paused.is_empty() && network["exit"] == "" {
+        // Off at home only: the one that comes back on leaving.
+        network["exit"] = json!(text(&preferences["InternalExitNodePrior"]));
+    }
     Ok(json!({
-        "network": network(&status, &preferences),
+        "network": network,
         "trusted": {
             "enabled": trusted.enabled,
             "exit_only": trusted.home == Home::Exit,
-            "paused": remembered("paused="),
-            "anyway": remembered("anyway="),
+            "paused": paused,
             "networks": trusted.networks,
         },
         "changes": changes(&backup::read_or_empty(&files.path("changes"))?),

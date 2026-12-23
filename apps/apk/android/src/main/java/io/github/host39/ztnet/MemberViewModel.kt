@@ -56,6 +56,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -156,6 +158,13 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
           .collect { publish() }
     }
     viewModelScope.launch { Notifier.state.collect(::onBackendState) }
+    // Where the exit node is off at home, a newly chosen one goes off too.
+    viewModelScope.launch {
+      Notifier.prefs
+          .map { it?.activeExitNodeID }
+          .distinctUntilChanged()
+          .collect { if (it != null) TrustedNetworks.evaluateSoon(app) }
+    }
   }
 
   private fun onBackendState(state: Ipn.State) {
@@ -449,9 +458,8 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
   fun setUseDns(on: Boolean) = editPrefs { CorpDNS = on }
 
   fun editTrusted(edit: (Trusted) -> Trusted) = change {
-    val config = edit(TrustedNetworks.status(app)).copy(paused = "", anyway = "")
-    Libtailscale.trustedSetConfig(TrustedNetworks.dir(app), json.encodeToString(config))
-    TrustedNetworks.evaluateSoon(app)
+    val config = edit(TrustedNetworks.status(app)).copy(paused = "")
+    TrustedNetworks.save(app, json.encodeToString(config))
   }
 
   fun trust(network: TrustedNetwork) = editTrusted { trusted ->

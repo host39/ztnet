@@ -1,8 +1,8 @@
 // Copyright (c) ZTNET contributors
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-// Package trusted pauses the tunnel on a trusted network and resumes it on
-// leaving (#13, ADR-008). It holds the decision, the member's list and the
+// Package trusted pauses the tunnel at home, on a trusted network, and resumes it
+// on leaving (#13, ADR-008). It holds the decision, the member's list and the
 // saved state; the platform reports the network and runs the router check.
 // The Linux `ztnet` command makes the same decisions from the shared vectors
 // in spec/trusted/vectors.json.
@@ -42,55 +42,37 @@ const (
 type State struct {
 	// Paused is the trusted network the tunnel was paused on.
 	Paused string `json:"paused,omitempty"`
-	// Anyway is the trusted network the member chose Connect Anyway on.
-	Anyway string `json:"anyway,omitempty"`
 }
 
-// Event is a network change or the member's connect switch.
+// Event is a change of the network or a setting, or the member's switch.
 type Event struct {
-	Kind    string `json:"kind"`
-	Enabled bool   `json:"enabled"`
+	Kind string `json:"kind"`
+	// Enabled is whether Pause At Home is on.
+	Enabled bool `json:"enabled"`
 	// Current is "" without a network, Untrusted, or the trusted network's name.
 	Current string `json:"current"`
 	Running bool   `json:"running"`
 }
 
-// Step returns the next state and what to do with the tunnel.
+// Step returns the next state and what to do with the tunnel. Only the member
+// turns the switch: a pause never ends one that is off, and off is never paused.
 func Step(s State, e Event) (State, string) {
-	trusted := e.Current != "" && e.Current != Untrusted
-	switch e.Kind {
-	case KindOn:
-		s = State{}
-		if trusted {
-			s.Anyway = e.Current
-		}
+	here := e.Enabled && e.Current != "" && e.Current != Untrusted
+	switch {
+	case e.Kind == KindOff:
+		return State{}, Down
+	case here && e.Running:
+		return State{Paused: e.Current}, Down
+	case here && (e.Kind == KindOn || s.Paused != ""):
+		return State{Paused: e.Current}, None
+	case e.Kind == KindOn:
+		return State{}, Up
+	case e.Enabled && e.Current == "":
 		return s, None
-	case KindOff:
-		return State{}, None
+	case s.Paused != "" && !e.Running:
+		return State{}, Up
 	}
-	if s.Anyway != "" && e.Current != "" && e.Current != s.Anyway {
-		s.Anyway = ""
-	}
-	if s.Paused != "" {
-		switch {
-		case e.Running:
-			s.Paused = ""
-			if trusted {
-				s.Anyway = e.Current
-			}
-		case !e.Enabled || e.Current == Untrusted:
-			s.Paused = ""
-			return s, Up
-		case trusted:
-			s.Paused = e.Current
-		}
-		return s, None
-	}
-	if e.Enabled && trusted && e.Running && s.Anyway != e.Current {
-		s.Paused = e.Current
-		return s, Down
-	}
-	return s, None
+	return State{}, None
 }
 
 // Network is one trusted network.
@@ -114,7 +96,7 @@ const (
 	HomeExit = "exit"
 )
 
-// Config is the member's list and the Pause On Trusted Networks setting.
+// Config is the member's list and the Pause At Home setting.
 type Config struct {
 	Enabled bool `json:"enabled"`
 	// Home is HomePause or HomeExit; empty means HomePause.

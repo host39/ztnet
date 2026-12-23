@@ -24,7 +24,8 @@ pub trait Device {
         work()
     }
 
-    /// The one connect switch; on at a trusted network means Connect Anyway.
+    /// The on/off switch, which only the member turns. On at a trusted network waits there while
+    /// Pause At Home is on.
     fn connect(&self, on: bool) -> Result<(), String>;
 
     /// None without a network.
@@ -36,6 +37,7 @@ pub trait Device {
 
     fn distrust(&self, name: &str) -> Result<(), String>;
 
+    /// Pause At Home.
     fn pause_on_trusted(&self, on: bool) -> Result<(), String>;
 
     fn at_home(&self, home: Home) -> Result<(), String>;

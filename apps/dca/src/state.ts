@@ -31,11 +31,12 @@ export type Network = {
 export type TrustedNetwork = { name: string; ssid?: string; check: string; pin: string };
 
 export type Trusted = {
+  /** Pause At Home. */
   enabled: boolean;
   /** The network stays on at home and only the exit node goes off. */
   exit_only: boolean;
+  /** The trusted network it is paused on, or empty. */
   paused: string;
-  anyway: string;
   networks: TrustedNetwork[];
 };
 

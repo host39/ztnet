@@ -1,6 +1,14 @@
 import { useApp } from "@app/context";
 import { Mark } from "@app/icons";
-import { HOSTED, hostName, linkOf, networkName, serverName, serverUrl } from "@app/model";
+import {
+  HOSTED,
+  hostName,
+  linkOf,
+  networkName,
+  pauseNote,
+  serverName,
+  serverUrl,
+} from "@app/model";
 import { Button, Card, Dialog, Field, Notice, PageHead, Row, Segments, Switch } from "@app/parts";
 import type { Preview } from "@app/state";
 import { hasFirewall, onMac, systemName, trayName } from "@app/system";
@@ -88,10 +96,7 @@ export function Settings() {
                 onChange={(on) => options && change({ ...options, tray: on })}
               />
             </Row>
-            <Row
-              title="Pause On Trusted Networks"
-              note={trusted?.networks.map((one) => one.name).join(" and ") || "No trusted networks"}
-            >
+            <Row title="Pause At Home" note={trusted ? pauseNote(trusted) : ""}>
               <Button onClick={() => go("trusted")}>Manage</Button>
             </Row>
           </Card>

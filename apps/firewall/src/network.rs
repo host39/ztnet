@@ -1,4 +1,4 @@
-//! The connect switch and the trusted networks (ADR-008) on Windows and macOS, as the `ztnet`
+//! The on/off switch and the trusted networks (ADR-008) on Windows and macOS, as the `ztnet`
 //! command decides them on Linux.
 
 use std::fs;
@@ -9,13 +9,12 @@ use serde_json::Value;
 
 use crate::backup::{self, Home, Trusted, TrustedFiles, TrustedNetwork};
 use crate::control::Request;
-use crate::desktop::{backend_state, note, preference, stay_connected};
+use crate::desktop::{backend_state, note, preference, stay_connected, text};
 use crate::device::{Device, Here};
 use crate::router::pin;
 use crate::tailscaled::local_api;
-use crate::trusted::{Action, Event, Memory, step};
+use crate::trusted::{Action, Event, Kind, step};
 
-const STATE: &str = "trusted-state";
 /// A change of networks comes as several events.
 const SETTLED: Duration = Duration::from_secs(2);
 /// When a check of the trusted network failed, such as before anyone signed in.
@@ -54,31 +53,51 @@ impl<S: System> Device for S {
     }
 
     fn connect(&self, on: bool) -> Result<(), String> {
-        let _lock = backup::lock()?;
+        let lock = backup::lock()?;
         let files = TrustedFiles::new();
         let trusted = files.read()?;
-        let switch = || {
-            if on {
-                stay_connected().map(|_| ())
-            } else {
-                self.disconnect()
-            }
-        };
         let name = if on { "on" } else { "off" };
         // The switch is not about the exit node.
         if trusted.home == Home::Exit {
-            switch()?;
-            return note(name, "");
+            if on {
+                stay_connected()?;
+            } else {
+                self.disconnect()?;
+            }
+            note(name, "")?;
+            drop(lock);
+            // An exit node chosen while it was off is still to go off at home.
+            return if on { self.check() } else { Ok(()) };
         }
-        let memory = remembered(&files)?;
-        switch()?;
-        let next = if on {
-            step(&memory, Event::On, &current::<S>(&trusted)).0
+        let paused = files.paused()?;
+        let current = if on {
+            current::<S>(&trusted)
         } else {
-            step(&memory, Event::Off, "").0
+            String::new()
         };
-        note(name, if on { &next.anyway } else { &memory.paused })?;
-        remember(&files, &next)
+        let event = Event {
+            kind: if on { Kind::On } else { Kind::Off },
+            enabled: trusted.enabled,
+            running: !on || tunnel_running(false)?,
+            current: &current,
+        };
+        let (next, action) = step(&paused, event);
+        match action {
+            Action::Nothing => {}
+            Action::Down => self.disconnect()?,
+            Action::Up => drop(stay_connected()?),
+        }
+        remember(&files, &next)?;
+        // Turning it on again while it is paused changes nothing.
+        if !next.is_empty() && next == paused {
+            return Ok(());
+        }
+        note(name, "")?;
+        if next.is_empty() {
+            Ok(())
+        } else {
+            note("paused", &next)
+        }
     }
 
     fn here(&self) -> Result<Option<Here>, String> {
@@ -151,9 +170,11 @@ impl<S: System> Device for S {
 
     fn at_home(&self, home: Home) -> Result<(), String> {
         change(self, |trusted| {
-            let paused = !remembered(&TrustedFiles::new())?.paused.is_empty();
-            if paused && trusted.home != home {
-                return Err("change what happens at home after leaving the trusted network, or after Connect Anyway".into());
+            let files = TrustedFiles::new();
+            if trusted.home != home && !files.paused()?.is_empty() {
+                // Undone the old way first; the check that follows pauses the new way.
+                resume(trusted.home)?;
+                remember(&files, "")?;
             }
             trusted.home = home;
             Ok(())
@@ -164,43 +185,64 @@ impl<S: System> Device for S {
         let _lock = backup::lock()?;
         let files = TrustedFiles::new();
         let trusted = files.read()?;
-        let memory = remembered(&files)?;
+        let paused = files.paused()?;
         let exit_only = trusted.home == Home::Exit;
-        let running = tunnel_running(exit_only);
+        // Not reachable counts as not running.
+        let running = tunnel_running(exit_only).unwrap_or_default();
         // Nothing to pause or resume: no router check.
-        if memory == Memory::default() && !(running && trusted.enabled) {
+        if paused.is_empty() && !(running && trusted.enabled) {
             return Ok(());
         }
         let current = current::<S>(&trusted);
-        let event = Event::Network {
+        let event = Event {
+            kind: Kind::Network,
             enabled: trusted.enabled,
             running,
+            current: &current,
         };
-        let (next, action) = step(&memory, event, &current);
-        let on = match action {
+        let (next, action) = step(&paused, event);
+        let (change, network) = match action {
             Action::Nothing => return remember(&files, &next),
-            Action::Down => false,
-            Action::Up => true,
+            Action::Down => {
+                if exit_only {
+                    use_exit_node(false)?;
+                } else {
+                    self.disconnect()?;
+                }
+                (if exit_only { "exit-off" } else { "paused" }, &current)
+            }
+            Action::Up => {
+                resume(trusted.home)?;
+                (if exit_only { "exit-on" } else { "resumed" }, &paused)
+            }
         };
-        let (change, network) = match (exit_only, on) {
-            (true, true) => ("exit-on", &memory.paused),
-            (true, false) => ("exit-off", &current),
-            (false, true) => ("resumed", &memory.paused),
-            (false, false) => ("paused", &current),
-        };
-        if exit_only {
-            // Tailscale remembers the exit node it turns off and turns that one on again.
-            let endpoint = format!("set-use-exit-node-enabled?enabled={on}");
-            local_api("POST", &endpoint, None)?;
-        } else if on {
-            preference("WantRunning", true.into())?;
-        } else {
-            self.disconnect()?;
-        }
         remember(&files, &next)?;
+        // Something else turned it on in the meantime; Activity has the pause already.
+        if action == Action::Down && !paused.is_empty() {
+            return Ok(());
+        }
         tracing::info!(change, "trusted.changed");
-        note(change, network)
+        // Without a name it was the setting, not another network.
+        note(change, if trusted.enabled { network } else { "" })
     }
+}
+
+/// Turns on again what a pause turned off.
+fn resume(home: Home) -> Result<(), String> {
+    match home {
+        Home::Pause => preference("WantRunning", true.into()).map(drop),
+        Home::Exit => use_exit_node(true),
+    }
+}
+
+/// Tailscale remembers the exit node it turns off and turns that one on again. There is none to
+/// turn on when the member chose None in the meantime.
+fn use_exit_node(on: bool) -> Result<(), String> {
+    if on && text(&local_api("GET", "prefs", None)?["InternalExitNodePrior"]).is_empty() {
+        return Ok(());
+    }
+    let endpoint = format!("set-use-exit-node-enabled?enabled={on}");
+    local_api("POST", &endpoint, None).map(drop)
 }
 
 fn change(
@@ -239,11 +281,14 @@ pub fn follow(device: &impl Device, changes: &Receiver<()>) {
 }
 
 /// Whether the tunnel runs and, where only that turns off at home, uses an exit node.
-fn tunnel_running(exit_only: bool) -> bool {
-    local_api("GET", "status", None).is_ok_and(|status| {
-        matches!(backend_state(&status), "Running" | "Starting")
-            && (!exit_only || !status["ExitNodeStatus"].is_null())
-    })
+fn tunnel_running(exit_only: bool) -> Result<bool, String> {
+    let status = local_api("GET", "status", None)?;
+    let running = matches!(backend_state(&status), "Running" | "Starting");
+    if !running || !exit_only {
+        return Ok(running);
+    }
+    let preferences = local_api("GET", "prefs", None)?;
+    Ok(!text(&preferences["ExitNodeID"]).is_empty())
 }
 
 /// The trusted network this computer is on, `-` for another one, empty without one.
@@ -272,23 +317,10 @@ fn current<S: System>(trusted: &Trusted) -> String {
     "-".into()
 }
 
-fn remembered(files: &TrustedFiles) -> Result<Memory, String> {
-    let text = backup::read_or_empty(&files.path(STATE))?;
-    let value = |name: &str| {
-        let line = text.lines().find_map(|line| line.strip_prefix(name));
-        line.unwrap_or_default().to_string()
-    };
-    Ok(Memory {
-        paused: value("paused="),
-        anyway: value("anyway="),
-    })
-}
-
-fn remember(files: &TrustedFiles, memory: &Memory) -> Result<(), String> {
-    let path = files.path(STATE);
+fn remember(files: &TrustedFiles, paused: &str) -> Result<(), String> {
+    let path = files.path(backup::PAUSED);
     let temporary = path.with_extension("tmp");
-    let text = format!("paused={}\nanyway={}\n", memory.paused, memory.anyway);
-    fs::write(&temporary, text)
+    fs::write(&temporary, format!("paused={paused}\n"))
         .and_then(|()| fs::rename(&temporary, &path))
         .map_err(|error| format!("{}: {error}", path.display()))
 }

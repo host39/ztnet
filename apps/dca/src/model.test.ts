@@ -7,11 +7,13 @@ import {
   describe as describeChange,
   explain,
   hostName,
+  isOn,
   linkOf,
   linkReason,
   listApps,
   open,
   opensNow,
+  pauseNote,
   quote,
   ruleOf,
   serverUrl,
@@ -38,7 +40,7 @@ const wall: Firewall = {
 
 const state = (backend: string, extra: Partial<State> = {}): State => ({
   network: { state: backend, name: "lab.example", server: "" } as Network,
-  trusted: { enabled: true, exit_only: false, paused: "", anyway: "", networks: [] },
+  trusted: { enabled: true, exit_only: false, paused: "", networks: [] },
   changes: [],
   error: "",
   firewall: null,
@@ -97,8 +99,25 @@ describe("the connection", () => {
     expect(linkOf(state("NeedsLogin"))).toBe("none");
     expect(linkOf(state("NeedsMachineAuth"))).toBe("waiting");
     expect(linkOf(state("Stopped"))).toBe("off");
-    const trusted = { enabled: true, exit_only: false, paused: "Home", anyway: "", networks: [] };
+    const trusted = { enabled: true, exit_only: false, paused: "Home", networks: [] };
     expect(linkOf(state("Stopped", { trusted }))).toBe("paused");
+  });
+
+  test("the switch stays on through a pause, and only the member turns it off", () => {
+    expect(isOn("paused")).toBe(true);
+    expect(isOn("connected")).toBe(true);
+    expect(isOn("off")).toBe(false);
+  });
+
+  test("what Pause At Home does", () => {
+    const home = { name: "Home", check: "192.0.2.1:443", pin: "" };
+    const trusted = { enabled: true, exit_only: false, paused: "", networks: [home] };
+    expect(pauseNote(trusted)).toBe("Pauses on Home");
+    expect(pauseNote({ ...trusted, paused: "Home" })).toBe(
+      "Paused until you leave Home. Turn this off to connect here"
+    );
+    expect(pauseNote({ ...trusted, enabled: false })).toBe("Off, so ZTNET also stays on at Home");
+    expect(pauseNote({ ...trusted, networks: [] })).toBe("Trust your home network first");
   });
 
   test("its reason", () => {
@@ -109,7 +128,9 @@ describe("the connection", () => {
     expect(linkReason(state("Running", { changes }), now)).toBe(
       "Resumed 09:12 because you left Home, a trusted network"
     );
-    expect(describeChange({ at, event: "on", network: "Home" }).title).toBe("Connected Anyway");
+    expect(describeChange({ at, event: "resumed", network: "" }).reason).toBe(
+      "You changed Pause At Home"
+    );
   });
 
   test("times", () => {

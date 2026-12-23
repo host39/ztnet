@@ -133,7 +133,7 @@ pub fn create_private(path: &str) -> io::Result<File> {
     Ok(file)
 }
 
-/// This device through the `ztnet` command, which owns the connect switch and the trusted
+/// This device through the `ztnet` command, which owns the on/off switch and the trusted
 /// networks.
 struct Command;
 

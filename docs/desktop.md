@@ -7,7 +7,7 @@ The member's window and system tray menu on Linux (#12), Windows (#34) and macOS
 | Page | What it does |
 | --- | --- |
 | Join A Network | Server type, server address, invite token and device name; or a sign-in in the browser. The firewall works without any network |
-| Home | The one connect switch with the reason for the current state, the device's own address, exit node, trusted networks and a firewall summary. No other device is shown |
+| Home | The on/off switch, Pause At Home once a network is trusted, with the reason for the current state, the device's own address, exit node, trusted networks and a firewall summary. No other device is shown |
 | Exit Node | None, or an exit node the administrator allows, with its latency |
 | Trusted Networks | The networks where ZTNET pauses, or only turns the exit node off ([trusted-networks.md](trusted-networks.md)) |
 | Firewall | The switch, a rule for each app, its sites and Skip Exit Node ([firewall.md](firewall.md)); [user and system apps](#user-and-system-apps) and [programs by path](#programs-by-path) |
@@ -15,12 +15,12 @@ The member's window and system tray menu on Linux (#12), Windows (#34) and macOS
 | Settings | Local network access, DNS, theme and accent, start on login, tray icon, Back Up and Restore ([backup.md](backup.md)), device name, leaving the network |
 | Search | Pages, apps, sites and settings; for an app also why it is blocked, answered from the device's own rules and attempts |
 
-The tray menu has the switch, the device's address, the exit nodes, and the way to Trusted Networks, Firewall and Settings. Closing the window keeps the app in the tray; without a tray icon it ends the app. The network and the firewall run without the app either way.
+The tray menu has the on/off switch, Pause At Home, the device's address, the exit nodes, and the way to Trusted Networks, Firewall and Settings. Closing the window keeps the app in the tray; without a tray icon it ends the app. The network and the firewall run without the app either way.
 
 | Shortcut | Does |
 | --- | --- |
 | `Ctrl+K` | Search |
-| `Ctrl+Shift+C` | The connect switch |
+| `Ctrl+Shift+C` | The on/off switch |
 | `Ctrl+,` | Settings |
 | `G`, then a letter | Goes to a page |
 | `?` | Lists the shortcuts |
@@ -57,7 +57,7 @@ A request is one line of JSON, an answer too: `{"ok":true,"result":...}` or `{"o
 | Request | Does |
 | --- | --- |
 | `{"op":"state"}` | The device's own network state, the exit nodes, trusted networks and connection changes. Other devices are left out |
-| `{"op":"connect","on":true}` | The connect switch, as `ztnet up` and `ztnet down` |
+| `{"op":"connect","on":true}` | The on/off switch, as `ztnet up` and `ztnet down` |
 | `{"op":"join","server":"","token":"","device":""}` | Joins a network; without a token the state then holds the address to sign in at |
 | `{"op":"sign_out"}` | Leaves the network |
 | `{"op":"exit","id":""}` | Uses an exit node, or none |

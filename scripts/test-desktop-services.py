@@ -21,7 +21,7 @@ STATE = {
         "exits": [{"id": "n2", "name": "exit", "online": True, "address": "100.64.0.1",
                    "country": "", "city": ""}],
     },
-    "trusted": {"enabled": True, "exit_only": False, "paused": "", "anyway": "", "networks": []},
+    "trusted": {"enabled": True, "exit_only": False, "paused": "", "networks": []},
     "changes": [],
 }
 FIREWALL = {

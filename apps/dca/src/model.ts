@@ -1,4 +1,4 @@
-import type { App, AppRule, Attempt, Change, Firewall, Network, State } from "@app/state";
+import type { App, AppRule, Attempt, Change, Firewall, Network, State, Trusted } from "@app/state";
 
 export type Link = "none" | "waiting" | "connecting" | "connected" | "paused" | "off";
 
@@ -9,6 +9,24 @@ export function linkOf(state: State): Link {
   if (backend === "Running") return "connected";
   if (backend === "Starting") return "connecting";
   return state.trusted?.paused && !state.trusted.exit_only ? "paused" : "off";
+}
+
+/** Whether the member's switch is on. A pause at home leaves it on. */
+export const isOn = (link: Link) =>
+  link === "connected" || link === "connecting" || link === "paused";
+
+/** What Pause At Home does now, under its switch. */
+export function pauseNote(trusted: Trusted): string {
+  const names = trusted.networks.map((one) => one.name).join(" and ");
+  if (!names) return "Trust your home network first";
+  const what = trusted.exit_only ? "the exit node" : "ZTNET";
+  if (!trusted.enabled) return `Off, so ${what} also stays on at ${names}`;
+  if (trusted.paused) {
+    return trusted.exit_only
+      ? `The exit node is off until you leave ${trusted.paused}. Turn this off to use it here`
+      : `Paused until you leave ${trusted.paused}. Turn this off to connect here`;
+  }
+  return trusted.exit_only ? `Turns the exit node off on ${names}` : `Pauses on ${names}`;
 }
 
 /** The server without its scheme; hosted Tailscale by its name. */
@@ -22,13 +40,16 @@ export const HOSTED = "https://controlplane.tailscale.com";
 /** The network's own name when it is short, or its server. */
 export const networkName = (network: Network) => network.name || serverName(network);
 
+/** Without a network it was the setting. */
+const left = (name: string) => (name ? `Because you left ${name}` : "You changed Pause At Home");
+
 const about = {
   on: ["Connected", () => "You turned it on"],
   off: ["Turned Off", () => "You turned it off, so it stays off everywhere"],
-  paused: ["Paused", (name: string) => `Because you joined ${name}, a trusted network`],
-  resumed: ["Resumed", (name: string) => `Because you left ${name}`],
-  "exit-off": ["Exit Node Off", (name: string) => `Because you joined ${name}, a trusted network`],
-  "exit-on": ["Exit Node On", (name: string) => `Because you left ${name}`],
+  paused: ["Paused", (name: string) => `Because you are on ${name}, a trusted network`],
+  resumed: ["Resumed", left],
+  "exit-off": ["Exit Node Off", (name: string) => `Because you are on ${name}, a trusted network`],
+  "exit-on": ["Exit Node On", left],
   exit: [
     "Exit Changed",
     (name: string) => (name ? `You switched to ${name}` : "You switched to None (Direct)"),
@@ -36,12 +57,6 @@ const about = {
 } as const;
 
 export function describe(change: Change): { title: string; reason: string } {
-  if (change.event === "on" && change.network) {
-    return {
-      title: "Connected Anyway",
-      reason: `You chose Connect Anyway on ${change.network}`,
-    };
-  }
   const [title, reason] = about[change.event as keyof typeof about] ?? [
     change.event,
     () => change.network,
@@ -81,10 +96,9 @@ export function linkReason(state: State, now: Date): string {
       return "It stays off until you turn it on, also after you leave a trusted network";
     case "connected":
       if (last?.event === "resumed") {
-        return `Resumed ${clock(last.at, now)} because you left ${last.network}, a trusted network`;
-      }
-      if (last?.event === "on" && last.network) {
-        return `On at ${last.network} because you chose Connect Anyway`;
+        return last.network
+          ? `Resumed ${clock(last.at, now)} because you left ${last.network}, a trusted network`
+          : `Resumed ${clock(last.at, now)} because you changed Pause At Home`;
       }
       if (last?.event === "on") return `You turned it on ${clock(last.at, now)}`;
       return `Connected to ${label}`;

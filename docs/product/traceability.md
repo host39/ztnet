@@ -27,7 +27,7 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 | Configurable DNS, local-LAN reachability on by default | #6: DNS on the server ([access.md](../access.md)); LAN access through an exit on by default on Android and Linux. Client DNS controls also assessed in #10 |
 | Copilot reads admin state through MCP | `ztnet-mcp` (#7, [ADR-002](../adr/002-read-only-admin-mcp.md), [docs/mcp.md](../mcp.md)): hosted Tailscale now; Headscale once 0.30 is stable |
 | Copilot writes through MCP | Deferred: a separate permission decision after #7 |
-| Pause on a trusted home network, resume on leaving, keep a manual disconnect | #13 ([ADR-008](../adr/008-pause-on-trusted-networks.md), [trusted-networks.md](../trusted-networks.md)): Android and Linux; or only the exit node off at home (owner, 2026-12-20) |
+| Pause on a trusted home network, resume on leaving, keep a manual disconnect | #13 ([ADR-008](../adr/008-pause-on-trusted-networks.md), [trusted-networks.md](../trusted-networks.md)): Android and Linux; or only the exit node off at home (owner, 2026-12-20). On/off is the member's alone and Pause At Home is a switch of its own (owner, 2026-12-23) |
 | Reliable, battery-efficient VPN and DNS background handling | #13 (wake-ups only while paused; battery and real transitions checked on devices with the owner); #9 and #12 for the clients |
 | Back up and restore the whole configuration on the device, without an account or a server | #52 ([backup.md](../backup.md)): Android and Linux; in Settings on Android and in the Linux desktop app, and with commands on Linux. Routers use OpenWrt's own backup ([openwrt.md](../openwrt.md)) |
 | Trusted network automation on routers | Out of scope (requirements exclude stationary routers) |

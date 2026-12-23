@@ -29,7 +29,7 @@ const USAGE: &str = "\
 Usage: ztnet firewall <command>         Per-app firewall rules (see `ztnet firewall help`)
        ztnet backup <file|->            Save this computer's configuration to a new file
        ztnet restore [--yes] <file|->   Replace the configuration with a saved one
-       ztnet up | down                  The connect switch
+       ztnet up | down                  The on/off switch
        ztnet trusted [list | add <name> [--any-ssid] [--check <host:port>]
                      | remove <name> | on | off | home <pause|exit>]
        ztnet install                    Install or update the service (as administrator)
@@ -37,11 +37,12 @@ Usage: ztnet firewall <command>         Per-app firewall rules (see `ztnet firew
        ztnet uninstall [--purge]        Remove the service and every filter; --purge also removes
                                         the rules and settings
 
-`ztnet down` stays down on every network. On a trusted network ZTNET pauses a running network
-and resumes it on leaving; `ztnet up` there means Connect Anyway. `trusted add` trusts the
+`ztnet up` and `ztnet down` are the on/off switch, and only you turn it: off stays off on every
+network. While Pause At Home is on (`trusted on`), ZTNET pauses on a trusted network and resumes
+on leaving; with it off (`trusted off`) it stays connected there too. `trusted add` trusts the
 current network: its Wi-Fi name (unless --any-ssid) and the router check, the TLS key at the
-gateway's port 443 unless --check. `home exit` keeps the network on at home and only turns the exit node off
-there. The network needs the official Tailscale app; the firewall works without it.";
+gateway's port 443 unless --check. `home exit` keeps the network on at home and only turns the
+exit node off there. The network needs the official Tailscale app; the firewall works without it.";
 
 pub fn run(arguments: &[String]) -> Result<(), String> {
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();

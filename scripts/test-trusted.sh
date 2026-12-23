@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
-# Checks Pause On Trusted Networks on Linux (#13, ADR-008).
+# Checks Pause At Home on Linux (#13, ADR-008).
 #
 # - `ztnet trusted step` makes the decisions in spec/trusted/vectors.json, which the Android
 #   code (apps/apk/libtailscale/trusted) checks too;
 # - with stand-ins for tailscale, ip, nmcli and logger and a local TLS server as the router:
-#   pause on the trusted network, resume on leaving, Connect Anyway, a manual `ztnet down` that
-#   stays down, a copied Wi-Fi name without the router's key, turning the setting off, and
-#   `home exit`, which only turns the exit node off at home, and the changes kept for Activity.
+#   pause on the trusted network, resume on leaving, a manual `ztnet down` that stays down,
+#   `ztnet up` at home, which waits there, a copied Wi-Fi name without the router's key, turning
+#   the setting off, which connects at home, and `home exit`, which only turns the exit node off at home, and the changes kept for Activity.
 #
 #   scripts/test-trusted.sh --vectors-only   # no root needed (make test)
 #   sudo scripts/test-trusted.sh             # everything (CI)
@@ -32,12 +32,12 @@ count=$(jq '.cases | length' "$ROOT/spec/trusted/vectors.json")
 [[ "$count" -gt 0 ]] || { echo "no vectors" >&2; exit 1; }
 for ((i = 0; i < count; i++)); do
   mapfile -t v < <(jq -r --argjson i "$i" '.cases[$i] |
-    .name, (.state.paused // ""), (.state.anyway // ""), .event.kind,
+    .name, (.state.paused // ""), .event.kind,
     (if .event.enabled then "yes" else "no" end), .event.current,
     (if .event.running then "yes" else "no" end),
-    ((.expect.state.paused // "") + "\t" + (.expect.state.anyway // "") + "\t" + .expect.action)' \
+    ((.expect.state.paused // "") + "\t" + .expect.action)' \
     "$ROOT/spec/trusted/vectors.json")
-  check "${v[0]}" "$(bash "$ztnet" trusted step "${v[@]:1:6}")" "${v[7]}"
+  check "${v[0]}" "$(bash "$ztnet" trusted step "${v[@]:1:5}")" "${v[6]}"
 done
 
 if [[ "${1-}" == --vectors-only ]]; then
@@ -82,6 +82,7 @@ STUB
 cat > "$work/bin/curl" <<STUB
 #!/usr/bin/env bash
 case "\$*" in
+  *localapi/v0/prefs*) printf '{"InternalExitNodePrior": "%s"}\n' "\$(cat "$work/prior")" ;;
   *set-use-exit-node-enabled?enabled=true*) echo on > "$work/exit" ;;
   *set-use-exit-node-enabled?enabled=false*) echo off > "$work/exit" ;;
   *) exit 1 ;;
@@ -109,35 +110,51 @@ backend() { cat "$work/backend"; }
 
 echo Running > "$work/backend"
 echo off > "$work/exit"
+echo n1 > "$work/prior"
 on_wifi Lab39
 z trusted add Home --check 127.0.0.1:18443 > /dev/null
 check "adding the current network pauses a running tunnel" "$(backend)" Stopped
-check "and remembers the pause" "$(state)" "paused=Home anyway= "
+check "and remembers the pause" "$(state)" "paused=Home "
 check "the list holds the Wi-Fi name and the pin" "$(cut -f 1,2,3 "$work/state/trusted-networks")" \
   "Home	Lab39	127.0.0.1:18443"
 
 on_wifi Cafe
 z trusted check
 check "leaving resumes" "$(backend)" Running
-check "and forgets the pause" "$(state)" "paused= anyway= "
+check "and forgets the pause" "$(state)" "paused= "
 
 : > "$work/dev"
 on_wifi Lab39
 z trusted check
 check "back home pauses again" "$(backend)" Stopped
 
-z up
-check "ztnet up at home is Connect Anyway" "$(state)" "paused= anyway=Home "
+z up > /dev/null
+check "ztnet up at home stays paused" "$(backend) $(state)" "Stopped paused=Home "
+echo Running > "$work/backend"
 z trusted check
-check "Connect Anyway keeps it running there" "$(backend)" Running
+check "a plain tailscale up at home pauses again" "$(backend) $(state)" "Stopped paused=Home "
 
+z trusted off
+check "Pause At Home off connects at home" "$(backend)" Running
+z down
+z trusted on
+z trusted off
 on_wifi Cafe
 z trusted check
-check "leaving ends Connect Anyway" "$(state)" "paused= anyway= "
+check "neither the setting nor leaving turns on what the member turned off" "$(backend)" Stopped
+on_wifi Lab39
+z up
+check "with the setting off, ztnet up connects at home" "$(backend)" Running
+z down
+z trusted on
+check "ztnet up from off waits at home" "$(z up)" \
+  "ztnet: on, and paused on Home until you leave (ztnet trusted off connects here)"
+check "without starting the tunnel" "$(backend)" Stopped
+on_wifi Cafe
+z trusted check
+check "and connects on leaving" "$(backend)" Running
 on_wifi Lab39
 z trusted check
-check "and back home pauses again" "$(backend)" Stopped
-
 z down
 on_wifi Cafe
 z trusted check
@@ -150,7 +167,6 @@ check "re-adding at a cafe changes the Wi-Fi name" "$(cut -f 2 "$work/state/trus
 z trusted remove Home
 on_wifi Lab39
 z trusted add Home --check 127.0.0.1:18443 > /dev/null
-z up
 on_wifi Cafe
 z trusted check
 sed -i 's/18443/18444/' "$work/state/trusted-networks"
@@ -185,24 +201,27 @@ on_wifi Lab39
 z trusted check
 echo on > "$work/exit"
 z trusted check
-check "home exit: choosing an exit at home is Connect Anyway" "$(state)" "paused= anyway=Home "
+check "home exit: an exit chosen at home goes off there too" "$(cat "$work/exit")" off
 z down
-z trusted check
-check "home exit: the switch is not about the exit node" "$(state)" "paused= anyway=Home "
+check "home exit: the switch is not about the exit node" "$(state)" "paused=Home "
 z up
-echo off > "$work/exit"
+z trusted off
+check "home exit: Pause At Home off brings it back at home" "$(cat "$work/exit")" on
+z trusted on
+echo > "$work/prior"
 on_wifi Cafe
 z trusted check
-on_wifi Lab39
+check "home exit: None chosen at home stays None" "$(cat "$work/exit") $(state)" "off paused= "
+echo n1 > "$work/prior"
 echo on > "$work/exit"
+on_wifi Lab39
 z trusted check
-if z trusted home pause 2> /dev/null; then
-  check "the mode does not change while paused" changed kept
-else
-  check "the mode does not change while paused" kept kept
-fi
+z trusted home pause
+check "changing to pause at home brings the exit back and pauses it all" \
+  "$(cat "$work/exit") $(backend) $(state)" "on Stopped paused=Home "
+z trusted home exit
+check "and back turns only the exit off" "$(cat "$work/exit") $(backend)" "off Running"
 
-z up
 on_wifi Cafe
 z trusted check
 z trusted home pause
@@ -233,10 +252,12 @@ fi
 
 check "trusted here names the network and the router" \
   "$(z trusted here | head -c 6)" "$(printf 'Lab39\t')"
-z up
 z down
+z up > /dev/null
+z trusted off
 check "Activity gets the changes in order" \
-  "$(tail -n 2 "$work/state/changes" | cut -f 2 | tr '\n' ' ')" "on off "
+  "$(tail -n 4 "$work/state/changes" | cut -f 2 | tr '\n' ' ')" "off on paused resumed "
+check "a change of the setting names no network" "$(tail -n 1 "$work/state/changes" | cut -f 3)" ""
 check "a pause names its network" "$(grep -c "$(printf 'paused\tHome')" "$work/state/changes" | sed 's/^[1-9].*/some/')" some
 
 [[ $fails -eq 0 ]] || { echo "$fails failed" >&2; exit 1; }

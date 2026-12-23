@@ -196,6 +196,9 @@ impl Network {
     }
 }
 
+/// In the trusted network files: what is paused.
+pub const PAUSED: &str = "trusted-state";
+
 /// The trusted network files, on Linux those of the `ztnet` command (`apps/linux/ztnet`).
 pub struct TrustedFiles {
     directory: PathBuf,
@@ -254,11 +257,11 @@ impl TrustedFiles {
             .map_err(|error| format!("cannot save the trusted networks: {error}"))
     }
 
-    fn paused(&self) -> Result<bool, String> {
-        let state = read_or_empty(&self.path("trusted-state"))?;
-        Ok(state
-            .lines()
-            .any(|line| line.len() > "paused=".len() && line.starts_with("paused=")))
+    /// The trusted network this device is paused on, or empty.
+    pub fn paused(&self) -> Result<String, String> {
+        let state = read_or_empty(&self.path(PAUSED))?;
+        let name = state.lines().find_map(|line| line.strip_prefix("paused="));
+        Ok(name.unwrap_or_default().into())
     }
 }
 
@@ -431,7 +434,7 @@ fn current(
     device: &impl Device,
 ) -> Result<Backup, String> {
     let trusted = files.read()?;
-    let exit_paused = trusted.home == Home::Exit && files.paused()?;
+    let exit_paused = trusted.home == Home::Exit && !files.paused()?.is_empty();
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |elapsed| elapsed.as_secs());
@@ -523,8 +526,8 @@ impl Plan {
         let home = |backup: &Backup| backup.trusted.home;
         let exit_changes =
             home(&now) == Home::Exit && wanted.network.exit_node != now.network.exit_node;
-        if files.paused()? && (home(&wanted) != home(&now) || exit_changes) {
-            return Err("the backup changes what is paused right now; restore it after leaving the trusted network, or after Connect Anyway".into());
+        if !files.paused()?.is_empty() && (home(&wanted) != home(&now) || exit_changes) {
+            return Err("the backup changes what is paused right now; restore it after leaving the trusted network, or after turning Pause At Home off".into());
         }
         let (settings, skipped) = tailscaled.change(&wanted.network, &now.network);
         Ok(Self {
@@ -665,7 +668,7 @@ fn differences(now: &Backup, wanted: &Backup) -> Vec<String> {
     let settings = |backup: &Backup| {
         [
             ("Trusted networks", networks(&backup.trusted)),
-            ("Pause On Trusted Networks", switch(backup.trusted.enabled)),
+            ("Pause At Home", switch(backup.trusted.enabled)),
             ("At home", home(backup.trusted.home)),
             ("Control server", backup.network.control_url.clone()),
             ("Exit node", or_none(backup.network.exit_node.clone())),
