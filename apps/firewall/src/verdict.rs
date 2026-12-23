@@ -134,8 +134,21 @@ pub enum Exit {
     Skip,
 }
 
+/// The test vectors every system shares, with a program path of this system.
+#[cfg(test)]
+pub fn vectors() -> String {
+    let shared = include_str!("../../../spec/firewall/vectors.json");
+    if cfg!(windows) {
+        shared.replace("/usr/bin/curl", r"C:\\Tools\\curl.exe")
+    } else {
+        shared.into()
+    }
+}
+
 #[cfg(test)]
 mod tests {
+    use serde_json::json;
+
     use super::*;
     use crate::rules::Rules;
 
@@ -145,23 +158,27 @@ mod tests {
 
     #[test]
     fn executable_paths_are_apps() {
-        let policy = rules(r#"{"apps":[{"app":"/usr/bin/curl","mode":"block"}]}"#)
+        let (curl, wget) = if cfg!(windows) {
+            (r"C:\Tools\curl.exe", r"C:\Tools\wget.exe")
+        } else {
+            ("/usr/bin/curl", "/usr/bin/wget")
+        };
+        let policy = rules(&json!({"apps": [{"app": curl, "mode": "block"}]}).to_string())
             .validate()
             .expect("valid");
         assert_eq!(
             policy
-                .lookup(Some("org.gnome.Terminal"), Some("/usr/bin/curl"))
+                .lookup(Some("org.gnome.Terminal"), Some(curl))
                 .map(|(index, _)| index),
             Some(0)
         );
         assert!(
             policy
-                .lookup(Some("org.gnome.Terminal"), Some("/usr/bin/wget"))
+                .lookup(Some("org.gnome.Terminal"), Some(wget))
                 .is_none()
         );
     }
 
-    /// The test vectors every system shares (`spec/firewall/vectors.json`).
     #[test]
     fn shared_vectors() {
         #[derive(Deserialize)]
@@ -175,9 +192,7 @@ mod tests {
             rules: Rules,
             cases: Vec<Case>,
         }
-        let vectors: Vectors =
-            serde_json::from_str(include_str!("../../../spec/firewall/vectors.json"))
-                .expect("vectors");
+        let vectors: Vectors = serde_json::from_str(&vectors()).expect("vectors");
         let policy = vectors.rules.validate().expect("valid rules");
         assert!(!vectors.cases.is_empty());
         for case in vectors.cases {
