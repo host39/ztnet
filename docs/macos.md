@@ -69,6 +69,6 @@ On a Mac with Rust, Node.js and pnpm:
 | `bash scripts/macos-dmg.sh` | Builds the disk image for Apple silicon; with `universal` for Intel too |
 | `bash scripts/test-macos.sh <dmg> <folder> [folder]` | Installs it and checks it with real connections, with `headscale` and `tailscaled` from the first folder and a screenshot in the second. It changes the Mac, so only on a throwaway one |
 
-CI's macOS job runs both on `macos-latest` and keeps the disk image and a screenshot as `ztnet-macos-latest`. Intel is off until shortly before the release: with the repository variable `INTEL_MACS` set to `true`, the job builds for both processors and also runs on an Intel Mac.
+CI's macOS job runs both on macOS 15, the oldest one ZTNET supports, and keeps the disk image and a screenshot as `ztnet-macos-15`. Intel is off until shortly before the release: with the repository variable `INTEL_MACS` set to `true`, the job builds for both processors and also runs on an Intel Mac.
 
 Not covered yet, for the owner on a real Mac: opening a downloaded copy, the local network question, the official Tailscale app from the site and from the App Store, a hosted Tailscale sign-in in the browser, moving between Wi-Fi networks, sleep, the menu bar, Start On Login, an exit node, and an Intel Mac.
