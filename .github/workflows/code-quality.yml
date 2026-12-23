@@ -410,10 +410,15 @@ jobs:
           if-no-files-found: ignore
 
   macos:
-    name: macOS app
+    name: macOS app (${{ matrix.runner }})
     needs: scope
     if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
-    runs-on: macos-latest
+    # Intel is off until shortly before the release: the repository variable INTEL_MACS turns it on.
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(vars.INTEL_MACS == 'true' && '["macos-latest", "macos-26-intel"]' || '["macos-latest"]') }}
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
       - name: Require a successful scope check
@@ -450,9 +455,11 @@ jobs:
           cargo test --locked -p ztnet-firewall
 
       - name: Build the disk image
+        env:
+          PROCESSORS: ${{ vars.INTEL_MACS == 'true' && 'universal' || '' }}
         run: |
           corepack enable
-          bash scripts/macos-dmg.sh
+          bash scripts/macos-dmg.sh $PROCESSORS
 
       - name: Check and test the desktop app
         working-directory: apps/dap/shell
@@ -471,16 +478,16 @@ jobs:
       - name: Install it and check it with real connections
         timeout-minutes: 15
         run: |
-          bash scripts/test-macos.sh apps/dap/shell/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg \
+          bash scripts/test-macos.sh apps/dap/shell/target/*-apple-darwin/release/bundle/dmg/*.dmg \
             "$RUNNER_TEMP/bin" "$RUNNER_TEMP/screens"
 
       - name: Keep the disk image and the screenshot
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: ztnet-macos
+          name: ztnet-${{ matrix.runner }}
           path: |
-            apps/dap/shell/target/aarch64-apple-darwin/release/bundle/dmg/*.dmg
+            apps/dap/shell/target/*-apple-darwin/release/bundle/dmg/*.dmg
             ${{ runner.temp }}/screens
           if-no-files-found: ignore
 
