@@ -1,0 +1,73 @@
+# ZTNET on Windows
+
+One installer brings the member's window and tray menu, the per-app firewall and the `ztnet` command (#34). Why it works this way: [ADR-009](adr/009-windows-app-and-firewall.md). It needs 64-bit Windows 10 or 11 on an Intel or AMD processor.
+
+## Install
+
+1. For the network, install the official [Tailscale app](https://tailscale.com/download/windows). The firewall alone does not need it.
+2. Run the ZTNET setup file as an administrator. Windows SmartScreen warns first, because the file is not signed: choose More Info, then Run Anyway.
+3. Open ZTNET from the Start menu and join a network, or go straight to Firewall.
+
+Running a newer setup file updates ZTNET. The rules stay in force meanwhile. Uninstall ZTNET in Windows Settings: the service and every filter go. The rules stay in `C:\ProgramData\ZTNET` unless Delete The Application Data is ticked.
+
+## What Differs From Linux
+
+The pages are those of the [desktop app](desktop.md).
+
+| On Linux | On Windows |
+| --- | --- |
+| An app is a `.desktop` name or a path | An app is a program's full path or a Store app's package family name |
+| Skip Exit Node | Not possible without a signed driver. The app hides it and `--skip-exit` is refused |
+| Members are in the `ztnet` group | Everyone signed in at the computer may manage it |
+| A program in a terminal shares the terminal's rule | Every program has its own rule, however it was started |
+| `ztnet firewall run` | Not needed |
+| A site opens with the DNS answer | The first connection to a new subdomain may fail; the next one works |
+
+## Commands
+
+`C:\Program Files\ZTNET\ztnet.exe` has the commands of the Linux one, without `sudo`:
+
+| Command | Guide |
+| --- | --- |
+| `ztnet firewall ...` | [firewall.md](firewall.md#rules) |
+| `ztnet trusted ...` | [trusted-networks.md](trusted-networks.md#linux) |
+| `ztnet up`, `ztnet down` | The connect switch |
+| `ztnet backup`, `ztnet restore` | [backup.md](backup.md#linux) |
+
+```powershell
+& "C:\Program Files\ZTNET\ztnet.exe" firewall block "C:\Program Files\Example\example.exe"
+```
+
+From Remote Desktop, SSH or a scheduled task a change of rules is undone after 60 seconds unless `ztnet firewall confirm` follows.
+
+## How It Works
+
+`ztnet.exe` also runs as the Windows service `ZTNET`. The rules are its filters in the Windows Filtering Platform, which hold while the service is stopped, after a crash and from the start of Windows. Names of listed sites open only while the service runs.
+
+| What | Where |
+| --- | --- |
+| Rules, trusted networks, Activity, the service's log | `C:\ProgramData\ZTNET`, for administrators only |
+| Requests about the firewall and the network | The pipes `\\.\pipe\ProtectedPrefix\Administrators\ZTNET\firewall` and `...\network`, with the requests of [firewall.md](firewall.md#local-api) and [desktop.md](desktop.md#how-it-works) |
+| The filters, to look at | `netsh wfp show filters`, names starting with `ZTNET:` |
+
+The log holds the service's own errors, never traffic ([ADR-004](adr/004-no-traffic-logs.md)). Trusted networks are checked when Windows reports a change of addresses.
+
+## Working on It
+
+| Path | What it is |
+| --- | --- |
+| `apps/exe/` | The installer: Tauri's NSIS settings and the hooks for the service |
+| `apps/dap/` | The window, shared with Linux |
+| `apps/firewall/src/windows/`, `apps/firewall/src/plan.rs` | The service, and what the filters are |
+| `packages/windows/` | The calls into Windows, the one crate with unsafe code |
+
+On Windows with Rust, Node.js and pnpm (`pnpm install` in `apps/dap`):
+
+| Command | Does |
+| --- | --- |
+| `pwsh scripts/windows-exe.ps1` | Builds the installer |
+| `pwsh scripts/test-windows.ps1 <setup.exe> <headscale.exe> [folder]` | Installs it and checks it with real connections. It changes the computer, so only on a throwaway one |
+
+CI's Windows job runs both on `windows-latest` and keeps the installer and a screenshot as `ztnet-windows`. `cargo test -p ztnet-firewall` checks the filters against the shared vectors on every system.
+
+Not covered yet, for the owner on a real computer: a restart of Windows with rules, the desktop of Windows 10 and 11 with the tray, start on login, Remote Desktop, a Store app's rule with traffic, Wi-Fi names, an exit node, and a hosted Tailscale sign-in in the browser.
