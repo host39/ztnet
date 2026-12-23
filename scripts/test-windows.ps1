@@ -29,13 +29,13 @@ $ztnet = "$env:ProgramFiles\ZTNET\ztnet.exe"
 $data = "$env:ProgramData\ZTNET"
 New-Item -ItemType Directory -Force $apps | Out-Null
 $started = @()
+$failed = @()
 
 function Ok($what) { Write-Host "ok: $what" }
+# Goes on after a failure, so one run tells about all of them.
 function Fail($what) {
   Write-Host "FAILED: $what"
-  if (Test-Path "$data\service.log") { Get-Content "$data\service.log" -Tail 40 | Write-Host }
-  if (Test-Path "$work\headscale.log") { Get-Content "$work\headscale.log" -Tail 20 | Write-Host }
-  throw $what
+  $script:failed += $what
 }
 function Check($what, [bool] $right) { if ($right) { Ok $what } else { Fail $what } }
 # Runs a check until it holds.
@@ -291,5 +291,9 @@ disable_check_updates: true
   Check 'so the app is open again' (Reaches $blocked 'https://example.com')
 } finally {
   foreach ($process in $started) { Stop-Process -Id $process.Id -Force -ErrorAction Ignore }
+  foreach ($log in "$data\service.log", "$work\headscale.log") {
+    if (Test-Path $log) { Get-Content $log -Tail 60 | Write-Host }
+  }
 }
+if ($failed) { throw "$($failed.Count) checks failed: $($failed -join '; ')" }
 Write-Host 'All checks passed.'
