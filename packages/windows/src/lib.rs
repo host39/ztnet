@@ -21,6 +21,8 @@ mod security;
 #[cfg(windows)]
 mod service;
 #[cfg(windows)]
+mod session;
+#[cfg(windows)]
 mod wfp;
 
 pub use crate::filter::{Action, Condition, Direction, Filter};
@@ -37,5 +39,7 @@ pub use crate::pipe::{Connection, Listener, Stream, connect};
 pub use crate::security::private_directory;
 #[cfg(windows)]
 pub use crate::service::{Service, install, run, stop, uninstall};
+#[cfg(windows)]
+pub use crate::session::{User, signed_in};
 #[cfg(windows)]
 pub use crate::wfp::{Drops, Engine, Lifetime, app_id};

@@ -41,6 +41,8 @@ const LEARNED: u32 = 60 * 60;
 const LOOK_UP: Duration = Duration::from_secs(300);
 /// A change of networks comes as several events.
 const SETTLED: Duration = Duration::from_secs(2);
+/// When a check of the trusted network failed, such as before anyone signed in.
+const RETRY: Duration = Duration::from_mins(1);
 /// How long a client may take to send its request.
 const REQUEST: Duration = Duration::from_secs(10);
 const LOG: &str = "service.log";
@@ -211,11 +213,22 @@ fn follow_networks(shared: &Shared, changes: &Receiver<()>) {
         connection: None,
         local: true,
     };
-    while changes.recv().is_ok() {
-        while changes.recv_timeout(SETTLED) != Err(RecvTimeoutError::Timeout) {}
-        if let Err(error) = service.check() {
+    let mut failed = false;
+    loop {
+        let change = if failed {
+            changes.recv_timeout(RETRY)
+        } else {
+            changes.recv().map_err(|_| RecvTimeoutError::Disconnected)
+        };
+        if change == Err(RecvTimeoutError::Disconnected) {
+            return;
+        }
+        while changes.recv_timeout(SETTLED).is_ok() {}
+        let checked = service.check();
+        if let Err(error) = &checked {
             tracing::warn!(%error, "trusted.check_failed");
         }
+        failed = checked.is_err();
     }
 }
 

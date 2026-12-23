@@ -10,7 +10,6 @@ use windows::Win32::Foundation::{
     ERROR_BROKEN_PIPE, ERROR_NO_DATA, ERROR_PIPE_BUSY, ERROR_PIPE_CONNECTED, HANDLE,
     INVALID_HANDLE_VALUE,
 };
-use windows::Win32::Security::RevertToSelf;
 use windows::Win32::Storage::FileSystem::{
     FILE_FLAG_FIRST_PIPE_INSTANCE, FILE_FLAGS_AND_ATTRIBUTES, PIPE_ACCESS_DUPLEX,
 };
@@ -25,6 +24,7 @@ use windows::Win32::System::RemoteDesktop::{
 use windows::core::{HSTRING, PWSTR};
 
 use crate::security::Descriptor;
+use crate::session::Revert;
 
 /// Read, write and wait, without the right to serve the pipe, which plain write access includes.
 const USE: u32 = 0x0012_019b;
@@ -196,16 +196,6 @@ impl Connection {
 
     /// Does `work` as the client's user. The client must have sent its request already.
     pub fn as_client<T>(&self, work: impl FnOnce() -> T) -> io::Result<T> {
-        struct Revert;
-        impl Drop for Revert {
-            fn drop(&mut self) {
-                // SAFETY: the call takes no arguments.
-                if unsafe { RevertToSelf() }.is_err() {
-                    // This thread would go on as someone else.
-                    std::process::abort();
-                }
-            }
-        }
         // SAFETY: the handle is an open pipe.
         unsafe { ImpersonateNamedPipeClient(self.stream.handle()) }?;
         let _revert = Revert;
