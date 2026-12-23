@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Checks the macOS app with real connections (docs/macos.md):
 #
-# - the disk image holds one app for Apple silicon and Intel, with a whole signature;
+# - the disk image holds one app for Apple silicon, with a whole signature;
 # - it works as the member, refuses root and has no firewall;
 # - with tailscaled and a Headscale server on this Mac: joining, the connect switch, pausing on a
 #   trusted network, Connect Anyway, and a backup that comes back;
@@ -101,7 +101,7 @@ hdiutil detach -quiet "$work/image"
 check "the signature covers the whole app" codesign --verify --deep --strict "$app"
 for program in ztnet ztnet-desktop; do
   architectures=$(lipo -archs "$app/Contents/MacOS/$program")
-  [[ "$architectures" == *arm64* && "$architectures" == *x86_64* ]] || fail "$program is only for $architectures"
+  [[ "$architectures" == arm64 ]] || fail "$program is for $architectures"
 done
 codesign -dv "$app" 2>&1 | grep -E 'Identifier|Signature|flags' || true
 spctl --assess --verbose "$app" 2>&1 || echo "note: Gatekeeper asks before it opens a downloaded copy"
