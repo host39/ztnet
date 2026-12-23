@@ -6,7 +6,7 @@ $PSNativeCommandUseErrorActionPreference = $true
 Push-Location (Join-Path $PSScriptRoot '..')
 try {
   cargo build --locked --release -p ztnet-firewall
-  Set-Location apps/dap
+  Set-Location apps/dca
   pnpm install --frozen-lockfile
   pnpm tauri build --config ../exe/tauri.conf.json
 } finally {

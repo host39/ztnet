@@ -57,17 +57,17 @@ The log holds the service's own errors, never traffic ([ADR-004](adr/004-no-traf
 | Path | What it is |
 | --- | --- |
 | `apps/exe/` | The installer: Tauri's NSIS settings and the hooks for the service |
-| `apps/dap/` | The window, shared with Linux |
+| `apps/dca/` | The window, shared with Linux |
 | `apps/firewall/src/windows/`, `apps/firewall/src/plan.rs` | The service, and what the filters are |
 | `packages/windows/` | The calls into Windows, the one crate with unsafe code |
 
-On Windows with Rust, Node.js and pnpm (`pnpm install` in `apps/dap`):
+On Windows with Rust, Node.js and pnpm (`pnpm install` in `apps/dca`):
 
 | Command | Does |
 | --- | --- |
 | `pwsh scripts/windows-exe.ps1` | Builds the installer |
 | `pwsh scripts/test-windows.ps1 <setup.exe> <headscale.exe> [folder]` | Installs it and checks it with real connections. It changes the computer, so only on a throwaway one |
 
-CI's Windows job runs both on `windows-latest` and keeps the installer and a screenshot as `ztnet-windows`. `cargo test -p ztnet-firewall` checks the filters against the shared vectors on every system.
+CI's Windows job runs both on `windows-latest` and keeps the installer and a screenshot as `ztnet-windows`. It is off until shortly before the release and runs while the repository variable `ENABLE_EXE` is `true`. `cargo test -p ztnet-firewall` checks the filters against the shared vectors on every system.
 
 Not covered yet, for the owner on a real computer: a restart of Windows with rules, the desktop of Windows 10 and 11 with the tray, start on login, Remote Desktop, a Store app's rule with traffic, Wi-Fi names, an exit node, and a hosted Tailscale sign-in in the browser.

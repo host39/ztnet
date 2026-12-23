@@ -59,7 +59,7 @@ Nothing runs as root and nothing is installed outside the app. The window runs `
 | Path | What it is |
 | --- | --- |
 | `apps/dmg/` | The disk image: Tauri's settings, the app's icon and the menu bar's |
-| `apps/dap/` | The window, shared with Linux and Windows |
+| `apps/dca/` | The window, shared with Linux and Windows |
 | `apps/firewall/src/macos/` | The `ztnet` command |
 
 On a Mac with Rust, Node.js and pnpm:
@@ -69,6 +69,6 @@ On a Mac with Rust, Node.js and pnpm:
 | `bash scripts/macos-dmg.sh` | Builds the disk image for Apple silicon; with `universal` for Intel too |
 | `bash scripts/test-macos.sh <dmg> <folder> [folder]` | Installs it and checks it with real connections, with `headscale` and `tailscaled` from the first folder and a screenshot in the second. It changes the Mac, so only on a throwaway one |
 
-CI's macOS job runs both on macOS 15, the oldest one ZTNET supports, and keeps the disk image and a screenshot as `ztnet-macos-15`. Intel is off until shortly before the release: with the repository variable `INTEL_MACS` set to `true`, the job builds for both processors and also runs on an Intel Mac.
+CI's macOS job runs both and keeps the disk image and a screenshot. It is off until shortly before the release: with the repository variable `ENABLE_DMG` set to `true`, it builds for both processors and runs on Apple silicon with macOS 15, the oldest one ZTNET supports, and on an Intel Mac.
 
 Not covered yet, for the owner on a real Mac: opening a downloaded copy, the local network question, the official Tailscale app from the site and from the App Store, a hosted Tailscale sign-in in the browser, moving between Wi-Fi networks, sleep, the menu bar, Start On Login, an exit node, and an Intel Mac.

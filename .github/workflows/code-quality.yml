@@ -306,10 +306,10 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
-          workspaces: apps/dap/shell
+          workspaces: apps/dca/shell
 
       - name: Install the page's packages
-        working-directory: apps/dap
+        working-directory: apps/dca
         run: |
           corepack enable
           pnpm install --frozen-lockfile
@@ -318,11 +318,11 @@ jobs:
         run: make desktop
 
       - name: Build the package
-        working-directory: apps/dap
+        working-directory: apps/dca
         run: pnpm bundle
 
       - name: The app on a virtual screen
-        run: bash scripts/test-desktop.sh apps/dap/shell/target/release/bundle/deb/*.deb "$RUNNER_TEMP/desktop.png"
+        run: bash scripts/test-desktop.sh apps/dca/shell/target/release/bundle/deb/*.deb "$RUNNER_TEMP/desktop.png"
 
       - name: Keep the package and the screenshot
         if: ${{ !cancelled() }}
@@ -330,14 +330,15 @@ jobs:
         with:
           name: ztnet-desktop
           path: |
-            apps/dap/shell/target/release/bundle/deb/*.deb
+            apps/dca/shell/target/release/bundle/deb/*.deb
             ${{ runner.temp }}/desktop.png
           if-no-files-found: ignore
 
+  # Only while the repository variable ENABLE_EXE is `true`.
   windows:
     name: Windows app and firewall
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
+    if: ${{ !cancelled() && vars.ENABLE_EXE == 'true' && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
     runs-on: windows-latest
     timeout-minutes: 45
     steps:
@@ -356,7 +357,7 @@ jobs:
         with:
           workspaces: |
             .
-            apps/dap/shell
+            apps/dca/shell
 
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
@@ -370,7 +371,7 @@ jobs:
           cargo test --locked -p ztnet-firewall -p ztnet-windows
 
       - name: Build the page
-        working-directory: apps/dap
+        working-directory: apps/dca
         run: |
           corepack enable
           pnpm install --frozen-lockfile
@@ -378,7 +379,7 @@ jobs:
           pnpm build
 
       - name: Check and test the desktop app
-        working-directory: apps/dap/shell
+        working-directory: apps/dca/shell
         run: |
           cargo clippy --locked --all-targets -- -D warnings
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
@@ -396,7 +397,7 @@ jobs:
       - name: Install it and check it with real connections
         timeout-minutes: 15
         run: |
-          $setup = Get-Item apps/dap/shell/target/release/bundle/nsis/*-setup.exe
+          $setup = Get-Item apps/dca/shell/target/release/bundle/nsis/*-setup.exe
           pwsh scripts/test-windows.ps1 $setup.FullName "$env:RUNNER_TEMP\bin\headscale.exe" "$env:RUNNER_TEMP\screens"
 
       - name: Keep the installer and the screenshot
@@ -405,19 +406,20 @@ jobs:
         with:
           name: ztnet-windows
           path: |
-            apps/dap/shell/target/release/bundle/nsis/*-setup.exe
+            apps/dca/shell/target/release/bundle/nsis/*-setup.exe
             ${{ runner.temp }}/screens
           if-no-files-found: ignore
 
+  # Apple silicon and Intel, only while the repository variable ENABLE_DMG is `true`.
   macos:
     name: macOS app (${{ matrix.runner }})
     needs: scope
-    if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
-    # macOS 15 is the oldest one ZTNET supports. Intel is off until shortly before the release: the repository variable INTEL_MACS turns it on.
+    if: ${{ !cancelled() && vars.ENABLE_DMG == 'true' && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
+    # macOS 15 is the oldest one ZTNET supports.
     strategy:
       fail-fast: false
       matrix:
-        runner: ${{ fromJSON(vars.INTEL_MACS == 'true' && '["macos-15", "macos-26-intel"]' || '["macos-15"]') }}
+        runner: [macos-15, macos-26-intel]
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     steps:
@@ -436,7 +438,7 @@ jobs:
         with:
           workspaces: |
             .
-            apps/dap/shell
+            apps/dca/shell
 
       # Its Node.js brings corepack.
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -455,14 +457,12 @@ jobs:
           cargo test --locked -p ztnet-firewall
 
       - name: Build the disk image
-        env:
-          PROCESSORS: ${{ vars.INTEL_MACS == 'true' && 'universal' || '' }}
         run: |
           corepack enable
-          bash scripts/macos-dmg.sh $PROCESSORS
+          bash scripts/macos-dmg.sh universal
 
       - name: Check and test the desktop app
-        working-directory: apps/dap/shell
+        working-directory: apps/dca/shell
         run: |
           cargo clippy --locked --all-targets -- -D warnings
           cargo test --locked
@@ -478,7 +478,7 @@ jobs:
       - name: Install it and check it with real connections
         timeout-minutes: 15
         run: |
-          bash scripts/test-macos.sh apps/dap/shell/target/*-apple-darwin/release/bundle/dmg/*.dmg \
+          bash scripts/test-macos.sh apps/dca/shell/target/*-apple-darwin/release/bundle/dmg/*.dmg \
             "$RUNNER_TEMP/bin" "$RUNNER_TEMP/screens"
 
       - name: Keep the disk image and the screenshot
@@ -487,7 +487,7 @@ jobs:
         with:
           name: ztnet-${{ matrix.runner }}
           path: |
-            apps/dap/shell/target/*-apple-darwin/release/bundle/dmg/*.dmg
+            apps/dca/shell/target/*-apple-darwin/release/bundle/dmg/*.dmg
             ${{ runner.temp }}/screens
           if-no-files-found: ignore
 
