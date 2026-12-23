@@ -109,7 +109,7 @@ export function accessOf(rule: AppRule | undefined): Access {
 }
 
 /** Whether the firewall knows the app by the path of its program. */
-export const isProgram = (app: string) => app.startsWith("/");
+export const isProgram = (app: string) => /^(\/|[A-Za-z]:\\)/.test(app);
 
 /** The rule that says this, or null when it is what an app without a rule may do. */
 export function ruleOf(app: string, access: Access): AppRule | null {
@@ -194,7 +194,12 @@ export const plural = (count: number, one: string, many = `${one}s`) =>
 const times = (count: number) => (count === 1 ? "once" : `${count} times`);
 
 export const appName = (apps: App[], id: string) =>
-  apps.find((app) => app.id === id)?.name ?? id.split("/").at(-1) ?? id;
+  apps.find((app) => app.id === id)?.name ??
+  id
+    .split(/[\\/]/)
+    .at(-1)
+    ?.replace(/\.exe$/i, "") ??
+  id;
 
 /** The installed apps and those with a rule or an attempt: rules first, then attempts, then the
  * member's own apps. */

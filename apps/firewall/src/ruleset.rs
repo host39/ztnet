@@ -6,6 +6,7 @@ use std::net::IpAddr;
 
 use crate::apps::{Cgroup, level};
 use crate::rules::{App, Mode, Network, Policy};
+use crate::state::{MIN_TTL, Resolved, Routes, TAILNET};
 
 pub const TABLE: &str = "inet ztnet";
 /// Packets of user processes whose cgroup the table does not know yet; no `bypass`, so they
@@ -21,24 +22,6 @@ pub const LEVELS: std::ops::RangeInclusive<usize> = 2..=10;
 /// exit node routes.
 const BYPASS_MARK: &str = "0x00080000";
 const MARK_MASK: &str = "0xff00ffff";
-pub const TAILNET: [&str; 2] = ["100.64.0.0/10", "fd7a:115c:a1e0::/48"];
-/// Domain entries live at least this long, whatever the record's TTL.
-pub const MIN_TTL: u64 = 60;
-
-/// The addresses that are always open: the tailnet with its accepted routes, and the local LAN.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Routes {
-    pub tailnet: Vec<Network>,
-    pub lan: Vec<Network>,
-}
-
-/// An address a listed domain resolved to, with the seconds it stays valid.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Resolved {
-    pub address: IpAddr,
-    pub domain: String,
-    pub seconds: u64,
-}
 
 pub struct Inputs<'a> {
     pub policy: &'a Policy,
@@ -122,6 +105,13 @@ pub fn add_resolved(policy: &Policy, resolved: &[Resolved]) -> String {
 
 fn family(address: IpAddr) -> u8 {
     if address.is_ipv4() { 4 } else { 6 }
+}
+
+fn needs_dns(policy: &Policy) -> bool {
+    policy
+        .apps
+        .iter()
+        .any(|app| app.mode == Mode::Limit && !app.domains.is_empty())
 }
 
 fn skips(policy: &Policy) -> bool {
@@ -236,7 +226,7 @@ pub fn generate(inputs: &Inputs<'_>) -> String {
         app_chain(&mut text, index, app);
     }
     output_chain(&mut text, inputs.uid_min);
-    if policy.needs_dns() {
+    if needs_dns(policy) {
         text.push_str(concat!(
             "\tchain dns {\n",
             "\t\ttype filter hook input priority filter; policy accept;\n",

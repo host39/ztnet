@@ -16,6 +16,7 @@ import {
   Switch,
 } from "@app/parts";
 import type { ExitNode, Here } from "@app/state";
+import { onWindows } from "@app/system";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 type Reach = { milliseconds: number; direct: boolean };
@@ -138,11 +139,13 @@ export function ExitNodes() {
               onChange={(on) => ask({ op: "local_access", on })}
             />
           </Row>
-          <Row title="Apps That Skip The Exit" note="Set per app in Firewall">
-            <Button onClick={() => go("firewall")}>
-              {plural(skipping, "App")} <Icon name="forward" size={12} />
-            </Button>
-          </Row>
+          {!onWindows && (
+            <Row title="Apps That Skip The Exit" note="Set per app in Firewall">
+              <Button onClick={() => go("firewall")}>
+                {plural(skipping, "App")} <Icon name="forward" size={12} />
+              </Button>
+            </Row>
+          )}
         </Card>
       )}
     </>
@@ -301,7 +304,7 @@ export function AddNetwork({ onClose }: { onClose: () => void }) {
               <p className="note">
                 {here.passed
                   ? `ZTNET remembers the key of ${here.check}. A network with the same name but another router is not trusted.`
-                  : `The router did not answer over HTTPS${here.check && ` at ${here.check}`}. Turn on HTTPS on its web page, or trust another device with: sudo ztnet trusted add <name> --check <host:port>`}
+                  : `The router did not answer over HTTPS${here.check && ` at ${here.check}`}. Turn on HTTPS on its web page, or trust another device with: ${onWindows ? "ztnet" : "sudo ztnet"} trusted add <name> --check <host:port>`}
               </p>
             </div>
           )}

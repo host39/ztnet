@@ -21,10 +21,10 @@ classify() (
       apps/apk/*|spec/*|scripts/android-emulator.sh|scripts/test-android-firewall.sh)
         code=true android=true ;;
       *.md) markdown=true ;;
-      apps/*|hooks/*|docs/brand/*|Cargo.lock|Cargo.toml|rust-toolchain.toml|rustfmt.toml|\
+      apps/*|packages/*|hooks/*|docs/brand/*|Cargo.lock|Cargo.toml|rust-toolchain.toml|rustfmt.toml|\
       scripts/delete-merged-branch|scripts/lint-*|scripts/linux-deb.sh|scripts/openwrt-*|scripts/sync-upstream.sh|\
       scripts/test-backup*|scripts/test-desktop*|scripts/test-exit-proton*|scripts/test-firewall*|scripts/test-linux-*|\
-      scripts/test-openwrt*|scripts/test-policy.sh|scripts/test-sync-upstream.sh|scripts/test-trusted.sh)
+      scripts/test-openwrt*|scripts/test-policy.sh|scripts/test-sync-upstream.sh|scripts/test-trusted.sh|scripts/*.ps1)
         code=true ;;
       *) return 1 ;;
     esac

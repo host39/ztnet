@@ -3,6 +3,8 @@
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
+use crate::state::Answer;
+
 pub const TCP: u8 = 6;
 pub const UDP: u8 = 17;
 pub const ICMP: u8 = 1;
@@ -97,13 +99,6 @@ fn skip_extensions(mut next: u8, mut rest: &[u8]) -> Option<(u8, &[u8])> {
         rest = rest.get(length..)?;
     }
     None
-}
-
-/// The addresses a DNS answer gave for the name that was asked, with their TTLs.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Answer {
-    pub name: String,
-    pub addresses: Vec<(IpAddr, u32)>,
 }
 
 /// Reads a DNS answer from a UDP payload, or from a TCP payload holding one whole message.
