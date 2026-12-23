@@ -135,7 +135,8 @@ try {
 
   Refused 'Skip Exit Node' @('firewall', 'allow', $free, '--skip-exit')
   Refused 'a program that is not there' @('firewall', 'block', 'C:\missing\app.exe')
-  $package = Get-AppxPackage | Where-Object InstallLocation -Like '*SystemApps*' |
+  $package = Get-AppxPackage |
+    Where-Object { $_.InstallLocation -like "*\SystemApps\$($_.PackageFamilyName)" } |
     Where-Object { Get-ChildItem $_.InstallLocation -Filter *.exe } | Select-Object -First 1
   if ($package) {
     Rule block $package.PackageFamilyName
@@ -172,6 +173,7 @@ try {
   Check 'the Tailscale installer is signed' ($signature.Status -eq 'Valid' -and
     $signature.SignerCertificate.Subject -match 'O="?Tailscale')
   Start-Process msiexec "/i `"$msi`" /quiet TS_NOLAUNCH=true" -Wait
+  # Headscale takes a path with a drive letter as one below the folder of this file.
   $config = Join-Path $work 'headscale.yaml'
   $folder = $work.Replace('\', '/')
   @"
@@ -180,7 +182,7 @@ listen_addr: 127.0.0.1:8080
 metrics_listen_addr: 127.0.0.1:9090
 grpc_listen_addr: 127.0.0.1:50443
 noise:
-  private_key_path: $folder/noise_private.key
+  private_key_path: noise_private.key
 prefixes:
   v4: 100.64.0.0/10
   v6: fd7a:115c:a1e0::/48
@@ -192,7 +194,7 @@ derp:
     region_code: hub
     region_name: Hub
     stun_listen_addr: 127.0.0.1:3478
-    private_key_path: $folder/derp_server_private.key
+    private_key_path: derp_server_private.key
     automatically_add_embedded_derp_region: true
     ipv4: 127.0.0.1
   urls: []
@@ -201,7 +203,7 @@ derp:
 database:
   type: sqlite
   sqlite:
-    path: $folder/db.sqlite
+    path: db.sqlite
 dns:
   magic_dns: true
   base_domain: tailnet.example
@@ -268,6 +270,10 @@ disable_check_updates: true
 
   if ($Screens) {
     New-Item -ItemType Directory -Force $Screens | Out-Null
+    # A browser that another installer opened would cover the window.
+    Get-CimInstance Win32_Process -Filter "Name='msedge.exe'" |
+      Where-Object CommandLine -NotMatch '--type=' | ForEach-Object { Write-Host "open: $($_.CommandLine)" }
+    Stop-Process -Name msedge -Force -ErrorAction Ignore
     $window = Start-Process "$env:ProgramFiles\ZTNET\ztnet-desktop.exe" -PassThru
     $started += $window
     Start-Sleep 12
