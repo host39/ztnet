@@ -4,7 +4,6 @@
 mod filters;
 mod member;
 mod programs;
-mod router;
 mod service;
 
 use std::fs::{File, OpenOptions};
@@ -16,10 +15,9 @@ use serde::Serialize;
 use serde_json::Value;
 use ztnet_windows::{Engine, FIREWALL_PIPE, Lifetime, NETWORK_PIPE, Stream, connect};
 
-use crate::backup::{self, Preview};
 use crate::cli::{self, say};
-use crate::control;
 use crate::desktop::Request;
+use crate::{commands, control};
 
 pub const PLATFORM: &str = "windows";
 
@@ -47,47 +45,20 @@ there. The network needs the official Tailscale app; the firewall works without 
 
 pub fn run(arguments: &[String]) -> Result<(), String> {
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    let done = |request: Request| ask(&request).map(drop);
     match words.as_slice() {
         [] | ["help" | "--help" | "-h"] => {
             say(USAGE);
             Ok(())
         }
         ["firewall", ..] => cli::firewall(&arguments[1..], |request| call(FIREWALL_PIPE, request)),
-        ["up"] => done(Request::Connect { on: true }),
-        ["down"] => done(Request::Connect { on: false }),
-        ["trusted"] | ["trusted", "list"] => list_trusted(),
-        ["trusted", "add", name, options @ ..] => done(trust(name, options)?),
-        ["trusted", "remove", name] => done(Request::Distrust {
-            name: (*name).into(),
-        }),
-        ["trusted", "on"] => done(Request::PauseOnTrusted { on: true }),
-        ["trusted", "off"] => done(Request::PauseOnTrusted { on: false }),
-        ["trusted", "home", "pause"] => done(Request::AtHome { exit_only: false }),
-        ["trusted", "home", "exit"] => done(Request::AtHome { exit_only: true }),
-        ["backup" | "restore", ..] => backup::run(arguments, document, prepare),
         ["service"] => ztnet_windows::run(service::SERVICE),
         ["install"] => install(),
         ["stop"] => ztnet_windows::stop(&service::SERVICE),
         ["uninstall"] => uninstall(false),
         ["uninstall", "--purge"] => uninstall(true),
-        _ => Err(format!("unknown command: {}\n\n{USAGE}", words.join(" "))),
+        _ => commands::run(arguments, ask)
+            .unwrap_or_else(|| Err(format!("unknown command: {}\n\n{USAGE}", words.join(" ")))),
     }
-}
-
-fn trust(name: &str, options: &[&str]) -> Result<Request, String> {
-    let (any, check) = match options {
-        [] => (false, None),
-        ["--any-ssid"] => (true, None),
-        ["--check", check] => (false, Some(*check)),
-        ["--any-ssid", "--check", check] | ["--check", check, "--any-ssid"] => (true, Some(*check)),
-        _ => return Err(format!("unknown option: {}", options.join(" "))),
-    };
-    Ok(Request::Trust {
-        name: name.into(),
-        any,
-        check: check.map(String::from),
-    })
 }
 
 fn call(pipe: &str, request: &impl Serialize) -> Result<Value, String> {
@@ -101,60 +72,8 @@ fn call(pipe: &str, request: &impl Serialize) -> Result<Value, String> {
     control::call(stream, request)
 }
 
-fn ask(request: &Request) -> Result<Value, String> {
-    call(NETWORK_PIPE, request)
-}
-
-fn list_trusted() -> Result<(), String> {
-    let state = ask(&Request::State)?;
-    let trusted = &state["trusted"];
-    let text = |value: &Value| value.as_str().unwrap_or_default().to_string();
-    let either = |flag: &str, yes, no| if trusted[flag] == true { yes } else { no };
-    say(&format!(
-        "Pause On Trusted Networks: {}",
-        either("enabled", "on", "off")
-    ));
-    say(&format!(
-        "At home: {}",
-        either("exit_only", "exit node off", "paused")
-    ));
-    for (name, label) in [("paused", "Paused on"), ("anyway", "Connect Anyway on")] {
-        if !text(&trusted[name]).is_empty() {
-            say(&format!("{label}: {}", text(&trusted[name])));
-        }
-    }
-    for network in trusted["networks"].as_array().into_iter().flatten() {
-        let ssid = match text(&network["ssid"]) {
-            name if name.is_empty() => "(any)".into(),
-            name => name,
-        };
-        say(&format!(
-            "{}\tWi-Fi {ssid}\trouter check {} {}",
-            text(&network["name"]),
-            text(&network["check"]),
-            text(&network["pin"])
-        ));
-    }
-    Ok(())
-}
-
-fn document() -> Result<String, String> {
-    match ask(&Request::Backup)? {
-        Value::String(text) => Ok(text),
-        _ => Err("ZTNET's service answered no backup".into()),
-    }
-}
-
-type Restore = Box<dyn FnOnce() -> Result<Option<u64>, String>>;
-
-fn prepare(backup: &str) -> Result<(Preview, Restore), String> {
-    let backup = backup.to_string();
-    let preview = ask(&Request::Preview {
-        backup: backup.clone(),
-    })?;
-    let preview = serde_json::from_value(preview).map_err(|error| error.to_string())?;
-    let restore = || ask(&Request::Restore { backup }).map(|answer| answer["pending"].as_u64());
-    Ok((preview, Box::new(restore)))
+fn ask(request: Request) -> Result<Value, String> {
+    call(NETWORK_PIPE, &request)
 }
 
 fn install() -> Result<(), String> {
@@ -187,13 +106,15 @@ pub fn lock_file() -> PathBuf {
     state_directory().join("trusted.lock")
 }
 
-pub fn tailscaled(patience: Duration) -> io::Result<Stream> {
-    connect(TAILSCALED, patience).map_err(|error| match error.kind() {
+/// The connection, and the header line that signs a request in: none here.
+pub fn tailscaled(patience: Duration) -> io::Result<(Stream, &'static str)> {
+    let stream = connect(TAILSCALED, patience).map_err(|error| match error.kind() {
         io::ErrorKind::NotFound => {
             io::Error::other("the Tailscale app is not installed or not running")
         }
         _ => error,
-    })
+    })?;
+    Ok((stream, ""))
 }
 
 /// A new file only, with the permissions of its folder.

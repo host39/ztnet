@@ -16,6 +16,7 @@ import {
 } from "@app/model";
 import { Button, Card, Fact, Notice, PageHead, Pill, Row, Switch } from "@app/parts";
 import type { Network } from "@app/state";
+import { hasFirewall } from "@app/system";
 import { useEffect, useState } from "react";
 
 const greeting = (hour: number) =>
@@ -32,7 +33,7 @@ export function Home() {
         <div>
           <Status />
           {state.network && linkOf(state) !== "none" && <Traffic network={state.network} />}
-          <FirewallSummary />
+          {hasFirewall && <FirewallSummary />}
         </div>
         <div>
           {state.network && linkOf(state) !== "none" && (
@@ -84,8 +85,8 @@ function Status() {
           <div className="grow">
             <h2>Not On A Network</h2>
             <p className="note">
-              Join with the server address and token from your administrator. The firewall also
-              works without a network.
+              Join with the server address and token from your administrator.
+              {hasFirewall && " The firewall also works without a network."}
             </p>
           </div>
           <Button kind="primary" onClick={() => show("join")} disabled={!network}>

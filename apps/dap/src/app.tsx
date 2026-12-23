@@ -8,18 +8,19 @@ import { Button, IconButton, Pill, Row } from "@app/parts";
 import { Help, Search } from "@app/search";
 import { Join, Leave, Settings } from "@app/settings";
 import { type App, firewall, type NetworkRequest, network, type State } from "@app/state";
-import { systemName } from "@app/system";
+import { hasFirewall, held, onMac, systemName } from "@app/system";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
-const pages: [Exclude<Page, "settings">, string, IconName, string][] = [
+const everyPage: [Exclude<Page, "settings">, string, IconName, string][] = [
   ["home", "Home", "home", "h"],
   ["exits", "Exit Nodes", "globe", "e"],
   ["trusted", "Trusted Networks", "wifi", "t"],
   ["firewall", "Firewall", "shield", "f"],
   ["activity", "Activity", "pulse", "a"],
 ];
+const pages = everyPage.filter(([page]) => hasFirewall || page !== "firewall");
 
 export function AppView() {
   const [state, setState] = useState<State | null>(null);
@@ -37,7 +38,7 @@ export function AppView() {
       listen<Page>("go", (event) => setPage(event.payload)),
     ];
     invoke<State | null>("state").then((first) => first && setState(first));
-    invoke<App[]>("apps").then(setApps, (error) => say(String(error)));
+    if (hasFirewall) invoke<App[]>("apps").then(setApps, (error) => say(String(error)));
     return () => {
       for (const stop of stops) stop.then((off) => off());
     };
@@ -166,7 +167,7 @@ function Shortcuts({ popup }: { popup: Popup }) {
       show(null);
       go("settings");
     };
-    const withCtrl = (key: string, shift: boolean) => {
+    const withHeld = (key: string, shift: boolean) => {
       if (key === "k") return () => show("search");
       if (key === ",") return settings;
       return key === "c" && shift ? toggle : null;
@@ -182,8 +183,8 @@ function Shortcuts({ popup }: { popup: Popup }) {
       const key = event.key.toLowerCase();
       const typing = event.target instanceof Element && event.target.closest("input, select");
       let action: (() => void) | null = null;
-      if (event.ctrlKey) action = withCtrl(key, event.shiftKey);
-      else if (!(typing || popup || event.altKey || event.metaKey)) {
+      if (onMac ? event.metaKey : event.ctrlKey) action = withHeld(key, event.shiftKey);
+      else if (!(typing || popup || event.altKey || event.metaKey || event.ctrlKey)) {
         action = plain(key, event.timeStamp);
       }
       if (!action) return;
@@ -221,7 +222,7 @@ function Sidebar() {
       <button type="button" className="search-button" onClick={() => show("search")}>
         <Icon name="search" size={15} />
         <span className="grow">Search</span>
-        <kbd>Ctrl K</kbd>
+        <kbd>{held} K</kbd>
       </button>
       {pages.map(([key, title, icon]) => (
         <button

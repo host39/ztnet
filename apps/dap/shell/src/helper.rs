@@ -1,4 +1,5 @@
-//! ZTNET's service, over two local sockets or pipes: one JSON request per line, one JSON answer.
+//! ZTNET's service, over two local sockets or pipes, on macOS a program of the app: one JSON
+//! request per line, one JSON answer.
 
 use std::io::{BufRead, BufReader, ErrorKind, Read, Write};
 use std::time::Duration;
@@ -14,6 +15,7 @@ pub fn network(request: &Value) -> Result<Value, String> {
     call(platform::network(PATIENCE), request)
 }
 
+#[cfg(not(target_os = "macos"))]
 pub fn firewall(request: &Value) -> Result<Value, String> {
     call(platform::firewall(PATIENCE), request)
 }

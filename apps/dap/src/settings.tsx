@@ -3,7 +3,7 @@ import { Mark } from "@app/icons";
 import { HOSTED, hostName, linkOf, networkName, serverName, serverUrl } from "@app/model";
 import { Button, Card, Dialog, Field, Notice, PageHead, Row, Segments, Switch } from "@app/parts";
 import type { Preview } from "@app/state";
-import { systemName } from "@app/system";
+import { hasFirewall, onMac, systemName, trayName } from "@app/system";
 import { ACCENTS, type Look, readLook, saveLook } from "@app/theme";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
@@ -41,7 +41,10 @@ export function Settings() {
     if (backup === null) return;
     try {
       const saved = await invoke<boolean>("save_backup", { backup });
-      if (saved) say("Saved. The file holds no keys, but it names your apps, sites and networks.");
+      if (saved) {
+        const named = hasFirewall ? "apps, sites and networks" : "networks";
+        say(`Saved. The file holds no keys, but it names your ${named}.`);
+      }
     } catch (error) {
       say(String(error));
     }
@@ -62,7 +65,14 @@ export function Settings() {
       <div className="columns even">
         <div>
           <Card title="Connection">
-            <Row title="Start On Login" note="Open ZTNET in the system tray when you sign in">
+            <Row
+              title="Start On Login"
+              note={
+                onMac
+                  ? "Open ZTNET in the menu bar when you sign in. It pauses on trusted networks only while it is open."
+                  : "Open ZTNET in the system tray when you sign in"
+              }
+            >
               <Switch
                 label="Start On Login"
                 on={options?.start_on_login ?? false}
@@ -70,9 +80,9 @@ export function Settings() {
                 onChange={(on) => options && change({ ...options, start_on_login: on })}
               />
             </Row>
-            <Row title="Show In System Tray" note="Quick connect and status">
+            <Row title={`Show In ${trayName}`} note="Quick connect and status">
               <Switch
-                label="Show In System Tray"
+                label={`Show In ${trayName}`}
                 on={options?.tray ?? true}
                 disabled={!options}
                 onChange={(on) => options && change({ ...options, tray: on })}
@@ -109,7 +119,7 @@ export function Settings() {
           <Card title="Backup">
             <Row
               title="Back Up"
-              note="Save app rules, trusted networks and network settings to a file"
+              note={`Save ${hasFirewall ? "app rules, " : ""}trusted networks and network settings to a file`}
             >
               <Button onClick={backUp}>Back Up</Button>
             </Row>
@@ -221,8 +231,9 @@ export function Leave({ name, onClose }: { name: string; onClose: () => void }) 
     <Dialog title={`Leave ${name}`} onClose={onClose}>
       <div className="dialog-body">
         <p>
-          This device signs out and reaches the network no more. App rules and trusted networks
-          stay. You need a new token to join again.
+          This device signs out and reaches the network no more.{" "}
+          {hasFirewall ? "App rules and trusted networks stay." : "Trusted networks stay."} You need
+          a new token to join again.
         </p>
       </div>
       <footer>

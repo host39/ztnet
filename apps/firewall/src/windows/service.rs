@@ -1,11 +1,10 @@
 //! What Windows runs: enforces the rules, learns the addresses of listed sites, pauses on trusted
 //! networks, and answers the pipes of the command line and the desktop app.
 
-use std::fs::{self, File};
 use std::io;
 use std::net::ToSocketAddrs;
 use std::path::Path;
-use std::sync::mpsc::{Receiver, RecvTimeoutError, channel};
+use std::sync::mpsc::{Receiver, channel};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
@@ -16,13 +15,13 @@ use ztnet_windows::{
 };
 
 use crate::control::{self, Request, Response};
-use crate::desktop;
-use crate::device::Device;
+use crate::log::log_to;
 use crate::rules::{AppRule, Mode};
 use crate::state::{self, Answer, Options, State, lock};
 use crate::windows::filters::Filters;
 use crate::windows::member::Member;
 use crate::windows::{programs, state_directory};
+use crate::{desktop, network};
 
 pub const SERVICE: Service = Service {
     name: "ZTNET",
@@ -39,36 +38,19 @@ pub type Shared = state::Shared<Filters>;
 const LEARNED: u32 = 60 * 60;
 /// How often the listed sites are looked up.
 const LOOK_UP: Duration = Duration::from_secs(300);
-/// A change of networks comes as several events.
-const SETTLED: Duration = Duration::from_secs(2);
-/// When a check of the trusted network failed, such as before anyone signed in.
-const RETRY: Duration = Duration::from_mins(1);
 /// How long a client may take to send its request.
 const REQUEST: Duration = Duration::from_secs(10);
 const LOG: &str = "service.log";
-const MAX_LOG: u64 = 1 << 20;
 
 fn main(ready: &dyn Fn(), stopped: &Receiver<()>) -> Result<(), String> {
     let directory = state_directory();
     private_directory(&directory).map_err(|error| error.to_string())?;
-    let log = open_log(&directory.join(LOG)).map_err(|error| error.to_string())?;
-    tracing_subscriber::fmt()
-        .with_writer(Mutex::new(log))
-        .with_ansi(false)
-        .with_max_level(tracing::Level::INFO)
-        .init();
+    log_to(&directory.join(LOG)).map_err(|error| error.to_string())?;
     let result = start(&directory, ready, stopped);
     if let Err(error) = &result {
         tracing::error!(%error, "service.failed");
     }
     result
-}
-
-fn open_log(path: &Path) -> io::Result<File> {
-    if fs::metadata(path).is_ok_and(|log| log.len() > MAX_LOG) {
-        fs::rename(path, path.with_extension("old.log"))?;
-    }
-    File::options().create(true).append(true).open(path)
 }
 
 fn start(directory: &Path, ready: &dyn Fn(), stopped: &Receiver<()>) -> Result<(), String> {
@@ -213,23 +195,7 @@ fn follow_networks(shared: &Shared, changes: &Receiver<()>) {
         connection: None,
         local: true,
     };
-    let mut failed = false;
-    loop {
-        let change = if failed {
-            changes.recv_timeout(RETRY)
-        } else {
-            changes.recv().map_err(|_| RecvTimeoutError::Disconnected)
-        };
-        if change == Err(RecvTimeoutError::Disconnected) {
-            return;
-        }
-        while changes.recv_timeout(SETTLED).is_ok() {}
-        let checked = service.check();
-        if let Err(error) = &checked {
-            tracing::warn!(%error, "trusted.check_failed");
-        }
-        failed = checked.is_err();
-    }
+    network::follow(&service, changes);
 }
 
 fn serve(

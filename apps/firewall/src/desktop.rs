@@ -3,12 +3,16 @@
 //! the command line decide the same way.
 
 use std::fs;
+#[cfg(unix)]
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::backup::{self, Home, Plan, TrustedFiles};
+#[cfg(unix)]
+use crate::control::{self, MAX_REQUEST, Response};
 use crate::device::Device;
 use crate::tailscaled::{self, local_api};
 
@@ -127,6 +131,34 @@ pub fn handle(request: Request, device: &impl Device) -> Result<Value, String> {
             device.check()?;
             Ok(json!({ "pending": pending }))
         }
+    }
+}
+
+/// Answers the desktop app on standard input and output: one JSON request per line, one JSON
+/// response per line.
+#[cfg(unix)]
+pub fn serve(device: &impl Device) -> Result<(), String> {
+    let mut input = BufReader::new(io::stdin().lock());
+    let mut output = io::stdout().lock();
+    loop {
+        let mut line = String::new();
+        let read = (&mut input)
+            .take(MAX_REQUEST)
+            .read_line(&mut line)
+            .map_err(|error| error.to_string())?;
+        if read == 0 {
+            return Ok(());
+        }
+        let result = serde_json::from_str(&line)
+            .map_err(|error| format!("unreadable request: {error}"))
+            .and_then(|request| handle(request, device));
+        let response = match result {
+            Ok(value) => Response::success(value),
+            Err(error) => Response::failure(error),
+        };
+        control::write_response(&mut output, &response)
+            .and_then(|()| output.flush())
+            .map_err(|error| error.to_string())?;
     }
 }
 

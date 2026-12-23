@@ -1,0 +1,6 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "bundle": {
+    "icon": ["../../dmg/icon.icns", "../../../docs/brand/icons/icon-512.png"]
+  }
+}

@@ -40,6 +40,10 @@ The list, the state and the latest 100 connection changes (time, what happened, 
 
 The same commands without `sudo`, run by ZTNET's service at each change of addresses ([windows.md](windows.md)).
 
+## macOS
+
+The same commands without `sudo` and without a Wi-Fi name. The ZTNET app checks at each change of addresses while it is open ([macos.md](macos.md#trusted-networks)).
+
 ## Android
 
 The app notices network changes through upstream's network callback while it runs. While paused it may be stopped, so Android wakes it when a network becomes available, and a check every 15 minutes catches a move to mobile data that was already connected. Neither exists while not paused. It reads the Wi-Fi name with the location permission (Allow All The Time, because checks run in the background) and location turned on; without it, the router check decides alone. Add Trusted Network asks for location, and Trusted Networks offers Allow All The Time.
