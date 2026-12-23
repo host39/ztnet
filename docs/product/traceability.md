@@ -17,8 +17,8 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 
 | Requirement | Covered by |
 | --- | --- |
-| Join with server address and administrator-issued token | #9: the Join screen on Android ([android.md](../android.md)), with an invite token or the browser; #12: the same on the Linux desktop ([desktop.md](../desktop.md)); #11 (iOS, human-blocked) |
-| Pending approval, own IP, online status, connect/disconnect | #9 on Android ([android.md](../android.md)); #12 on the Linux desktop ([desktop.md](../desktop.md)); #11; design in #17 |
+| Join with server address and administrator-issued token | #9: the Join screen on Android ([android.md](../android.md)), with an invite token or the browser; #12: the same on the Linux desktop ([desktop.md](../desktop.md)) |
+| Pending approval, own IP, online status, connect/disconnect | #9 on Android ([android.md](../android.md)); #12 on the Linux desktop ([desktop.md](../desktop.md)); design in #17 |
 | Ordinary users never see the rest of the topology or other devices | #9, #12 acceptance criteria; #8 for the admin side |
 | Hosted Tailscale and Headscale both supported | ADR-001 (Headscale from 0.29 stable); verified per client in #9 and #12 |
 | Administrator issues invites, approves devices, controls access and exit permissions | #8 (Headscale web UI evaluation), hosted Tailscale console; no ZTNET admin UI (ADR-001) |

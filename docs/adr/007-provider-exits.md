@@ -10,7 +10,7 @@ The requirements ask for an optional exit provider for internet traffic that kee
 
 ### Findings
 
-**One VPN at a time on phones.** Android (and iOS) give the system VPN slot to one app. A member cannot run the Mullvad or Proton app beside ZTNET, so a provider has to be reached through the tailnet itself: as an exit node the ZTNET client already knows how to use.
+**One VPN at a time on phones.** Android gives the system VPN slot to one app. A member cannot run the Mullvad or Proton app beside ZTNET, so a provider has to be reached through the tailnet itself: as an exit node the ZTNET client already knows how to use.
 
 **The client already speaks "virtual exits".** `tailscale.com` v1.106.7 has WireGuard-only peers (`tailcfg.Node.IsWireGuardOnly`, with `ExitNodeDNSResolvers`): a plain WireGuard server that the control server lists as a peer, which the client uses as an exit node without it running tailnet software. This is exactly the requirement's virtual exit. It only works when the control server lists such peers and the provider knows each device's key.
 

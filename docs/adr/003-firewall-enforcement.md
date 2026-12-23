@@ -81,7 +81,6 @@ Both platforms record blocked attempts on the device only: time, app, destinatio
 | --- | --- |
 | Windows | Parked (#34). Windows Filtering Platform is the likely mechanism if it comes later |
 | macOS | Parked (#35), probably never: the content filter needs a paid Apple Developer account |
-| iOS | No firewall (#17) |
 | OpenWrt | No ZTNET firewall. #15 uses fw4 through `uci` only for its own interface and zone |
 
 ## Verified Against
