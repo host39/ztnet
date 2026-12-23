@@ -259,12 +259,13 @@ disable_check_updates: true
   Wait-For 'it pauses again' { (& $state) -eq 'Stopped' }
   # The service notices by itself that the network is another one: another router answers.
   Stop-Process -Id $page.Id -Force
-  New-NetIPAddress -InterfaceAlias 'Loopback Pseudo-Interface 1' -IPAddress 192.0.2.10 -PrefixLength 32 | Out-Null
+  New-NetIPAddress -InterfaceAlias 'Loopback Pseudo-Interface 1' -IPAddress 192.0.2.10 `
+    -PrefixLength 32 -PolicyStore ActiveStore | Out-Null
   Wait-For 'it resumes by itself on another network' { (& $state) -eq 'Running' }
   $page = Start-Process openssl $serve -PassThru -WindowStyle Hidden
   $started += $page
   Start-Sleep 2
-  Remove-NetIPAddress -IPAddress 192.0.2.10 -Confirm:$false
+  Remove-NetIPAddress -IPAddress 192.0.2.10 -PolicyStore ActiveStore -Confirm:$false
   Wait-For 'it pauses by itself back at home' { (& $state) -eq 'Stopped' }
   Ztnet trusted remove Home | Out-Null
   Wait-For 'it resumes when the network is no longer trusted' { (& $state) -eq 'Running' }

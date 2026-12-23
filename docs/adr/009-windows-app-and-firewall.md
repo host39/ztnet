@@ -44,7 +44,7 @@ The service listens on two named pipes under a prefix that only administrators a
 
 ### The Network
 
-The network itself is the official Tailscale app, installed by the member and never bundled. The service asks its local API as the member, since on Windows a network belongs to the person who joined it, and keeps it running with no window open. The firewall works without it. Trusted networks follow [ADR-008](008-pause-on-trusted-networks.md) with the same shared test vectors.
+The network itself is the official Tailscale app, installed by the member and never bundled. The service asks its local API as the member, since on Windows a network belongs to the person who joined it, and keeps it running with no window open. Disconnecting takes that person too: to pause by itself the service acts for whoever is signed in to Windows. The firewall works without it. Trusted networks follow [ADR-008](008-pause-on-trusted-networks.md) with the same shared test vectors.
 
 ### The Package
 
