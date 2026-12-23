@@ -258,7 +258,7 @@ PYTHON
 python3 -I "$work/site-app.py" "$work/site-app.log" &
 pids+=($!)
 until_true "the stand-in runs" nc -z 127.0.0.1 41112
-sudo mkdir /Library/Tailscale
+sudo mkdir -p /Library/Tailscale
 sudo ln -s 41112 /Library/Tailscale/ipnport
 sudo sh -c 'umask 077 && printf s3cret > /Library/Tailscale/sameuserproof-41112'
 sudo chown "root:admin" /Library/Tailscale/sameuserproof-41112
