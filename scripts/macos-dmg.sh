@@ -5,8 +5,7 @@
 #
 #   scripts/macos-dmg.sh [universal]
 #
-# For Apple silicon, or with `universal` for Intel too. CI adds Intel only while the
-# repository variable INTEL_MACS is `true`.
+# For Apple silicon, or with `universal` for Intel too, as in CI.
 set -euo pipefail
 
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
@@ -32,6 +31,6 @@ lipo -create -output target/macos/ztnet "${programs[@]}"
 # Tauri signs the app around it, but not a program it only copies.
 codesign --force --sign - target/macos/ztnet
 
-cd apps/dap
+cd apps/dca
 pnpm install --frozen-lockfile
 pnpm tauri build --target "$bundle" --config ../dmg/tauri.conf.json

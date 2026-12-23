@@ -22,7 +22,7 @@ ZTNET is a simple private network for a homelab, built as a thin layer over the 
 | --- | --- |
 | `apps/apk/` | The official Tailscale Android app, plus our custom changes. A vendored copy, synced by the script below. |
 | `apps/linux/` | The `ztnet` Linux package: one setup step for the network and, optionally, the Headquarter agent ([docs/linux.md](docs/linux.md)), the firewall helper's service and the desktop app's socket. |
-| `apps/dap/` | `ztnet-desktop`, the window and system tray menu for the desktop ([docs/desktop.md](docs/desktop.md)). |
+| `apps/dca/` | `ztnet-desktop`, the window and system tray menu for the desktop ([docs/desktop.md](docs/desktop.md)). |
 | `apps/exe/` | The Windows installer: that window with the per-app firewall as a Windows service ([docs/windows.md](docs/windows.md)). |
 | `apps/dmg/` | The macOS disk image: that window with the `ztnet` command, without a firewall ([docs/macos.md](docs/macos.md)). |
 | `packages/windows/` | The calls into Windows that the service and the window need. |
@@ -126,4 +126,4 @@ Only new files: `apps/apk/libtailscale/backup/` and `apps/apk/libtailscale/ztnet
 
 [PolyForm Noncommercial License 1.0.0](./LICENSE). Noncommercial use, changes, and redistribution are allowed as long as the license terms and the `Required Notice` line travel with the code. Commercial use needs a separate license from the copyright holder.
 
-This covers ZTNET's own code, including the files under `apps/apk/` whose header says so. The Tailscale Android app in `apps/apk/`, with our small changes to its files, stays under Tailscale's [BSD 3-Clause license](apps/apk/LICENSE), and the fonts stay under the [SIL Open Font License](apps/dap/src/assets/fonts-OFL.txt).
+This covers ZTNET's own code, including the files under `apps/apk/` whose header says so. The Tailscale Android app in `apps/apk/`, with our small changes to its files, stays under Tailscale's [BSD 3-Clause license](apps/apk/LICENSE), and the fonts stay under the [SIL Open Font License](apps/dca/src/assets/fonts-OFL.txt).

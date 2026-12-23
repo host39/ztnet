@@ -48,7 +48,7 @@ The network itself is the official Tailscale app, installed by the member and ne
 
 ### The Package
 
-One installer per computer (NSIS, `apps/exe/`), with the window from `apps/dap/` and the service. It is unsigned, so Windows SmartScreen warns before it runs.
+One installer per computer (NSIS, `apps/exe/`), with the window from `apps/dca/` and the service. It is unsigned, so Windows SmartScreen warns before it runs.
 
 ## Alternatives
 

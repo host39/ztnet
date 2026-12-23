@@ -24,7 +24,7 @@ macOS tells the Wi-Fi name only to apps that may know the location. ZTNET does n
 
 ### The Package
 
-One disk image (`apps/dmg/`) for Apple silicon. The build can add Intel, which the owner left off on 2026-12-23 until shortly before the release, to save CI time (`INTEL_MACS`, [macos.md](../macos.md#working-on-it)). The signature is ad hoc: it names nobody and needs no account, but Apple silicon runs no program without one. macOS therefore refuses a downloaded copy until the member allows it.
+One disk image (`apps/dmg/`) for Apple silicon and Intel. On 2026-12-23 the owner switched its CI off until shortly before the release, to save time (`ENABLE_DMG`, [macos.md](../macos.md#working-on-it)). The signature is ad hoc: it names nobody and needs no account, but Apple silicon runs no program without one. macOS therefore refuses a downloaded copy until the member allows it.
 
 ## Alternatives
 

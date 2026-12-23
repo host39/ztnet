@@ -1,5 +1,5 @@
 # Dependency policy for `cargo deny` (`make audit`, the Security workflow), for the Cargo
-# workspaces at the root and in apps/dap/shell. apps/apk/ is upstream's Go and Gradle code.
+# workspaces at the root and in apps/dca/shell. apps/apk/ is upstream's Go and Gradle code.
 
 [graph]
 # ZTNET's Rust runs on Linux, Windows and macOS.
