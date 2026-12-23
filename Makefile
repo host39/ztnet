@@ -10,7 +10,7 @@ help:
 	@echo "Targets:"
 	@echo "  test   Cargo workspace tests (apps/), the upstream sync and the trusted network decisions"
 	@echo "  audit  Dependency advisories, licenses, and sources (needs cargo-deny and the network)"
-	@echo "  desktop  Checks of the Linux desktop app (needs pnpm and WebKitGTK, docs/desktop.md)"
+	@echo "  desktop  Checks of the desktop app (needs pnpm and WebKitGTK, docs/desktop.md)"
 	@echo "  check  Format, lint, and test everything outside apps/apk/"
 
 test:

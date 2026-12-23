@@ -1,6 +1,6 @@
-# The Linux Desktop App
+# The Desktop App
 
-The member's window and system tray menu on Linux (#12), after the design in [#17](https://github.com/host39/ztnet/issues/17). It is a small Tauri app around a web page, in a package of its own, `ztnet-desktop`, which depends on the `ztnet` package ([linux.md](linux.md)). A server or Raspberry Pi installs only `ztnet`. macOS and Windows are parked (#34, #35).
+The member's window and system tray menu on Linux (#12) and Windows (#34), after the design in [#17](https://github.com/host39/ztnet/issues/17). It is a small Tauri app around a web page. On Linux it comes in a package of its own, `ztnet-desktop`, which depends on the `ztnet` package ([linux.md](linux.md)). A server or Raspberry Pi installs only `ztnet`. This page describes Linux; [windows.md](windows.md) has the installer and what differs on Windows.
 
 ## What Each Page Does
 

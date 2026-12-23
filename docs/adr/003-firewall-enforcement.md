@@ -12,7 +12,7 @@ The owner settled the open questions on 2026-12-19:
 
 - **Per app only.** Each app has one of three modes: Allow Everything, Block Everything, or Only These Sites. There is no device-wide mode.
 - **Fail closed.** If the firewall helper stops or crashes, blocking stays on.
-- **Linux and Android only.** Windows (#34) is parked and may come later. macOS (#35) is parked and probably never comes, because the content filter needs a paid Apple Developer account.
+- **Linux and Android first.** Windows (#34) followed in [ADR-009](009-windows-app-and-firewall.md). macOS gets no firewall (#35), because the content filter needs a paid Apple Developer account.
 - **No router firewall.** The OpenWrt component (#15) stays simple and uses fw4, the router's built-in firewall, only where its own interface needs it. ZTNET adds no per-device rules on the router.
 - **nftables directly on Linux.** UFW is often missing and Fedora ships firewalld, so ZTNET writes its own nftables rules and never configures either.
 
@@ -79,8 +79,8 @@ Both platforms record blocked attempts on the device only: time, app, destinatio
 
 | Platform | Decision |
 | --- | --- |
-| Windows | Parked (#34). Windows Filtering Platform is the likely mechanism if it comes later |
-| macOS | Parked (#35), probably never: the content filter needs a paid Apple Developer account |
+| Windows | [ADR-009](009-windows-app-and-firewall.md): the Windows Filtering Platform (#34) |
+| macOS | No firewall (#35): the content filter needs a paid Apple Developer account |
 | OpenWrt | No ZTNET firewall. #15 uses fw4 through `uci` only for its own interface and zone |
 
 ## Verified Against

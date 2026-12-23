@@ -39,8 +39,8 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 | Firewall-only, network-only and combined modes | #10 (screens), [ADR-003](../adr/003-firewall-enforcement.md) (#31), #32 (Linux), #33 (Android) |
 | Per-app Wi-Fi/mobile blocks, IP/domain allowlists, visible attempts, per-app exit bypass (Android first) | #10 (screens, [android.md](../android.md)), #33 (Android enforcement, [firewall-android.md](../firewall-android.md)), #32 (Linux, without Wi-Fi/mobile) |
 | Explicit firewall bypass toggle | Dropped: Allow Everything, Skip Exit Node and Network Only cover it (#10) |
-| Firewall on desktop | #10, #12 ([desktop.md](../desktop.md)) and #32 on Linux. Windows (#34) parked for later, macOS (#35) parked, probably never (ADR-003) |
-| Firewall enforced by ZTNET with no manual UFW, nftables, iptables, pf or Windows Firewall setup; no lockout; rules kept across reboot | ADR-003 (#31), then #32 and #33 |
+| Firewall on desktop | #10, #12 ([desktop.md](../desktop.md)) and #32 on Linux, #34 on Windows ([windows.md](../windows.md), ADR-009). None on macOS (#35, ADR-003) |
+| Firewall enforced by ZTNET with no manual UFW, nftables, iptables, pf or Windows Firewall setup; no lockout; rules kept across reboot | ADR-003 (#31), then #32, #33 and #34 |
 | Firewall on the router | Out of scope (ADR-003): no per-device router firewall; #15 uses fw4 only for its own interface |
 | Mullvad and ProtonVPN as virtual exits that keep tailnet routes | ADR-007: ProtonVPN through a lab exit node (an enrolled device, not a virtual exit), recipe in [exit-proton.md](../exit-proton.md) (#47), checked by `scripts/test-exit-proton.sh`; Mullvad out of scope for now; virtual exits on Headscale wait for juanfont/headscale#1545 |
 | Fastest server or country selection | ADR-007: proton-pack picks the fastest server and can rotate it; one exit node per country ([exit-proton.md](../exit-proton.md)) |

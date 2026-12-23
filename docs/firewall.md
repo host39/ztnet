@@ -1,6 +1,6 @@
 # The Firewall on Linux
 
-The `ztnet` package (#27) carries the firewall helper, `ztnet-firewalld` (#32). It enforces per-app rules with one nftables table and never asks a person to touch UFW, firewalld, nftables or iptables. The design and its reasons are [ADR-003](adr/003-firewall-enforcement.md). The desktop app ([desktop.md](desktop.md)) has the screens and uses the local API below.
+The `ztnet` package (#27) carries the firewall helper, `ztnet-firewalld` (#32). It enforces per-app rules with one nftables table and never asks a person to touch UFW, firewalld, nftables or iptables. The design and its reasons are [ADR-003](adr/003-firewall-enforcement.md). The desktop app ([desktop.md](desktop.md)) has the screens and uses the local API below. Windows has the same rules and commands with another mechanism ([windows.md](windows.md)).
 
 ## Rules
 
