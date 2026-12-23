@@ -463,7 +463,8 @@ unsafe impl Send for Drops {}
 impl Drops {
     /// Sends the number of the filter that blocked and the address on the other side.
     pub fn watch(sender: Sender<(u64, IpAddr)>) -> io::Result<Self> {
-        let engine = Engine::open(Lifetime::Session)?;
+        // Windows sets this option from no dynamic session.
+        let engine = Engine::open(Lifetime::Persistent)?;
         let on = FWP_VALUE0 {
             r#type: FWP_UINT32,
             Anonymous: FWP_VALUE0_0 { uint32: 1 },
