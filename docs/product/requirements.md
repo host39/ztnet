@@ -10,7 +10,7 @@ ZTNET provides a straightforward private network for a home lab. Clients should 
 
 ### Additional project details
 
-- Android, iOS, Linux desktop (with UI), macOS and Windows: enter server address and administrator-issued token; show pending approval when required, own IP, online status and connect/disconnect. Do not expose the entire network to ordinary users. Support hosted Tailscale and Headscale.
+- Android, Linux desktop (with UI), macOS and Windows: enter server address and administrator-issued token; show pending approval when required, own IP, online status and connect/disconnect. Do not expose the entire network to ordinary users. Support hosted Tailscale and Headscale.
 - Preserve private device-to-device reachability across networks, exit nodes, per-device/access controls, permission to use or advertise an exit, configurable DNS and local-LAN reachability (on by default). Leave Tailscale SSH and file sharing out of the minimal client scope.
 - Automatically suspend the client VPN on a configured trusted home network already covered by the router; if the VPN was enabled, restore it when leaving for mobile data or another network. Apply on mobile and suitable desktop clients, not routers. Keep VPN/DNS background handling reliable and battery-efficient; consider native implementation where needed.
 - Expose the Headscale admin surface to Copilot through a read-only MCP interface first; consider explicitly permissioned writes later.
