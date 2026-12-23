@@ -258,7 +258,8 @@ PYTHON
 python3 -I "$work/site-app.py" "$work/site-app.log" &
 pids+=($!)
 until_true "the stand-in runs" nc -z 127.0.0.1 41112
-sudo mkdir -p /Library/Tailscale
+# tailscaled made this folder for root alone; the app's is open to everyone.
+sudo chmod 755 /Library/Tailscale
 sudo ln -s 41112 /Library/Tailscale/ipnport
 sudo sh -c 'umask 077 && printf s3cret > /Library/Tailscale/sameuserproof-41112'
 sudo chown "root:admin" /Library/Tailscale/sameuserproof-41112
