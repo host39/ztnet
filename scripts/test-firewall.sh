@@ -125,6 +125,8 @@ done
 ip -n zt-dev link set dev0 up
 ip -n zt-net link set net0 up
 ip -n zt-dev route add default via 10.9.0.1
+# As a second VPN adds it: no gateway, and yet not the local network.
+ip -n zt-dev route add 203.0.113.0/24 dev dev0 scope link
 nsenter --net=/run/netns/zt-net python3 -I "$NET" serve &
 server=$!
 for _ in $(seq 50); do

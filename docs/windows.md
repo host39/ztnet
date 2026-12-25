@@ -44,6 +44,8 @@ From Remote Desktop, SSH or a scheduled task a change of rules is undone after 6
 
 `ztnet.exe` also runs as the Windows service `ZTNET`. The rules are its filters in the Windows Filtering Platform, which hold while the service is stopped, after a crash and from the start of Windows. Names of listed sites open only while the service runs.
 
+The local network that stays open is the subnets of the addresses on hardware network adapters, none wider than `/8` for IPv4 or `/48` for IPv6. Routes of a VPN or another virtual adapter do not count, and neither does an address on a Hyper-V switch, a network bridge, a team or a VLAN adapter.
+
 | What | Where |
 | --- | --- |
 | Rules, trusted networks, Activity, the service's log | `C:\ProgramData\ZTNET`, for administrators only |

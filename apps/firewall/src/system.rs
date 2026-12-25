@@ -7,7 +7,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use crate::rules::Network;
-use crate::state::Routes;
+use crate::state::{Routes, local_size};
 
 /// Runs `nft -f -` with the given commands as one transaction.
 pub fn nft(commands: &str) -> Result<(), String> {
@@ -98,15 +98,12 @@ fn login_defs_uid_min(text: &str) -> Option<u32> {
 /// exit node's default route) and the directly connected LAN subnets of the main table.
 pub fn routes() -> Routes {
     let mut routes = Routes::default();
+    let own = parse_addresses(&ip(&["-j", "address", "show"]));
     for family in ["-4", "-6"] {
-        routes.tailnet.extend(ip_routes(
-            &[family, "-j", "route", "show", "table", "52"],
-            false,
-        ));
-        routes.lan.extend(ip_routes(
-            &[family, "-j", "route", "show", "table", "main"],
-            true,
-        ));
+        let tailnet = ip(&[family, "-j", "route", "show", "table", "52"]);
+        routes.tailnet.extend(parse_routes(&tailnet, None));
+        let main = ip(&[family, "-j", "route", "show", "table", "main"]);
+        routes.lan.extend(parse_routes(&main, Some(&own)));
     }
     routes
         .tailnet
@@ -117,20 +114,50 @@ pub fn routes() -> Routes {
     routes
 }
 
-fn ip_routes(arguments: &[&str], connected: bool) -> Vec<Network> {
+fn ip(arguments: &[&str]) -> String {
     let Ok(output) = Command::new("ip")
         .args(arguments)
         .stderr(Stdio::null())
         .output()
     else {
-        return Vec::new();
+        return String::new();
     };
-    parse_routes(&String::from_utf8_lossy(&output.stdout), connected)
+    String::from_utf8_lossy(&output.stdout).into_owned()
 }
 
-/// Unicast destinations from `ip -j route`, without default routes. With `connected`, only routes
-/// without a gateway that do not leave through a Tailscale interface.
-pub fn parse_routes(json: &str, connected: bool) -> Vec<Network> {
+/// The subnet of every address in `ip -j address`, with its interface.
+pub fn parse_addresses(json: &str) -> Vec<(String, Network)> {
+    let Ok(serde_json::Value::Array(links)) = serde_json::from_str::<serde_json::Value>(json)
+    else {
+        return Vec::new();
+    };
+    let mut own = Vec::new();
+    for link in &links {
+        let Some(dev) = link.get("ifname").and_then(|name| name.as_str()) else {
+            continue;
+        };
+        let Some(addresses) = link.get("addr_info").and_then(|list| list.as_array()) else {
+            continue;
+        };
+        for entry in addresses {
+            let local = entry.get("local").and_then(|local| local.as_str());
+            let prefix = entry.get("prefixlen").and_then(serde_json::Value::as_u64);
+            if let (Some(local), Some(prefix)) = (local, prefix)
+                && let Some(network) = Network::parse(&format!("{local}/{prefix}"))
+            {
+                own.push((dev.to_owned(), network));
+            }
+        }
+    }
+    own
+}
+
+/// Unicast destinations from `ip -j route`, without default routes. With the computer's own
+/// addresses, only the networks it is attached to: routes without a gateway that match the subnet
+/// of an address on their interface, or that an IPv6 router announced (`ra`), up to a set size,
+/// not through a Tailscale interface. Routes that a VPN adds have no gateway either, and may
+/// cover most of the internet.
+pub fn parse_routes(json: &str, own: Option<&[(String, Network)]>) -> Vec<Network> {
     let Ok(serde_json::Value::Array(entries)) = serde_json::from_str::<serde_json::Value>(json)
     else {
         return Vec::new();
@@ -143,19 +170,33 @@ pub fn parse_routes(json: &str, connected: bool) -> Vec<Network> {
                 .and_then(|kind| kind.as_str())
                 .is_none_or(|kind| kind == "unicast")
         })
-        .filter(|entry| {
-            !connected
-                || (entry.get("gateway").is_none()
-                    && !entry
-                        .get("dev")
-                        .and_then(|dev| dev.as_str())
-                        .is_some_and(|dev| dev.starts_with("tailscale")))
+        .filter_map(|entry| {
+            let destination = entry.get("dst").and_then(|dst| dst.as_str())?;
+            if destination == "default" {
+                return None;
+            }
+            let network =
+                Network::parse(destination).filter(|network| !network.address.is_multicast())?;
+            match own {
+                Some(own) => attached(entry, network, own).then_some(network),
+                None => Some(network),
+            }
         })
-        .filter_map(|entry| entry.get("dst")?.as_str())
-        .filter(|destination| *destination != "default")
-        .filter_map(Network::parse)
-        .filter(|network| !network.address.is_multicast())
         .collect()
+}
+
+fn attached(entry: &serde_json::Value, network: Network, own: &[(String, Network)]) -> bool {
+    let text = |key: &str| entry.get(key).and_then(|value| value.as_str());
+    let Some(dev) = text("dev") else {
+        return false;
+    };
+    entry.get("gateway").is_none()
+        && !dev.starts_with("tailscale")
+        && local_size(&network)
+        && (text("protocol") == Some("ra")
+            || own
+                .iter()
+                .any(|(name, subnet)| name == dev && *subnet == network))
 }
 
 /// Whether a caller sits at the device: its own logind session is local, or, for processes of
@@ -222,20 +263,37 @@ mod tests {
     fn reads_routes() {
         let table52 = r#"[{"dst":"default","dev":"tailscale0"},{"dst":"100.100.100.100","dev":"tailscale0"},
             {"dst":"10.20.0.0/16","dev":"tailscale0"},{"type":"throw","dst":"127.0.0.0/8"}]"#;
-        let tailnet: Vec<String> = parse_routes(table52, false)
+        let tailnet: Vec<String> = parse_routes(table52, None)
             .iter()
             .map(ToString::to_string)
             .collect();
         assert_eq!(tailnet, ["100.100.100.100/32", "10.20.0.0/16"]);
         let main = r#"[{"dst":"default","gateway":"192.168.1.1","dev":"eth0"},
-            {"dst":"192.168.1.0/24","dev":"eth0","scope":"link"},{"dst":"100.64.0.0/10","dev":"tailscale0"},
-            {"dst":"10.0.0.0/8","gateway":"192.168.1.2","dev":"eth0"},{"dst":"ff00::/8","dev":"eth0"}]"#;
-        let lan: Vec<String> = parse_routes(main, true)
+            {"dst":"192.168.1.0/24","dev":"eth0","protocol":"kernel","scope":"link"},
+            {"dst":"192.168.2.0/24","dev":"wlan0","protocol":"dhcp","scope":"link"},
+            {"dst":"23.0.0.0/8","dev":"wlan0","protocol":"dhcp","scope":"link"},
+            {"dst":"2001:db8:1::/64","dev":"eth0","protocol":"ra"},
+            {"dst":"100.64.0.0/10","dev":"tailscale0","protocol":"kernel"},
+            {"dst":"10.0.0.0/8","gateway":"192.168.1.2","dev":"eth0"},
+            {"dst":"ff00::/8","dev":"eth0","protocol":"kernel"},
+            {"dst":"0.0.0.0/1","dev":"wg0","scope":"link"},{"dst":"128.0.0.0/1","dev":"wg0","scope":"link"},
+            {"dst":"8.0.0.0/7","dev":"wg0","scope":"link"},{"dst":"64.0.0.0/3","dev":"wg0","scope":"link"},
+            {"dst":"11.0.0.0/8","dev":"wg0","scope":"link"},{"dst":"2000::/3","dev":"wg0"},
+            {"dst":"128.0.0.0/1","dev":"eth1","protocol":"kernel","scope":"link"}]"#;
+        let addresses = r#"[
+            {"ifname":"eth0","addr_info":[{"local":"192.168.1.5","prefixlen":24}]},
+            {"ifname":"wlan0","addr_info":[{"local":"192.168.2.7","prefixlen":24}]},
+            {"ifname":"eth1","addr_info":[{"local":"200.1.1.1","prefixlen":1}]},
+            {"ifname":"tailscale0","addr_info":[{"local":"100.64.0.1","prefixlen":10}]},
+            {"ifname":"wg0","addr_info":[{"local":"10.2.0.2","prefixlen":32}]}]"#;
+        let own = parse_addresses(addresses);
+        let lan: Vec<String> = parse_routes(main, Some(&own))
             .iter()
             .map(ToString::to_string)
             .collect();
-        assert_eq!(lan, ["192.168.1.0/24"]);
-        assert!(parse_routes("not json", true).is_empty());
+        assert_eq!(lan, ["192.168.1.0/24", "192.168.2.0/24", "2001:db8:1::/64"]);
+        assert!(parse_routes("not json", Some(&own)).is_empty());
+        assert!(parse_addresses("not json").is_empty());
     }
 
     #[test]

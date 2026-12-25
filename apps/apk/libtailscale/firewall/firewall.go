@@ -513,6 +513,16 @@ func classify(p packet, routes Routes) Path {
 	return Internet
 }
 
+// LocalNetwork reports whether a prefix of the underlying interface is small
+// enough to be a local network. A wider mask, such as the /1 a hostile network
+// hands out, is a way to the internet.
+func LocalNetwork(prefix netip.Prefix) bool {
+	if prefix.Addr().Is4() {
+		return prefix.Bits() >= 8
+	}
+	return prefix.Bits() >= 48
+}
+
 func inAny(prefixes []netip.Prefix, addr netip.Addr) bool {
 	for _, p := range prefixes {
 		if p.Contains(addr) {

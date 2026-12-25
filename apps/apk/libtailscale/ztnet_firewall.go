@@ -267,7 +267,7 @@ func (b *backend) firewallRoutes(rcfg *router.Config, dcfg *dns.OSConfig) firewa
 func (b *backend) firewallLAN() []netip.Prefix {
 	var out []netip.Prefix
 	for _, prefix := range b.underlyingPrefixes() {
-		if prefix.Bits() > 0 {
+		if firewall.LocalNetwork(prefix) {
 			out = append(out, prefix.Masked())
 		}
 	}
