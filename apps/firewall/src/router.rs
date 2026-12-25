@@ -2,7 +2,7 @@
 //! purpose, because the pin of its key is the check; that the router holds the key is.
 
 use std::io;
-use std::net::{TcpStream, ToSocketAddrs};
+use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -13,14 +13,16 @@ use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, Server
 use rustls::crypto::{self, CryptoProvider, verify_tls12_signature, verify_tls13_signature};
 use rustls::pki_types::{CertificateDer, ServerName, UnixTime};
 use rustls::{ClientConfig, ClientConnection, DigitallySignedStruct, Error, SignatureScheme};
+use socket2::{Domain, Socket, Type};
 
 const PATIENCE: Duration = Duration::from_secs(5);
 const SEQUENCE: u8 = 0x30;
 const VERSION: u8 = 0xa0;
 
-/// `sha256//<base64>` of the public key at `host:port`, or empty when no TLS server answers.
-pub fn pin(check: &str) -> String {
-    answer(check)
+/// `sha256//<base64>` of the public key at `host:port`, or empty when no TLS server answers on the
+/// network of the interface with the index `interface`.
+pub fn pin(check: &str, interface: u32) -> String {
+    answer(check, interface)
         .inspect_err(|error| tracing::debug!(%error, "trusted.router.silent"))
         .ok()
         .and_then(|certificate| {
@@ -31,7 +33,7 @@ pub fn pin(check: &str) -> String {
         .unwrap_or_default()
 }
 
-fn answer(check: &str) -> io::Result<Vec<u8>> {
+fn answer(check: &str, interface: u32) -> io::Result<Vec<u8>> {
     let (host, _) = check.rsplit_once(':').ok_or(io::ErrorKind::InvalidInput)?;
     let host = host.trim_matches(['[', ']']).to_string();
     let name = ServerName::try_from(host).map_err(io::Error::other)?;
@@ -39,7 +41,9 @@ fn answer(check: &str) -> io::Result<Vec<u8>> {
         .to_socket_addrs()?
         .next()
         .ok_or(io::ErrorKind::NotFound)?;
-    let mut stream = TcpStream::connect_timeout(&address, PATIENCE)?;
+    let socket = bound(address, interface)?;
+    socket.connect_timeout(&address.into(), PATIENCE)?;
+    let mut stream = TcpStream::from(socket);
     stream.set_read_timeout(Some(PATIENCE))?;
     stream.set_write_timeout(Some(PATIENCE))?;
 
@@ -63,6 +67,29 @@ fn answer(check: &str) -> io::Result<Vec<u8>> {
         .lock()
         .map_err(|_| io::ErrorKind::Other)?;
     Ok(certificate.clone())
+}
+
+/// A socket that leaves through one interface, whatever the routes of a tunnel say.
+fn bound(address: SocketAddr, interface: u32) -> io::Result<Socket> {
+    let socket = Socket::new(Domain::for_address(address), Type::STREAM, None)?;
+    bind(&socket, interface, address.is_ipv4())?;
+    Ok(socket)
+}
+
+#[cfg(target_os = "macos")]
+fn bind(socket: &Socket, interface: u32, ipv4: bool) -> io::Result<()> {
+    // IP_BOUND_IF and IPV6_BOUND_IF.
+    let interface = std::num::NonZeroU32::new(interface).ok_or(io::ErrorKind::InvalidInput)?;
+    if ipv4 {
+        socket.bind_device_by_index_v4(Some(interface))
+    } else {
+        socket.bind_device_by_index_v6(Some(interface))
+    }
+}
+
+#[cfg(windows)]
+fn bind(socket: &Socket, interface: u32, ipv4: bool) -> io::Result<()> {
+    ztnet_windows::set_unicast_interface(socket, interface, ipv4)
 }
 
 /// Remembers the certificate and accepts it, if the server proves it has the key.
@@ -157,5 +184,27 @@ impl<'a> Field<'a> {
             content: data.get(header..end)?,
             rest: data.get(end..)?,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn binds_the_connection_to_the_interface() {
+        // The loopback interface, which has the first index on both systems.
+        for (address, ipv4) in [("127.0.0.1:443", true), ("[::1]:443", false)] {
+            let socket = bound(address.parse().unwrap(), 1).unwrap();
+            #[cfg(target_os = "macos")]
+            let interface = if ipv4 {
+                socket.device_index_v4().unwrap().map_or(0, u32::from)
+            } else {
+                socket.device_index_v6().unwrap().map_or(0, u32::from)
+            };
+            #[cfg(windows)]
+            let interface = ztnet_windows::unicast_interface(&socket, ipv4).unwrap();
+            assert_eq!(interface, 1, "{address}");
+        }
     }
 }

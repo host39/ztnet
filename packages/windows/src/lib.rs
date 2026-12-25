@@ -32,7 +32,9 @@ pub use crate::apps::{Icon, StartApp, start_apps};
 #[cfg(windows)]
 pub use crate::dns::{DnsAnswer, watch_dns};
 #[cfg(windows)]
-pub use crate::network::{Route, on_address_change, routes, wifi_name};
+pub use crate::network::{
+    Route, on_address_change, routes, set_unicast_interface, unicast_interface, wifi_name,
+};
 #[cfg(windows)]
 pub use crate::pipe::{Connection, Listener, Stream, connect};
 #[cfg(windows)]

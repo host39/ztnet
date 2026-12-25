@@ -250,13 +250,30 @@ use_exit_node() {
     "http://local-tailscaled.sock/localapi/v0/set-use-exit-node-enabled?enabled=$1" > /dev/null
 }
 
-# Prints the interface and gateway of the default route, outside the tunnel.
+# Another VPN's interface: its default route is no way to the network around us. Every tunnel
+# is either a TAP device or of another type than Ethernet (PPP, WireGuard, TUN, GRE, XFRM).
+is_vpn() {
+  local type=1
+  [[ ! -r /sys/class/net/$1/type ]] || type=$(< "/sys/class/net/$1/type")
+  [[ $type != 1 || -e /sys/class/net/$1/tun_flags ]]
+}
+
+# Prints the interface and gateway of the default route outside every tunnel. Hardware comes
+# first, then whatever is no VPN, such as a bridge or a VLAN.
 default_route() {
-  ip -o -4 route show default 2>/dev/null | awk '{
+  local dev via other=''
+  while read -r dev via; do
+    if [[ -e /sys/class/net/$dev/device ]]; then
+      echo "$dev $via"
+      return 0
+    fi
+    if [[ -z "$other" ]] && ! is_vpn "$dev"; then other="$dev $via"; fi
+  done < <(ip -o -4 route show default 2>/dev/null | awk '{
     dev = ""; via = ""
     for (i = 1; i < NF; i++) { if ($i == "dev") dev = $(i + 1); if ($i == "via") via = $(i + 1) }
-    if (dev != "" && dev != "tailscale0") { print dev, via; exit }
-  }'
+    if (dev != "" && dev != "tailscale0") print dev, via
+  }')
+  [[ -z "$other" ]] || echo "$other"
 }
 
 wifi_ssid() {
@@ -269,11 +286,13 @@ wifi_ssid() {
 }
 
 # The router check: sha256//<base64> of the TLS public key at host:port, or nothing. The
-# certificate is not verified on purpose: the pin of its key is the check.
+# certificate is not verified on purpose: the pin of its key is the check. The connection is bound
+# to the interface $2, so a route through a tunnel cannot bring the real router to another network.
 pin_of() {
-  local key
-  key=$(timeout 5 openssl s_client -connect "$1" < /dev/null 2> /dev/null |
-    openssl x509 -pubkey -noout 2> /dev/null) || return 0
+  local certificates key
+  certificates=$(curl --silent --insecure --globoff --noproxy '*' --interface "if!$2" \
+    --max-time 5 --output /dev/null --write-out '%{certs}' "https://$1/" 2> /dev/null) || true
+  key=$(openssl x509 -pubkey -noout <<< "$certificates" 2> /dev/null) || return 0
   [[ -n "$key" ]] || return 0
   printf 'sha256//%s\n' "$(openssl pkey -pubin -outform der <<< "$key" |
     openssl dgst -sha256 -binary | base64 -w 0)"
@@ -301,7 +320,7 @@ trusted_current() {
   while IFS=$'\037' read -r name want check pin; do
     [[ -n "$name" ]] || continue
     if [[ -n "$want" && -n "$ssid" && "$want" != "$ssid" ]]; then continue; fi
-    [[ -v "pins[$check]" ]] || pins[$check]=$(pin_of "$check")
+    [[ -v "pins[$check]" ]] || pins[$check]=$(pin_of "$check" "$dev")
     if [[ -n "${pins[$check]}" && "${pins[$check]}" == "$pin" ]]; then
       echo "$name"
       return 0
@@ -406,7 +425,7 @@ trusted_here() {
   read -r dev gateway < <(default_route) || true
   [[ -n "$dev" ]] || return 0
   [[ -z "$gateway" ]] || check="$gateway:443"
-  printf '%s\t%s\t%s\t%s\n' "$(wifi_ssid "$dev")" "$check" "$([[ -z "$check" ]] || pin_of "$check")" \
+  printf '%s\t%s\t%s\t%s\n' "$(wifi_ssid "$dev")" "$check" "$([[ -z "$check" ]] || pin_of "$check" "$dev")" \
     "$(trusted_current)"
 }
 
@@ -440,7 +459,7 @@ trusted_add() {
   # The list is a line for each network, with tabs in between.
   [[ "$name$ssid" != *[[:cntrl:]]* ]] ||
     fail "the network's name and its Wi-Fi name cannot have control characters"
-  pin=$(pin_of "$check")
+  pin=$(pin_of "$check" "$dev")
   [[ -n "$pin" ]] || fail "the router check $check does not answer with TLS on this network"
   mkdir -p "${TRUSTED_LIST%/*}"
   {

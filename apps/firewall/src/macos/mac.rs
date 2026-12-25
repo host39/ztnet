@@ -36,16 +36,18 @@ impl System for Mac {
             .output()
             .inspect_err(|error| tracing::warn!(%error, "trusted.routes.unknown"))
             .ok()?;
-        let gateway = gateway(&String::from_utf8_lossy(&table.stdout))?;
+        let (gateway, interface) = gateway(&String::from_utf8_lossy(&table.stdout))?;
+        let interface = nix::net::if_::if_nametoindex(interface.as_str()).ok()?;
         Some(Attached {
             ssid: String::new(),
             router: Some(format!("{gateway}:443")),
+            interface,
         })
     }
 }
 
-/// The router of the first way to the internet outside a tunnel.
-fn gateway(table: &str) -> Option<Ipv4Addr> {
+/// The router of the first way to the internet outside a tunnel, and its interface.
+fn gateway(table: &str) -> Option<(Ipv4Addr, String)> {
     table.lines().find_map(|line| {
         let mut fields = line.split_whitespace();
         let (destination, gateway) = (fields.next()?, fields.next()?);
@@ -53,7 +55,7 @@ fn gateway(table: &str) -> Option<Ipv4Addr> {
         if destination != "default" || TUNNELS.iter().any(|name| interface.starts_with(name)) {
             return None;
         }
-        gateway.parse().ok()
+        Some((gateway.parse().ok()?, interface.to_string()))
     })
 }
 
@@ -74,7 +76,10 @@ default            192.168.1.1        UGScIg                en0
 default            192.168.2.1        UGScIg                en7
 127                127.0.0.1          UCS                   lo0
 ";
-        assert_eq!(gateway(table), Some(Ipv4Addr::new(192, 168, 1, 1)));
+        assert_eq!(
+            gateway(table),
+            Some((Ipv4Addr::new(192, 168, 1, 1), "en0".to_string()))
+        );
         assert_eq!(gateway("127  127.0.0.1  UCS  lo0\n"), None);
     }
 }

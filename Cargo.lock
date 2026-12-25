@@ -1177,6 +1177,7 @@ dependencies = [
  "sd-notify",
  "serde",
  "serde_json",
+ "socket2",
  "thiserror",
  "tracing",
  "tracing-subscriber",

@@ -1,19 +1,25 @@
 use std::ffi::c_void;
 use std::io;
 use std::net::IpAddr;
+use std::os::windows::io::AsRawSocket;
 use std::ptr::null_mut;
 
 use windows::Win32::Foundation::{ERROR_NOT_FOUND, HANDLE};
 use windows::Win32::NetworkManagement::IpHelper::{
     FreeMibTable, GetIfEntry2, GetIpForwardTable2, GetIpInterfaceEntry, GetUnicastIpAddressTable,
-    MIB_IF_ROW2, MIB_IPFORWARD_ROW2, MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE,
-    MIB_UNICASTIPADDRESS_ROW, NotifyUnicastIpAddressChange,
+    IF_TYPE_PPP, IF_TYPE_PROP_VIRTUAL, IF_TYPE_TUNNEL, MIB_IF_ROW2, MIB_IPFORWARD_ROW2,
+    MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW,
+    NotifyUnicastIpAddressChange,
 };
 use windows::Win32::NetworkManagement::WiFi::{
     WLAN_CONNECTION_ATTRIBUTES, WlanCloseHandle, WlanEnumInterfaces, WlanFreeMemory,
     WlanOpenHandle, WlanQueryInterface, wlan_intf_opcode_current_connection,
 };
-use windows::Win32::Networking::WinSock::{AF_INET, AF_INET6, AF_UNSPEC, SOCKADDR_INET};
+use windows::Win32::Networking::WinSock::{
+    AF_INET, AF_INET6, AF_UNSPEC, IP_UNICAST_IF, IPPROTO_IP, IPPROTO_IPV6, IPV6_UNICAST_IF,
+    SOCKADDR_INET, SOCKET, getsockopt, setsockopt,
+};
+use windows::core::PSTR;
 
 use crate::security::check;
 
@@ -28,9 +34,12 @@ pub struct Route {
     pub own: bool,
     /// The interface is hardware, not a VPN's or another virtual adapter.
     pub physical: bool,
+    /// The interface is a VPN's or another tunnel. A TAP adapter passes as Ethernet.
+    pub tunnel: bool,
     /// The name Windows shows for the interface, and its number.
     pub interface: String,
     pub interface_id: u128,
+    pub interface_index: u32,
     /// The lower one wins between two routes to the same place.
     pub metric: u32,
 }
@@ -136,8 +145,13 @@ fn route(row: &MIB_IPFORWARD_ROW2, addresses: &[Address]) -> Option<Route> {
         gateway: (!gateway.is_unspecified()).then_some(gateway),
         // The first bit is `HardwareInterface`.
         physical: interface.InterfaceAndOperStatusFlags._bitfield & 1 != 0,
+        tunnel: matches!(
+            interface.Type,
+            IF_TYPE_PPP | IF_TYPE_PROP_VIRTUAL | IF_TYPE_TUNNEL
+        ),
         interface: String::from_utf16_lossy(&name[..end]),
         interface_id: interface.InterfaceGuid.to_u128(),
+        interface_index: row.InterfaceIndex,
         metric: row.Metric.saturating_add(settings.Metric),
     })
 }
@@ -154,6 +168,42 @@ fn address(address: &SOCKADDR_INET) -> Option<IpAddr> {
             _ => None,
         }
     }
+}
+
+/// Makes a socket leave through one interface only (`IP_UNICAST_IF`), whatever other routes say.
+pub fn set_unicast_interface(socket: &impl AsRawSocket, index: u32, ipv4: bool) -> io::Result<()> {
+    let socket = SOCKET(socket.as_raw_socket() as usize);
+    // IPv4 takes the index in network byte order, IPv6 in the host's.
+    let (level, option, value) = if ipv4 {
+        (IPPROTO_IP.0, IP_UNICAST_IF, index.to_be())
+    } else {
+        (IPPROTO_IPV6.0, IPV6_UNICAST_IF, index)
+    };
+    // SAFETY: the socket is borrowed for the call, and the value is four bytes.
+    match unsafe { setsockopt(socket, level, option, Some(&value.to_ne_bytes())) } {
+        0 => Ok(()),
+        _ => Err(io::Error::last_os_error()),
+    }
+}
+
+/// The interface [`set_unicast_interface`] chose.
+pub fn unicast_interface(socket: &impl AsRawSocket, ipv4: bool) -> io::Result<u32> {
+    let socket = SOCKET(socket.as_raw_socket() as usize);
+    let (level, option) = if ipv4 {
+        (IPPROTO_IP.0, IP_UNICAST_IF)
+    } else {
+        (IPPROTO_IPV6.0, IPV6_UNICAST_IF)
+    };
+    let mut value = [0; 4];
+    let mut length = 4;
+    // SAFETY: the socket is borrowed for the call, and the buffer has the length given.
+    let result =
+        unsafe { getsockopt(socket, level, option, PSTR(value.as_mut_ptr()), &mut length) };
+    if result != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let value = u32::from_ne_bytes(value);
+    Ok(if ipv4 { u32::from_be(value) } else { value })
 }
 
 /// Calls `tell` whenever this computer gets or loses an address, until the program ends.

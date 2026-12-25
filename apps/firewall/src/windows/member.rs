@@ -62,12 +62,17 @@ impl System for Member<'_> {
         let route = routes
             .into_iter()
             .filter(|route| {
-                route.prefix == 0 && route.destination.is_ipv4() && route.interface != TAILSCALE
+                route.prefix == 0
+                    && route.destination.is_ipv4()
+                    && !route.tunnel
+                    && route.interface != TAILSCALE
             })
-            .min_by_key(|route| route.metric)?;
+            // Hardware first, then what is no tunnel, such as a Hyper-V switch.
+            .min_by_key(|route| (!route.physical, route.metric))?;
         Some(Attached {
             ssid: wifi_name(route.interface_id).unwrap_or_default(),
             router: route.gateway.map(|gateway| format!("{gateway}:443")),
+            interface: route.interface_index,
         })
     }
 }
