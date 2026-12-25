@@ -118,7 +118,7 @@ impl State<Nftables> {
         }
         let found = self
             .policy
-            .lookup(cgroup.app_id.as_deref(), cgroup.executable.as_deref())
+            .lookup(&cgroup.app_ids, cgroup.executable.as_deref())
             .map(|(index, app)| (index, app.app.clone()));
         self.enforcer.cgroups.insert(cgroup.path.clone(), cgroup);
         let (index, app) = found.unzip();

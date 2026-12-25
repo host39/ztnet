@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 
 use crate::packet::{Flow, ICMP, ICMPV6, TCP, UDP};
 
+/// Where snapd keeps the desktop files of snaps.
+const SNAP_MENU: &str = "/var/lib/snapd/desktop/applications";
+
 /// How many processes to ask for the AppImage they run from.
 const MAX_PARENTS: usize = 8;
 
@@ -18,8 +21,9 @@ const MAX_PARENTS: usize = 8;
 pub struct Cgroup {
     /// Relative to the cgroup2 root, without the leading slash.
     pub path: String,
-    /// The application ID from the app's systemd unit, when the cgroup is an app's.
-    pub app_id: Option<String>,
+    /// The application IDs of the app the unit belongs to: the one in an app unit's name, or
+    /// those of a snap's desktop files.
+    pub app_ids: Vec<String>,
     /// The executable of the process the helper looked at.
     pub executable: Option<String>,
 }
@@ -27,12 +31,14 @@ pub struct Cgroup {
 /// The process side of `/proc`, rooted at `/proc` in production and at a directory in tests.
 pub struct Processes {
     pub root: PathBuf,
+    pub snap_menu: PathBuf,
 }
 
 impl Processes {
     pub fn new() -> Self {
         Self {
             root: PathBuf::from("/proc"),
+            snap_menu: PathBuf::from(SNAP_MENU),
         }
     }
 
@@ -48,7 +54,10 @@ impl Processes {
             .trim_end()
             .to_string();
         Some(Cgroup {
-            app_id: app_id(&path),
+            app_ids: match snap_of(&path) {
+                Some((snap, app)) => snap_ids(&self.snap_menu, snap, app),
+                None => app_id(&path).into_iter().collect(),
+            },
             path,
             executable: self.executable(pid),
         })
@@ -221,8 +230,93 @@ pub fn app_id(path: &str) -> Option<String> {
     if random && fields.len() > 1 {
         fields.pop();
     }
-    let id = fields.last()?;
-    unescape(id).filter(|id| !id.is_empty())
+    let id = unescape(fields.last()?)?;
+    // dbus-broker names a unit after the connection and the service it starts:
+    // `app-dbus\x2d:1.2\x2dorg.example.App.slice`. It escapes the service's name itself first.
+    let id = match id.strip_prefix("dbus-:") {
+        Some(rest) => unescape(rest.split_once('-')?.1)?,
+        None => id,
+    };
+    Some(id).filter(|id| !id.is_empty())
+}
+
+/// Whether a cgroup is the unit dbus-daemon starts its services in, where many apps share one
+/// unit, so that no verdict for the unit fits them all.
+pub fn shared(path: &str) -> bool {
+    path.contains("/user@") && path.ends_with("/dbus.service")
+}
+
+/// The snap and its app in the unit snapd moves a snap's processes into:
+/// `snap.<snap>.<app>-<uuid>.scope`, or `snap.<snap>.<app>.service`.
+pub fn snap_of(path: &str) -> Option<(&str, &str)> {
+    path.split('/').find_map(|unit| {
+        let tag = unit.strip_prefix("snap.")?;
+        let tag = match tag.strip_suffix(".scope") {
+            Some(tag) => without_uuid(tag),
+            None => tag.strip_suffix(".service")?,
+        };
+        tag.split_once('.')
+    })
+}
+
+fn without_uuid(tag: &str) -> &str {
+    let uuid = |text: &str| {
+        text.bytes().enumerate().all(|(index, byte)| {
+            if matches!(index, 8 | 13 | 18 | 23) {
+                byte == b'-'
+            } else {
+                byte.is_ascii_hexdigit()
+            }
+        })
+    };
+    match tag
+        .len()
+        .checked_sub(37)
+        .and_then(|at| tag.split_at_checked(at))
+    {
+        Some((name, end)) if end.starts_with(['-', '.']) && uuid(&end[1..]) => name,
+        _ => tag,
+    }
+}
+
+/// The IDs of the desktop files that start this app of this snap. The file's name can differ
+/// from the app's, so the fields inside decide.
+fn snap_ids(menu: &Path, snap: &str, app: &str) -> Vec<String> {
+    let mut ids: Vec<String> = fs::read_dir(menu)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name();
+            let id = name.to_str()?.strip_suffix(".desktop")?;
+            let text = fs::read_to_string(entry.path()).ok()?;
+            starts(&text, snap, app).then(|| id.to_string())
+        })
+        .collect();
+    ids.sort_unstable();
+    ids
+}
+
+/// Whether a snap's desktop file starts `app` of `snap`. snapd writes both names into it;
+/// without the app's name, the command it runs under `/snap/bin` tells.
+fn starts(desktop_file: &str, snap: &str, app: &str) -> bool {
+    let value = |key: &str| {
+        desktop_file
+            .lines()
+            .find_map(|line| line.strip_prefix(key)?.strip_prefix('='))
+    };
+    if value("X-SnapInstanceName") != Some(snap) {
+        return false;
+    }
+    if let Some(name) = value("X-SnapAppName") {
+        return name == app;
+    }
+    let command = format!("/snap/bin/{snap}.{app}");
+    let short = format!("/snap/bin/{snap}");
+    value("Exec").is_some_and(|exec| {
+        exec.split_whitespace()
+            .any(|word| word == command || (snap == app && word == short))
+    })
 }
 
 /// Undoes systemd's unit name escaping (`\x2d` for `-`).
@@ -312,6 +406,66 @@ mod tests {
     }
 
     #[test]
+    fn finds_the_same_app_however_it_was_started() {
+        let base = "user.slice/user-1000.slice/user@1000.service/app.slice";
+        for unit in [
+            "app-gnome-org.example.App-4321.scope",
+            "app-dbus\\x2d:1.2\\x2dorg.example.App.slice/dbus-:1.2-org.example.App@0.service",
+            "app-org.example.App@1.service",
+        ] {
+            assert_eq!(
+                app_id(&format!("{base}/{unit}")).as_deref(),
+                Some("org.example.App"),
+                "{unit}"
+            );
+        }
+
+        let dashed = "app-dbus\\x2d:1.2\\x2dorg.example.font\\x5cx2dviewer.slice";
+        assert_eq!(
+            app_id(&format!("{base}/{dashed}")).as_deref(),
+            Some("org.example.font-viewer")
+        );
+
+        let menu = std::env::temp_dir().join(format!("ztnet-snaps-{}", std::process::id()));
+        fs::create_dir_all(&menu).expect("menu");
+        for (file, text) in [
+            (
+                "firefox_firefox.desktop",
+                "[Desktop Entry]\nX-SnapInstanceName=firefox\nX-SnapAppName=firefox\nExec=/snap/bin/firefox %u\n",
+            ),
+            (
+                "snap-store_ubuntu-software.desktop",
+                "[Desktop Entry]\nX-SnapInstanceName=snap-store\nExec=env A=1 /snap/bin/snap-store.ubuntu-software %U\n",
+            ),
+            (
+                "spotify_spotify.desktop",
+                "[Desktop Entry]\nX-SnapInstanceName=spotify\nExec=/snap/bin/spotify\n",
+            ),
+        ] {
+            fs::write(menu.join(file), text).expect("desktop file");
+        }
+        let ids = |unit: &str| {
+            let path = format!("{base}/{unit}");
+            let (snap, app) = snap_of(&path).expect("snap");
+            snap_ids(&menu, snap, app)
+        };
+        assert_eq!(
+            ids("snap.firefox.firefox-4706fe54-7802-4808-aa7e-ae8b567239e0.scope"),
+            ["firefox_firefox"]
+        );
+        assert_eq!(
+            ids("snap.snap-store.ubuntu-software.4706fe54-7802-4808-aa7e-ae8b567239e0.scope"),
+            ["snap-store_ubuntu-software"]
+        );
+        assert_eq!(ids("snap.spotify.spotify.service"), ["spotify_spotify"]);
+        assert!(ids("snap.firefox.geckodriver.service").is_empty());
+        assert_eq!(snap_of(&format!("{base}/snapshot.scope")), None);
+        assert!(shared(&format!("{base}/dbus.service")));
+        assert!(!shared("system.slice/dbus.service"));
+        fs::remove_dir_all(&menu).expect("clean");
+    }
+
+    #[test]
     fn finds_the_app_image_of_a_program() {
         let environment = b"HOME=/home/sam\0APPDIR=/tmp/.mount_PaintXYZ\0APPIMAGE=/home/sam/Apps/Paint.AppImage\0";
         let image = |executable| image_of(environment, executable);
@@ -346,7 +500,10 @@ mod tests {
             fs::write(process.join("environ"), environment).expect("environ");
             fs::write(process.join("stat"), format!("{pid} (x) S {parent} 0")).expect("stat");
         }
-        let processes = Processes { root: root.clone() };
+        let processes = Processes {
+            root: root.clone(),
+            snap_menu: root.join("menu"),
+        };
         assert_eq!(processes.executable(7).as_deref(), Some("/opt/P.AppImage"));
         assert_eq!(processes.executable(8).as_deref(), Some("/opt/P.AppImage"));
         assert_eq!(processes.executable(9).as_deref(), Some("/usr/bin/curl"));
