@@ -62,7 +62,9 @@ var ztnetFirewall struct {
 	// onlyDNS the DNS servers it was built with.
 	only    tun.Device
 	onlyDNS []netip.Addr
-	onlyV6  bool
+	// combined is true while the filter sits on Tailscale's open tunnel.
+	combined bool
+	onlyV6   bool
 }
 
 // firewallChanged asks the backend loop to rebuild the VPN after the
@@ -174,7 +176,8 @@ func FirewallStatus() string {
 		Error     string `json:"error,omitempty"`
 	}{}
 	ztnetFirewall.mu.Lock()
-	fw, host, only := ztnetFirewall.fw, ztnetFirewall.host, ztnetFirewall.only
+	fw, host := ztnetFirewall.fw, ztnetFirewall.host
+	only, combined := ztnetFirewall.only, ztnetFirewall.combined
 	if ztnetFirewall.err != nil {
 		status.Error = ztnetFirewall.err.Error()
 	}
@@ -186,7 +189,8 @@ func FirewallStatus() string {
 		switch {
 		case only != nil:
 			status.Mode = "firewall-only"
-		case status.Enabled && status.Connected:
+		// The mode comes from the VPN that is open: the routes outlive it.
+		case combined && status.Enabled:
 			status.Mode = "combined"
 		}
 	}
@@ -363,7 +367,11 @@ func (b *backend) firewallWrap(dev tun.Device, rcfg *router.Config, dcfg *dns.OS
 		return dev
 	}
 	fw.SetRoutes(b.firewallRoutes(rcfg, dcfg))
-	return fw.Wrap(dev)
+	wrapped := fw.Wrap(dev)
+	ztnetFirewall.mu.Lock()
+	ztnetFirewall.combined = true
+	ztnetFirewall.mu.Unlock()
+	return wrapped
 }
 
 // startFirewallOnly runs the VPN for the firewall alone while Tailscale has
@@ -445,10 +453,12 @@ func (b *backend) establishFirewallOnly(fw *firewall.Firewall, dcfg *dns.OSConfi
 	return nil
 }
 
+// closeFirewallOnly closes firewall-only mode and forgets the filter on
+// Tailscale's tunnel: whoever calls it closes that tunnel or builds it again.
 func closeFirewallOnly() {
 	ztnetFirewall.mu.Lock()
 	only := ztnetFirewall.only
-	ztnetFirewall.only, ztnetFirewall.onlyDNS = nil, nil
+	ztnetFirewall.only, ztnetFirewall.onlyDNS, ztnetFirewall.combined = nil, nil, false
 	ztnetFirewall.mu.Unlock()
 	if only != nil {
 		only.Close()
@@ -469,6 +479,18 @@ func (b *backend) firewallReconfigure(rcfg *router.Config, dcfg *dns.OSConfig) e
 	}
 	b.startFirewallOnly()
 	return nil
+}
+
+// firewallRestore builds the VPN again when the firewall is on and nothing
+// filters: the service can be running without one.
+func (b *backend) firewallRestore(rcfg *router.Config, dcfg *dns.OSConfig) error {
+	ztnetFirewall.mu.Lock()
+	filtering := ztnetFirewall.only != nil || ztnetFirewall.combined
+	ztnetFirewall.mu.Unlock()
+	if filtering || !FirewallEnabled() {
+		return nil
+	}
+	return b.firewallReconfigure(rcfg, dcfg)
 }
 
 // firewallNetworkChanged makes every flow decided again on the new network.

@@ -81,6 +81,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
           START_NOT_STICKY
         }
         ACTION_START_VPN -> {
+          closed = false // ZTNET: a start can reach a closed instance before Android ends it.
           showForegroundNotification()
           TrustedNetworks.onMemberSwitch(this, true) // ZTNET trusted networks
           app.setWantRunning(true)
@@ -89,6 +90,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
         }
         // ZTNET firewall: the VPN service without a change to WantRunning.
         ACTION_START_FIREWALL -> {
+          closed = false
           showForegroundNotification()
           Libtailscale.requestVPN(this)
           START_STICKY
