@@ -100,6 +100,8 @@ Change a setting with `uci set ztnet.main.<option>=<value> && uci commit ztnet &
 
 The binary leaves out upstream's MagicDNS resolver to save 3 MiB. Instead `ztnet` writes `/tmp/hosts/ztnet` (RAM) from `tailscale status`, dnsmasq answers from it, and names under the tailnet's suffix never go to the upstream resolver. The service rewrites the file every `names_refresh` minutes, so a new or renamed device can take that long to resolve on the LAN; `ztnet refresh` reads it at once. Only full names resolve (`nas.tailnet.example`), not bare ones.
 
+The router takes only plain host names from the control server. It keeps the first tailnet suffix it accepts after `ztnet setup` and refuses any other until a person runs `ztnet setup` again, with a line in the system log (`logread -e ztnet`). Only device names under that suffix resolve, so devices that another tailnet shares with yours do not. While the control server cannot be reached, the rule and the names stay as they were.
+
 ## Backup and Restore
 
 OpenWrt's own backup covers ZTNET, with no code of ours: `/etc/config/ztnet` and `/etc/ztnet/` are on its keep list. In LuCI use System, Backup / Flash Firmware, or on the command line:

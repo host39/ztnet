@@ -247,6 +247,32 @@ done
 docker exec "$run-lan" ping -c 2 -W 2 100.64.0.2 > /dev/null || fail "LAN cannot reach the tailnet after a restart"
 echo "LAN reaches and resolves the tailnet; the tailnet reaches the LAN; normal routing works; a restart restores the names"
 
+# What a broken-into control server can send (#77): a stand-in answers `tailscale status --json`
+# with names that would write into dnsmasq's settings or take over another domain.
+r 'mkdir -p /tmp/real && ln -s /usr/sbin/tailscaled /tmp/real/tailscale && mv /usr/sbin/tailscale /tmp/tailscale.link
+   printf "#!/bin/sh\ncase \"\$*\" in *status*) exec cat /tmp/fake-status ;; esac\nexec /tmp/real/tailscale \"\$@\"\n" > /usr/sbin/tailscale
+   chmod +x /usr/sbin/tailscale'
+dns_state() { r 'uci show dhcp; cat /tmp/hosts/ztnet'; }
+before=$(dns_state)
+outside() { docker exec "$run-lan" nslookup bank.example 2>&1 || true; }
+outside_before=$(outside)
+refuses() {
+  echo "$2" | docker exec -i "$run-router" sh -c 'cat > /tmp/fake-status'
+  r 'ztnet apply > /dev/null 2>&1 && ztnet refresh > /dev/null 2>&1' || fail "$1: apply or refresh"
+  [[ "$(dns_state)" == "$before" ]] || fail "$1 changed the DNS settings or names: $(dns_state)"
+}
+# The names the router has now, as nodes of a status, so that only the hostile parts differ.
+node=$(r 'cat /tmp/hosts/ztnet' | awk '{ printf "%s\"n%d\":{\"DNSName\":\"%s.\",\"TailscaleIPs\":[\"%s\"]}", sep, NR, $2, $1; sep = "," }')
+node="\"Self\":{},\"Peer\":{$node"
+refuses "a suffix with a line break" '{"MagicDNSSuffix":"tailnet.example\naddress=/bank.example/100.64.0.2",'"$node"'}}'
+refuses "another suffix" '{"MagicDNSSuffix":"bank.example","Self":{"DNSName":"www.bank.example.","TailscaleIPs":["100.64.0.2"]}}'
+r 'logread -e ztnet | grep -q "run ztnet setup again"' || fail "no log line for the refused suffix"
+refuses "names outside the suffix" '{"MagicDNSSuffix":"tailnet.example",'"$node"',"b":{"DNSName":"bank.example.","TailscaleIPs":["100.64.0.2"]},"c":{"DNSName":"x.tailnet.example\n6.6.6.6 bank.example","TailscaleIPs":["100.64.0.2"]}}}'
+refuses "a control server that is away" '{}'
+[[ "$(outside)" == "$outside_before" ]] || fail "a name outside the tailnet got another answer: $(outside)"
+r 'mv /tmp/tailscale.link /usr/sbin/tailscale && rm -rf /tmp/real /tmp/fake-status'
+echo "the control server changes nothing but the names under the tailnet's suffix"
+
 if [[ -n "$agent" ]]; then
   cp "$agent" "$work/agent.apk"
   cp "$agent" "$work/tampered.apk"
