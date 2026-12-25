@@ -92,18 +92,21 @@ type Firewall struct {
 	names    *names
 	activity *Activity
 
-	mu       sync.Mutex
-	off      bool
-	rules    Rules
-	policy   *Policy
-	routes   Routes
-	split    map[string]bool
-	flows    map[flow]decision
-	frags    map[fragKey]decision
-	apps     map[int]appInfo
-	swept    time.Time
-	fwd      *forwarder
-	stopSave chan struct{}
+	mu  sync.Mutex
+	off bool
+	// generation counts the changes that made the decisions stale, so that
+	// one made before a change is not kept after it.
+	generation uint64
+	rules      Rules
+	policy     *Policy
+	routes     Routes
+	split      map[string]bool
+	flows      map[flow]decision
+	frags      map[fragKey]decision
+	apps       map[int]appInfo
+	swept      time.Time
+	fwd        *forwarder
+	stopSave   chan struct{}
 }
 
 type decision struct {
@@ -299,6 +302,7 @@ func (f *Firewall) Reset() {
 }
 
 func (f *Firewall) resetLocked() {
+	f.generation++
 	clear(f.flows)
 	clear(f.frags)
 	clear(f.apps)
@@ -355,12 +359,18 @@ func (f *Firewall) decide(p packet) Action {
 		f.mu.Unlock()
 		return d.action
 	}
-	routes, policy := f.routes, f.policy
+	routes, policy, generation := f.routes, f.policy, f.generation
 	f.mu.Unlock()
 
 	action, uid, owned := f.newFlow(p, routes, policy, now)
 
 	f.mu.Lock()
+	// The rules or the VPN changed while Android was asked: the flow's next
+	// packet is decided again.
+	if generation != f.generation {
+		f.mu.Unlock()
+		return action
+	}
 	d := decision{action: action, uid: uid, last: now}
 	if !owned {
 		d.expires = now.Add(ownerRetry)
