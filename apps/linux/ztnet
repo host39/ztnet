@@ -132,6 +132,8 @@ setup() {
   [[ "$auth_key" != - || "$token" != - ]] || fail "only one secret can come from standard input"
   [[ -z "$login_server" || "$login_server" =~ ^https?://[^[:space:]]+$ ]] ||
     fail "--login-server must be an http(s) URL"
+  [[ "$login_server" != http://* ]] ||
+    echo "ztnet: warning: $login_server is not encrypted; someone on the way can take the auth key" >&2
   local address='^(https://)?[][A-Za-z0-9.:-]+:[0-9]{1,5}$'
   [[ -z "$hub" || "$hub" =~ $address ]] ||
     fail "--hub must be host:port"
@@ -577,6 +579,19 @@ trusted_here() {
     "$(trusted_current)"
 }
 
+# Whether the host of host:port is on the network of the interface $2 itself, not beyond a
+# gateway.
+on_this_network() {
+  local host=${1%:*} address found=no
+  host=${host#[}
+  host=${host%]}
+  while read -r address _; do
+    [[ "$(ip -o route get "$address" oif "$2" 2> /dev/null)" != *" via "* ]] || return 1
+    found=yes
+  done < <(getent ahosts "$host" | sort -u -k1,1)
+  [[ $found == yes ]]
+}
+
 trusted_add() {
   local name=${1-} ssid='' any=no check='' dev='' gateway='' pin
   [[ -n "$name" && "$name" != - ]] || fail "trusted add needs a name"
@@ -607,6 +622,8 @@ trusted_add() {
   # The list is a line for each network, with tabs in between.
   [[ "$name$ssid" != *[[:cntrl:]]* ]] ||
     fail "the network's name and its Wi-Fi name cannot have control characters"
+  # A server on the internet answers from anywhere, so every network would be trusted.
+  on_this_network "$check" "$dev" || fail "the router check $check is not on this network"
   pin=$(pin_of "$check" "$dev")
   [[ -n "$pin" ]] || fail "the router check $check does not answer with TLS on this network"
   mkdir -p "${TRUSTED_LIST%/*}"

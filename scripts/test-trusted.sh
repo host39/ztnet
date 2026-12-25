@@ -97,6 +97,11 @@ cat > "$work/bin/ip" <<STUB
 #!/usr/bin/env bash
 family=4
 [[ " \$* " != *" -6 "* ]] || family=6
+# "route get": only the documentation address lies beyond the gateway.
+if [[ " \$* " == *" route get "* ]]; then
+  [[ " \$* " != *" 203.0.113."* ]] || echo "203.0.113.5 via 10.9.0.1 dev eth0"
+  exit 0
+fi
 if [[ -e "$work/routes\$family" ]]; then
   cat "$work/routes\$family"
 elif [[ \$family == 4 && -s "$work/dev" ]]; then
@@ -296,6 +301,10 @@ else
   check "a name with a line break is refused" refused refused
 fi
 
+if z trusted add Far --check 203.0.113.5:443 > /dev/null 2> "$work/far"; then
+  fail "a check on the internet was trusted"
+fi
+grep -q "not on this network" "$work/far" || fail "no reason for the refused check: $(cat "$work/far")"
 if z trusted add Other --check 10.9.0.1:18999 > /dev/null 2>&1; then
   check "a router check that does not answer is refused" accepted refused
 else

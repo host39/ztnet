@@ -47,7 +47,12 @@
 | `ZTNET_MCP_TAILNET` | The tailnet to read; default `-`, the OAuth client's own |
 | `ZTNET_MCP_SCOPES` | Read scopes to ask for, space separated; default every scope the client has |
 
-For Copilot, add a stdio tool server with the command `ztnet-mcp` and these variables. For Claude Code: `claude mcp add ztnet -e ZTNET_MCP_CLIENT_ID=... -e ZTNET_MCP_CLIENT_SECRET=... -- /path/to/ztnet-mcp`.
+For Copilot, add a stdio tool server with the command `ztnet-mcp` and these variables. For Claude Code, keep the secret in a file that only you can read, so that the shell's history and the list of processes never hold it:
+
+```sh
+claude mcp add ztnet -e ZTNET_MCP_CLIENT_ID=... -- \
+  sh -c 'ZTNET_MCP_CLIENT_SECRET=$(cat ~/.config/ztnet/mcp-secret) exec /path/to/ztnet-mcp'
+```
 
 ## Not Yet
 

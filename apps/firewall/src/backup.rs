@@ -709,6 +709,12 @@ fn differences(now: &Backup, wanted: &Backup) -> Vec<String> {
             ("Accepted routes", switch(backup.network.accept_routes)),
         ]
     };
+    let url = &wanted.network.control_url;
+    if *url != now.network.control_url && url.starts_with("http://") {
+        lines.push(format!(
+            "Warning: {url} is not encrypted, so someone on the way can pose as it"
+        ));
+    }
     for ((name, old), (_, new)) in settings(now).into_iter().zip(settings(wanted)) {
         if old != new {
             lines.push(format!("{name}: {old} -> {new}"));

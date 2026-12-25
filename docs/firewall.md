@@ -47,7 +47,7 @@ A document is validated before anything is applied: unknown fields, an unknown m
 
 The CLI and the desktop app talk to the helper on `/run/ztnet/firewall.sock`. The socket is `0660` with the `ztnet` group, and the helper checks the caller with `SO_PEERCRED`: root and members of `ztnet` are accepted, everyone else is refused. The package creates the group and adds the user who installed it with `sudo`; add others with `sudo usermod -aG ztnet <user>` (they sign in again for it to apply).
 
-A change from a caller without a local session (an SSH login as logind reports it, or a process outside any session) applies at once but is undone after 60 seconds unless `ztnet firewall confirm` arrives, so a rule cannot lock a remote administrator out. Only a confirmed change is written to the rule document. A change made at the device (a seat session, or a desktop app of a user with one) is saved at once.
+A change from a caller without a local session (an SSH login as logind reports it, or a process outside any session) applies at once but is undone after 60 seconds unless `ztnet firewall confirm` arrives, so a rule cannot lock a remote administrator out. Only a confirmed change is written to the rule document. A change made at the device (a seat session, or a desktop app of a user with one) is saved at once. It builds on the saved rules and drops a change that still waits, whose confirmation then says so. The rule document is readable by root and the `ztnet` group only.
 
 ## How It Works
 

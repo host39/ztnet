@@ -89,6 +89,8 @@ pub struct State<E> {
     on: bool,
     pub policy: Policy,
     pending: Option<Pending>,
+    /// A change made at the device dropped one that waited, so its confirmation can say so.
+    dropped: bool,
     /// The rule document could not be read at the start; a saved change repairs it.
     damaged: Option<Damage>,
     resolved: HashMap<(IpAddr, String), Instant>,
@@ -147,7 +149,7 @@ fn saved_rules(path: &Path) -> (Rules, Option<Damage>) {
 }
 
 /// Writes the rule document and its good copy, each on the disk before it takes its name,
-/// readable by everyone and written only by root.
+/// readable by the helper's group and written only by root.
 fn write_rules(path: &Path, rules: &Rules) -> Result<(), String> {
     let mut bytes = serde_json::to_vec_pretty(rules).map_err(|error| error.to_string())?;
     bytes.push(b'\n');
@@ -183,7 +185,7 @@ fn sync_directory(_path: &Path) -> io::Result<()> {
 #[cfg(unix)]
 fn readable(path: &Path) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    fs::set_permissions(path, fs::Permissions::from_mode(0o644))
+    fs::set_permissions(path, fs::Permissions::from_mode(0o640))
 }
 
 /// Only the service reads the file on Windows; the directory's permissions keep others out.
@@ -227,6 +229,7 @@ impl<E: Enforcer> State<E> {
             on,
             policy,
             pending: None,
+            dropped: false,
             damaged,
             resolved: HashMap::new(),
             enforcer,
@@ -307,7 +310,7 @@ impl<E: Enforcer> State<E> {
         let previous = (self.rules.clone(), self.on);
         self.apply(rules, on)?;
         if local {
-            self.pending = None;
+            self.dropped |= self.pending.take().is_some();
             self.save()?;
             return Ok(Changed { pending: None });
         }
@@ -315,6 +318,7 @@ impl<E: Enforcer> State<E> {
             .pending
             .take()
             .map_or(previous, |pending| (pending.previous, pending.previous_on));
+        self.dropped = false;
         self.pending = Some(Pending {
             previous,
             previous_on,
@@ -331,7 +335,11 @@ impl<E: Enforcer> State<E> {
 
     fn confirm(&mut self) -> Result<(), String> {
         if self.pending.take().is_none() {
-            return Err("there is no change waiting for confirmation".into());
+            return Err(if self.dropped {
+                "a change made at the device replaced the one that waited for confirmation".into()
+            } else {
+                "there is no change waiting for confirmation".into()
+            });
         }
         self.save()
     }
@@ -357,6 +365,11 @@ impl<E: Enforcer> State<E> {
             Ok(changed) => Response::success(changed),
             Err(error) => Response::failure(error),
         };
+        // A change made at the device builds on what is saved, not on one that still waits.
+        let (saved, saved_on) = match &self.pending {
+            Some(pending) if local => (pending.previous.clone(), pending.previous_on),
+            _ => (self.rules.clone(), self.on),
+        };
         match request {
             Request::Status => Response::success(Status {
                 on: self.on,
@@ -372,10 +385,10 @@ impl<E: Enforcer> State<E> {
                 }),
             }),
             Request::Rules => Response::success(&self.rules),
-            Request::Replace { rules } => changed(self, rules, self.on),
-            Request::Switch { on } => changed(self, self.rules.clone(), on),
+            Request::Replace { rules } => changed(self, rules, saved_on),
+            Request::Switch { on } => changed(self, saved, on),
             Request::Put { rule } => {
-                let mut rules = self.rules.clone();
+                let mut rules = saved;
                 match rules
                     .apps
                     .iter_mut()
@@ -384,16 +397,16 @@ impl<E: Enforcer> State<E> {
                     Some(existing) => *existing = rule,
                     None => rules.apps.push(rule),
                 }
-                changed(self, rules, self.on)
+                changed(self, rules, saved_on)
             }
             Request::Remove { app } => {
-                let mut rules = self.rules.clone();
+                let mut rules = saved;
                 let before = rules.apps.len();
                 rules.apps.retain(|rule| !same_app(&rule.app, &app));
                 if rules.apps.len() == before {
                     return Response::failure(format!("{app} has no rule"));
                 }
-                changed(self, rules, self.on)
+                changed(self, rules, saved_on)
             }
             Request::Confirm => match self.confirm() {
                 Ok(()) => Response::success(Changed { pending: None }),
@@ -466,6 +479,8 @@ impl<E: Enforcer> State<E> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
+    use std::os::unix::fs::PermissionsExt;
 
     #[derive(Default)]
     struct Kernel {
@@ -536,6 +551,32 @@ mod tests {
             assert_eq!(open(&directory).enforcer.loaded, Some(2));
             fs::remove_dir_all(directory).expect("removed");
         }
+    }
+
+    #[test]
+    fn a_change_at_the_device_drops_one_that_waits() {
+        let directory = directory("waiting");
+        let mut state = open(&directory);
+        let rule = |app: &str| {
+            serde_json::from_value(serde_json::json!({"app": app, "mode": "block"}))
+                .expect("a rule")
+        };
+        let remote = Request::Put { rule: rule("far") };
+        assert_eq!(state.handle(remote, false).error, None);
+        block(&mut state, "near");
+        let error = state
+            .handle(Request::Confirm, false)
+            .error
+            .expect("dropped");
+        assert!(error.contains("made at the device"));
+        assert_eq!(open(&directory).enforcer.loaded, Some(1));
+        assert_eq!(state.enforcer.loaded, Some(1));
+        #[cfg(unix)]
+        {
+            let saved = fs::metadata(directory.join("firewall.json")).expect("saved");
+            assert_eq!(saved.permissions().mode() & 0o777, 0o640);
+        }
+        fs::remove_dir_all(directory).expect("removed");
     }
 
     #[test]

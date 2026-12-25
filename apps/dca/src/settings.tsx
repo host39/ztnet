@@ -374,6 +374,12 @@ export function Join({ onClose }: { onClose: () => void }) {
               focus
             />
           )}
+          {kind === "own" && url?.startsWith("http://") && (
+            <Notice tone="warning">
+              This address is not encrypted. Someone on the way can pose as the server and take the
+              token.
+            </Notice>
+          )}
           <Field label="Invite Token" value={token} onChange={setToken} mono secret />
           <Field label="Device Name" value={device} onChange={setDevice} />
           {label !== device && label && <p className="note">Joins as {label}</p>}

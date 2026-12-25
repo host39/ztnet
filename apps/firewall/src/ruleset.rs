@@ -241,6 +241,8 @@ pub fn generate(inputs: &Inputs<'_>) -> String {
             "\tchain dns {\n",
             "\t\ttype filter hook input priority filter; policy accept;\n",
             "\t\tct state != { established, untracked } accept\n",
+            // A question of this device only: not an answer on a connection the other side opened.
+            "\t\tct direction original accept\n",
             "\t\tudp sport 53 queue num 1 bypass\n",
             "\t\ttcp sport 53 queue num 1 bypass\n",
             "\t}\n",
@@ -480,7 +482,7 @@ mod tests {
         assert!(text.contains("log prefix \"ztnet 1 app\" group 1\n\t\tdrop"));
         assert!(text.contains("log prefix \"ztnet 0 sites\" group 1"));
         assert!(!text.contains("chain app2"));
-        assert!(text.contains("ct state != { established, untracked } accept\n\t\tudp sport 53"));
+        assert!(text.contains("ct direction original accept\n\t\tudp sport 53"));
         assert!(text.contains("meta skuid >= 1000 queue num 0\n"));
         assert!(text.contains("chain route {"));
         assert!(text.contains("chain postrouting {"));

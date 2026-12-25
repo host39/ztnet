@@ -51,7 +51,7 @@ Each country is its own exit node, so members choose a country by choosing the e
 
 ## When the Tunnel Is Down
 
-- Traffic waits in the tunnel interface; it never falls back to the lab's own uplink. If the interface itself is gone, a firewall rule in the container drops the traffic.
+- Traffic waits in the tunnel interface; it never falls back to the lab's own uplink. If the interface itself is gone, a firewall rule in the container drops the traffic. The rule covers what the exit forwards, not the DNS questions that it answers itself for devices: without the interface those can leave through the lab's own line until the exit is withdrawn.
 - About three minutes after Proton's last answer the exit is withdrawn, and it is offered again once the tunnel is back. A device that still has it selected has no internet until then, or until it picks another exit.
 - The exit joins the tailnet only after Proton first connects.
 - Both containers come back by themselves after a crash or a reboot. After stopping `protonvpn` by hand, run `docker compose up -d`: Docker does not start the Tailscale container again while the network it joins is gone.
