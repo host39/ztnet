@@ -631,8 +631,13 @@ open class UninitializedApp : Application() {
     }
   }
 
-  fun startVPN() {
-    val intent = Intent(this, IPNService::class.java).apply { action = IPNService.ACTION_START_VPN }
+  fun startVPN() = sendStart(IPNService.ACTION_START_VPN)
+
+  // ZTNET trusted networks: the start after a pause, which is not the member's own.
+  fun resumeVPN() = sendStart(IPNService.ACTION_RESUME_VPN)
+
+  private fun sendStart(start: String) {
+    val intent = Intent(this, IPNService::class.java).apply { action = start }
     // FLAG_UPDATE_CURRENT ensures that if the intent is already pending, the existing intent will
     // be updated rather than creating multiple redundant instances.
     val pendingIntent =

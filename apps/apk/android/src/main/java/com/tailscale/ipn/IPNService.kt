@@ -92,6 +92,21 @@ open class IPNService : VpnService(), libtailscale.IPNService {
           Libtailscale.requestVPN(this)
           START_STICKY
         }
+        // ZTNET trusted networks: the start after a pause. ZTNET may have been turned off, or
+        // come home again, since that was decided, and only the member turns it on.
+        ACTION_RESUME_VPN -> {
+          closed = false
+          showForegroundNotification()
+          val off = TrustedNetworks.staysOff(this)
+          if (!off) app.setWantRunning(true)
+          if (!off || Firewall.enabled()) {
+            Libtailscale.requestVPN(this)
+            START_STICKY
+          } else {
+            close()
+            START_NOT_STICKY
+          }
+        }
         // ZTNET firewall: the VPN service without a change to WantRunning.
         ACTION_START_FIREWALL -> {
           closed = false
@@ -290,6 +305,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
 
   companion object {
     const val ACTION_START_VPN = "com.tailscale.ipn.START_VPN"
+    const val ACTION_RESUME_VPN = "io.github.host39.ztnet.RESUME_VPN"
     const val ACTION_START_FIREWALL = "io.github.host39.ztnet.START_FIREWALL"
     const val ACTION_STOP_VPN = "com.tailscale.ipn.STOP_VPN"
     const val ACTION_RESTART_VPN = "com.tailscale.ipn.RESTART_VPN"
