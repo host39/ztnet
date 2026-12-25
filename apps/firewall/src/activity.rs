@@ -76,6 +76,32 @@ impl Activity {
         self.trim(now);
     }
 
+    /// Moves entries to the program an app runs now, so they stay with its rule.
+    #[cfg(any(windows, test))]
+    pub fn rename(&mut self, current: impl Fn(&str) -> Option<String>) {
+        for mut entry in std::mem::take(&mut self.entries) {
+            if let Some(app) = current(&entry.app)
+                && app != entry.app
+            {
+                entry.app = app;
+                self.changed = true;
+            }
+            let same = self.entries.iter_mut().find(|one| {
+                one.app == entry.app
+                    && one.destination == entry.destination
+                    && one.reason == entry.reason
+            });
+            if let Some(one) = same {
+                one.count += entry.count;
+                one.first = one.first.min(entry.first);
+                one.last = one.last.max(entry.last);
+                one.domain = one.domain.take().or(entry.domain);
+            } else {
+                self.entries.push(entry);
+            }
+        }
+    }
+
     /// Drops entries older than seven days, then the least recent ones beyond the cap.
     fn trim(&mut self, now: u64) {
         self.entries
@@ -108,6 +134,18 @@ impl Activity {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn follows_an_app_to_its_new_path() {
+        let mut activity = Activity::default();
+        let address: IpAddr = "192.0.2.1".parse().expect("ip");
+        activity.record("/app-1/chat", address, None, Reason::App, 10);
+        activity.record("/app-2/chat", address, None, Reason::App, 20);
+        activity.rename(|_| Some("/app-2/chat".into()));
+        let list = activity.list(20);
+        assert_eq!(list.len(), 1);
+        assert_eq!((list[0].app.as_str(), list[0].count), ("/app-2/chat", 2));
+    }
 
     #[test]
     fn folds_repeats_and_keeps_limits() {

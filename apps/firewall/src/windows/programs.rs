@@ -26,6 +26,12 @@ pub fn of(app: &str) -> Vec<PathBuf> {
     programs
 }
 
+/// The newest version of a program that keeps each in a folder of its own.
+pub fn current(app: &str) -> Option<String> {
+    let newest = versioned::all(Path::new(app)).pop()?;
+    newest.into_os_string().into_string().ok()
+}
+
 /// `Name_hash` is installed as `Name_1.2.3.4_x64__hash`, or without a version for Windows' own.
 fn packaged(family: &str) -> Vec<PathBuf> {
     let Some((name, publisher)) = family.rsplit_once('_') else {

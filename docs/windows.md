@@ -31,6 +31,12 @@ The list of apps has Microsoft Edge WebView2 as a program of its own. Its rule h
 
 The window says this for a program that brings `WebView2Loader.dll`. It cannot look into the folder of a Store app, so there it says it for every one that has a rule.
 
+## New Versions of an App
+
+A rule for a program in a version folder covers every version and moves to the newest within a second. Two rules that turn out to be one app, from a backup for example, become the stricter one. A Store app's new package is picked up within 15 seconds, and runs without its rule until then.
+
+A restore from Remote Desktop waits for Keep The Change on the Firewall page, like every change from there.
+
 ## Commands
 
 `C:\Program Files\ZTNET\ztnet.exe` has the commands of the Linux one, without `sudo`:

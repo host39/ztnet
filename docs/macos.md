@@ -54,6 +54,10 @@ Nothing runs as root and nothing is installed outside the app. The window runs `
 | The log of `ztnet watch`: its own errors, never traffic ([ADR-004](adr/004-no-traffic-logs.md)) | `~/Library/Logs/ZTNET.log` |
 | Tailscale | The local API of the app from Tailscale's site, of the one from the App Store, or of `tailscaled` alone |
 
+## Limits
+
+- ZTNET reaches the Tailscale app through the port that the app leaves in a file. If the app has ended, another account on the Mac can listen on that port and receive what ZTNET sends, the invite token of a join included. Tailscale's own command does the same. Join a network only while the Tailscale app runs, and on a Mac whose other accounts you trust.
+
 ## Working on It
 
 | Path | What it is |

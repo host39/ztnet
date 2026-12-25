@@ -136,6 +136,10 @@ fn keep(shared: &Shared) {
         tick += 1;
         let mut state = lock(shared);
         state.expire();
+        // A new version of an app is under its rule within a second.
+        if let Err(error) = state.follow(programs::current) {
+            tracing::error!(%error, "firewall.follow_failed");
+        }
         if tick.is_multiple_of(5) {
             state.restore();
         }
@@ -243,8 +247,25 @@ fn network_request(shared: &Shared, connection: &mut Connection) -> io::Result<R
     })
 }
 
+/// A request about one version of an app is about the one that runs now.
+fn newest(request: Request) -> Request {
+    let name = |app: String| programs::current(&app).unwrap_or(app);
+    match request {
+        Request::Put { mut rule } => {
+            rule.app = name(rule.app);
+            Request::Put { rule }
+        }
+        Request::Remove { app } => Request::Remove { app: name(app) },
+        Request::Replace { rules } => Request::Replace {
+            rules: rules.followed(programs::current),
+        },
+        other => other,
+    }
+}
+
 /// Answers a request about the firewall.
 pub fn answer(shared: &Shared, request: Request, local: bool) -> Response {
+    let request = newest(request);
     let refused = match &request {
         Request::Put { rule } => possible(rule).and_then(|()| present(rule)),
         Request::Replace { rules } => rules.apps.iter().try_for_each(possible),
