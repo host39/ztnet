@@ -11,6 +11,7 @@ ZTNET is a thin layer over the official Tailscale clients, working with hosted T
 | Product and scope | [Idea](docs/product/idea.md), [requirements](docs/product/requirements.md) and [traceability](docs/product/traceability.md) |
 | Decisions | [ADRs](docs/adr/README.md) |
 | Upstream app | [Upstream Android rule](.claude/rules/upstream-android.md); list every change to an upstream file in the [README](README.md#our-custom-changes) |
+| Security review | [ZTNET security review](.claude/skills/ztnet-security-review/SKILL.md) |
 | Apps, checks, sync and hooks | [Working on the repository](docs/dev.md) and [Rust imports and logging](.claude/rules/rust-imports.md) |
 | Maintenance | [Dependency updates](docs/dependency-updates.md) and [template conventions](docs/template.md): what applies here and what does not |
 
