@@ -71,6 +71,6 @@ Archivo for headings and Inter for body text. The wordmark is Inter Display Bold
 - Use the files as they are: no stretching, rotating, outlines, shadows or gradients.
 - On dark backgrounds use the on-dark icon and the `-white` lockup and wordmark.
 
-## Trademark
+## Branding Permissions
 
-The ZTNET logo™ is a trademark of this project. The repository's license does not cover it or the image files in this folder, and nobody may use them for another project. See [TRADEMARKS.md](../../TRADEMARKS.md).
+See [BRANDING.md](../../BRANDING.md) for logo and icon reuse, including in forks.
