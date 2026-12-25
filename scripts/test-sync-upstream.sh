@@ -81,7 +81,58 @@ grep -q '^<<<<<<<' "$FORK/apps/apk/config.txt" || fail "no conflict markers"
 [[ "$(env_ref)" == "release-branch/1.6" ]] || fail "upstream.env not updated on conflict"
 pass "conflict exits 2 and leaves markers"
 
-# 4. A dirty tree is refused.
+# 4. The pull request step repeats what an earlier run did not finish. A stand-in plays gh.
+git -C "$FORK" reset --quiet --hard
+ORIGIN="$WORK/origin"
+git init --quiet --bare "$ORIGIN"
+git -C "$FORK" remote add origin "$ORIGIN"
+mkdir "$WORK/bin"
+cat > "$WORK/bin/gh" <<'GH'
+#!/usr/bin/env bash
+# $GH_STATE holds what the repository has: pr (its state), ci, and deny (no permission).
+echo "$1 $2" >> "$GH_STATE/calls"
+case "$1 $2" in
+  "pr list") [[ "$*" != *--head* || ! -e "$GH_STATE/pr" ]] || echo "$(< "$GH_STATE/pr") https://pr/1" ;;
+  "pr create")
+    [[ ! -e "$GH_STATE/deny" ]] || { echo "GitHub Actions is not permitted to create pull requests" >&2; exit 1; }
+    echo OPEN > "$GH_STATE/pr"
+    echo https://pr/1
+    ;;
+  "run list") if [[ -e "$GH_STATE/ci" ]]; then echo 1; else echo 0; fi ;;
+  "workflow run") touch "$GH_STATE/ci" ;;
+esac
+GH
+chmod +x "$WORK/bin/gh"
+cp "$(dirname "$SCRIPT")/open-sync-pr.sh" "$WORK/open-sync-pr.sh"
+export GH_STATE="$WORK/gh"
+mkdir "$GH_STATE"
+open_pr() {
+  : > "$GH_STATE/calls"
+  (cd "$FORK" && PATH="$WORK/bin:$PATH" REF=release-branch/1.6 COMMIT=0123456789ab BRANCH=upstream-sync/0123456789ab \
+    REPO=owner/repo bash "$WORK/open-sync-pr.sh" >"$WORK/out" 2>&1) && status=0 || status=$?
+}
+touch "$GH_STATE/deny"
+open_pr
+[[ "$status" -ne 0 ]] || fail "a refused pull request ended green"
+open_pr
+[[ "$status" -ne 0 ]] || fail "the next run did not try the pull request again"
+grep -qx "pr create" "$GH_STATE/calls" || fail "no second attempt"
+rm "$GH_STATE/deny"
+git -C "$FORK" commit --quiet --allow-empty -m "another run, another commit"
+open_pr
+[[ "$status" -eq 0 && -e "$GH_STATE/pr" && -e "$GH_STATE/ci" ]] || { cat "$WORK/out"; fail "missing pull request not opened"; }
+rm "$GH_STATE/ci"
+open_pr
+[[ "$status" -eq 0 && -e "$GH_STATE/ci" ]] || fail "CI not started again"
+grep -qx "pr create" "$GH_STATE/calls" && fail "a second pull request"
+echo CLOSED > "$GH_STATE/pr"
+rm "$GH_STATE/ci"
+open_pr
+[[ "$status" -eq 0 && ! -e "$GH_STATE/ci" ]] || fail "a closed pull request was touched"
+grep -qx "pr create" "$GH_STATE/calls" && fail "a closed pull request was opened again"
+pass "a missing pull request is opened from the waiting branch, and a closed one stays closed"
+
+# 5. A dirty tree is refused.
 git -C "$FORK" reset --quiet --hard
 echo dirty > "$FORK/apps/apk/app.txt"
 run
