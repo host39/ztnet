@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::cli::{complain, say, timestamp};
-use crate::control::{Changed, Request};
+use crate::control::{Changed, Damage, Request, Status};
 use crate::device::Device;
 use crate::platform::{self, PLATFORM};
 use crate::rules::{AppRule, Mode, Rules};
@@ -418,6 +418,19 @@ fn firewall_rules(device: &impl Device) -> Result<Rules, String> {
     serde_json::from_value(rules).map_err(|error| error.to_string())
 }
 
+/// A backup of rules that could not be read would hold none, and restoring it would remove them
+/// all.
+fn refuse_lost(device: &impl Device) -> Result<(), String> {
+    let status: Status = serde_json::from_value(device.firewall(Request::Status)?)
+        .map_err(|error| error.to_string())?;
+    if status.damaged == Some(Damage::Lost) {
+        return Err(
+            "the firewall rules cannot be read; save a rule or restore a backup first".into(),
+        );
+    }
+    Ok(())
+}
+
 /// Returns the seconds left to confirm a change from a remote session.
 fn replace_firewall(rules: &Rules, device: &impl Device) -> Result<Option<u64>, String> {
     let request = Request::Replace {
@@ -472,6 +485,7 @@ pub fn run<Apply: FnOnce() -> Result<Option<u64>, String>>(
 pub fn document(device: &impl Device) -> Result<String, String> {
     let _lock = lock()?;
     let backup = current(&TrustedFiles::new(), &Tailscaled::read()?, device)?;
+    refuse_lost(device)?;
     serde_json::to_string_pretty(&backup).map_err(|error| error.to_string())
 }
 

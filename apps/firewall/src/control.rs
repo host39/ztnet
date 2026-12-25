@@ -67,6 +67,16 @@ impl Response {
     }
 }
 
+/// What stands in for a damaged rule document.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Damage {
+    /// The copy of the last good rules.
+    Copy,
+    /// Nothing: no rule is enforced.
+    Lost,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Status {
     /// Whether the member has the firewall on.
@@ -77,6 +87,9 @@ pub struct Status {
     /// Cgroups the helper has matched to a rule or found to be no app; on Windows the programs
     /// that have a rule.
     pub cgroups: usize,
+    /// The rule document could not be read, until a saved change repairs it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub damaged: Option<Damage>,
     /// Seconds left to confirm a change made from a remote session.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending: Option<u64>,

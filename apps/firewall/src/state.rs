@@ -4,14 +4,14 @@
 
 use std::collections::HashMap;
 use std::fs;
-use std::io;
+use std::io::{self, Write as _};
 use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::activity::Activity;
-use crate::control::{Changed, Request, Response, Status};
+use crate::control::{Changed, Damage, Request, Response, Status};
 use crate::rules::{Network, Policy, Reason, Rules, same_app};
 
 /// How many resolved addresses the helper remembers.
@@ -89,6 +89,8 @@ pub struct State<E> {
     on: bool,
     pub policy: Policy,
     pending: Option<Pending>,
+    /// The rule document could not be read at the start; a saved change repairs it.
+    damaged: Option<Damage>,
     resolved: HashMap<(IpAddr, String), Instant>,
     pub enforcer: E,
     activity: Activity,
@@ -108,26 +110,74 @@ pub fn unix_now() -> u64 {
         .map_or(0, |elapsed| elapsed.as_secs())
 }
 
-/// Reads the rule document; a missing file is an empty one.
-fn read_rules(path: &Path) -> Result<Rules, String> {
-    match fs::read(path) {
-        Ok(bytes) => {
-            serde_json::from_slice(&bytes).map_err(|error| format!("{}: {error}", path.display()))
+/// The last good rule document, beside the current one. It holds when a power cut or a damaged
+/// disk leaves the current one unreadable.
+fn good_copy(path: &Path) -> PathBuf {
+    path.with_extension("good")
+}
+
+/// Reads and checks a rule document; None when there is no file.
+fn read_rules(path: &Path) -> Result<Option<Rules>, String> {
+    let failed = |error: &dyn std::fmt::Display| format!("{}: {error}", path.display());
+    let bytes = match fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(failed(&error)),
+    };
+    let rules: Rules = serde_json::from_slice(&bytes).map_err(|error| failed(&error))?;
+    rules.validate().map_err(|error| failed(&error))?;
+    Ok(Some(rules))
+}
+
+/// The saved rules, and what had to stand in for a damaged document. A missing document is an
+/// empty one.
+fn saved_rules(path: &Path) -> (Rules, Option<Damage>) {
+    match read_rules(path) {
+        Ok(rules) => (rules.unwrap_or_default(), None),
+        Err(error) => {
+            tracing::error!(%error, "firewall.rules.damaged");
+            match read_rules(&good_copy(path)) {
+                Ok(Some(rules)) => (rules, Some(Damage::Copy)),
+                // Nothing is blocked: the member may have turned the firewall off, and most
+                // apps have no rule.
+                _ => (Rules::default(), Some(Damage::Lost)),
+            }
         }
-        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Rules::default()),
-        Err(error) => Err(format!("{}: {error}", path.display())),
     }
 }
 
-/// Writes the rule document with a rename, readable by everyone and written only by root.
+/// Writes the rule document and its good copy, each on the disk before it takes its name,
+/// readable by everyone and written only by root.
 fn write_rules(path: &Path, rules: &Rules) -> Result<(), String> {
-    let temporary = path.with_extension("tmp");
     let mut bytes = serde_json::to_vec_pretty(rules).map_err(|error| error.to_string())?;
     bytes.push(b'\n');
-    fs::write(&temporary, bytes)
-        .and_then(|()| readable(&temporary))
-        .and_then(|()| fs::rename(&temporary, path))
+    write_file(path, &bytes)
+        .and_then(|()| write_file(&good_copy(path), &bytes))
         .map_err(|error| format!("cannot save {}: {error}", path.display()))
+}
+
+fn write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let temporary = path.with_extension("tmp");
+    let mut file = fs::File::create(&temporary)?;
+    file.write_all(bytes)?;
+    file.sync_all()?;
+    readable(&temporary)?;
+    fs::rename(&temporary, path)?;
+    sync_directory(path)
+}
+
+#[cfg(unix)]
+fn sync_directory(path: &Path) -> io::Result<()> {
+    match path.parent() {
+        Some(directory) => fs::File::open(directory)?.sync_all(),
+        None => Ok(()),
+    }
+}
+
+/// Windows does not open a directory for this.
+#[cfg(windows)]
+fn sync_directory(_path: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 #[cfg(unix)]
@@ -160,7 +210,13 @@ fn enforced(rules: &Rules, on: bool) -> Result<Policy, String> {
 impl<E: Enforcer> State<E> {
     /// Reads the saved rules and enforces them.
     pub fn open(options: Options, enforcer: E) -> Result<Self, String> {
-        let rules = read_rules(&options.rules)?;
+        let (rules, damaged) = saved_rules(&options.rules);
+        if damaged.is_none()
+            && options.rules.exists()
+            && let Err(error) = write_rules(&options.rules, &rules)
+        {
+            tracing::warn!(%error, "firewall.rules.copy_failed");
+        }
         let on = !off_file(&options).exists();
         let policy = enforced(&rules, on)
             .map_err(|error| format!("{}: {error}", options.rules.display()))?;
@@ -171,6 +227,7 @@ impl<E: Enforcer> State<E> {
             on,
             policy,
             pending: None,
+            damaged,
             resolved: HashMap::new(),
             enforcer,
             activity,
@@ -190,7 +247,15 @@ impl<E: Enforcer> State<E> {
         }
     }
 
-    fn save(&self) -> Result<(), String> {
+    fn save(&mut self) -> Result<(), String> {
+        if self.damaged.is_some() {
+            // Kept beside the new one, for whoever wants to read what was in it.
+            let broken = self.options.rules.with_extension("broken");
+            // A copy, so the current file is there until the new one takes its place.
+            if let Err(error) = fs::copy(&self.options.rules, broken) {
+                tracing::warn!(%error, "firewall.rules.keep_failed");
+            }
+        }
         write_rules(&self.options.rules, &self.rules)?;
         let path = off_file(&self.options);
         let result = if self.on {
@@ -201,7 +266,9 @@ impl<E: Enforcer> State<E> {
         } else {
             fs::write(&path, "")
         };
-        result.map_err(|error| format!("cannot save {}: {error}", path.display()))
+        result.map_err(|error| format!("cannot save {}: {error}", path.display()))?;
+        self.damaged = None;
+        Ok(())
     }
 
     fn resolved(&self, now: Instant) -> Vec<Resolved> {
@@ -294,6 +361,7 @@ impl<E: Enforcer> State<E> {
             Request::Status => Response::success(Status {
                 on: self.on,
                 enforcing: self.enforcer.enforcing(&self.policy),
+                damaged: self.damaged,
                 apps: self.rules.apps.len(),
                 cgroups: self.enforcer.known(),
                 pending: self.pending.as_ref().map(|pending| {
@@ -448,6 +516,38 @@ mod tests {
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).expect("a directory");
         path
+    }
+
+    #[test]
+    fn an_empty_or_cut_file_leaves_the_last_good_rules() {
+        for (name, damaged) in [("empty", ""), ("cut", "{\"apps\": [{\"app\"")] {
+            let directory = directory(name);
+            block(&mut open(&directory), "one");
+            fs::write(directory.join("firewall.json"), damaged).expect("damage");
+            let mut state = open(&directory);
+            assert_eq!(state.enforcer.loaded, Some(1));
+            assert_eq!(status(&mut state).damaged, Some(Damage::Copy));
+            block(&mut state, "two");
+            assert_eq!(status(&mut state).damaged, None);
+            assert_eq!(
+                fs::read_to_string(directory.join("firewall.broken")).expect("kept"),
+                damaged
+            );
+            assert_eq!(open(&directory).enforcer.loaded, Some(2));
+            fs::remove_dir_all(directory).expect("removed");
+        }
+    }
+
+    #[test]
+    fn without_a_good_copy_nothing_is_blocked_and_a_change_repairs() {
+        let directory = directory("lost");
+        fs::write(directory.join("firewall.json"), "{").expect("damage");
+        let mut state = open(&directory);
+        assert_eq!(state.enforcer.loaded, Some(0));
+        assert_eq!(status(&mut state).damaged, Some(Damage::Lost));
+        block(&mut state, "one");
+        assert_eq!(open(&directory).enforcer.loaded, Some(1));
+        fs::remove_dir_all(directory).expect("removed");
     }
 
     #[test]

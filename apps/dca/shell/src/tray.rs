@@ -135,7 +135,8 @@ fn firewall(state: &Value) -> String {
     if state["firewall"]["status"]["on"] == false {
         return "Off".into();
     }
-    if state["firewall"]["status"]["enforcing"] == false {
+    let status = &state["firewall"]["status"];
+    if status["enforcing"] == false || status["damaged"] == "lost" {
         return "Not Enforced".into();
     }
     let blocked = state["firewall"]["rules"]["apps"]

@@ -64,7 +64,7 @@ export type Attempt = {
 };
 
 export type Firewall = {
-  status: { on: boolean; enforcing: boolean; pending?: number };
+  status: { on: boolean; enforcing: boolean; damaged?: "copy" | "lost"; pending?: number };
   rules: { apps: AppRule[] };
   activity: Attempt[];
 };
