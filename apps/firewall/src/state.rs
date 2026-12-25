@@ -329,6 +329,19 @@ impl<E: Enforcer> State<E> {
         })
     }
 
+    /// Keeps each rule on the version of its program that runs now (`Rules::followed`). A change
+    /// that waits for its confirmation is left alone, because this saves.
+    #[cfg(windows)]
+    pub fn follow(&mut self, current: impl Fn(&str) -> Option<String>) -> Result<(), String> {
+        let rules = self.rules.followed(&current);
+        if self.pending.is_some() || rules == self.rules {
+            return Ok(());
+        }
+        self.apply(rules, self.on)?;
+        self.activity.rename(current);
+        self.save()
+    }
+
     fn confirm(&mut self) -> Result<(), String> {
         if self.pending.take().is_none() {
             return Err("there is no change waiting for confirmation".into());

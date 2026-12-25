@@ -11,7 +11,7 @@ import {
 } from "@app/model";
 import { Button, Card, Dialog, Field, Notice, PageHead, Row, Segments, Switch } from "@app/parts";
 import type { Preview } from "@app/state";
-import { hasFirewall, onMac, systemName, trayName } from "@app/system";
+import { hasFirewall, onMac, onWindows, systemName, trayName } from "@app/system";
 import { ACCENTS, type Look, readLook, saveLook } from "@app/theme";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
@@ -267,7 +267,7 @@ function Restore({
   preview: Preview;
   onClose: () => void;
 }) {
-  const { ask, tell, say } = useApp();
+  const { ask, tell, say, go } = useApp();
   const [busy, setBusy] = useState(false);
   const same = preview.changes.length === 0;
   const list = (lines: string[]): ReactNode => (
@@ -298,11 +298,14 @@ function Restore({
             onClick={async () => {
               setBusy(true);
               const done = await ask<{ pending: number | null }>({ op: "restore", backup });
-              // The restore ran in a service, which the firewall takes for a remote session.
-              if (done?.pending) await tell({ op: "confirm" });
+              // On Linux the restore ran in a service, which the firewall takes for a remote
+              // session. Windows knows where the member sits, so there they confirm it.
+              const waits = Boolean(done?.pending) && onWindows;
+              if (done?.pending && !onWindows) await tell({ op: "confirm" });
               setBusy(false);
               if (done === null) return;
-              say("Restored");
+              if (waits) go("firewall");
+              say(waits ? "Restored. Keep the change, or it is undone" : "Restored");
               onClose();
             }}
           >

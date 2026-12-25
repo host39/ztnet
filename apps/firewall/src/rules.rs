@@ -16,6 +16,52 @@ pub struct Rules {
     pub apps: Vec<AppRule>,
 }
 
+#[cfg(any(windows, test))]
+impl Rules {
+    /// The rules named by the program each app runs now, where `current` knows one. Rules that
+    /// turn out to be one app become the strictest of them: two site lists keep what both list,
+    /// and block when that is nothing.
+    pub fn followed(&self, current: impl Fn(&str) -> Option<String>) -> Self {
+        let mut apps: Vec<AppRule> = Vec::new();
+        for rule in &self.apps {
+            let mut rule = rule.clone();
+            if let Some(app) = current(&rule.app) {
+                rule.app = app;
+            }
+            match apps.iter_mut().find(|one| same_app(&one.app, &rule.app)) {
+                Some(one) => one.tighten(rule),
+                None => apps.push(rule),
+            }
+        }
+        Self { apps }
+    }
+}
+
+#[cfg(any(windows, test))]
+impl AppRule {
+    fn tighten(&mut self, other: Self) {
+        if other.mode.strictness() > self.mode.strictness() {
+            *self = other;
+        } else if self.mode == Mode::Limit && other.mode == Mode::Limit {
+            self.sites.retain(|site| other.sites.contains(site));
+            if self.sites.is_empty() {
+                self.mode = Mode::Block;
+            }
+        }
+    }
+}
+
+#[cfg(any(windows, test))]
+impl Mode {
+    fn strictness(self) -> u8 {
+        match self {
+            Self::Allow => 0,
+            Self::Limit => 1,
+            Self::Block => 2,
+        }
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct AppRule {
@@ -302,6 +348,49 @@ mod tests {
 
     fn rules(json: &str) -> Rules {
         serde_json::from_str(json).expect("rule document")
+    }
+
+    #[test]
+    fn keeps_one_rule_for_an_app_with_two_versions() {
+        let rule = |app: &str, mode| AppRule {
+            app: app.into(),
+            mode,
+            sites: Vec::new(),
+            networks: None,
+            skip_exit: false,
+        };
+        let rules = Rules {
+            apps: vec![
+                rule("/app-1/chat", Mode::Allow),
+                rule("/app-2/chat", Mode::Block),
+                rule("/app-3/chat", Mode::Limit),
+                rule("/other", Mode::Allow),
+            ],
+        };
+        let newest = |app: &str| app.ends_with("/chat").then(|| "/app-3/chat".to_string());
+        assert_eq!(
+            rules.followed(newest).apps,
+            [
+                rule("/app-3/chat", Mode::Block),
+                rule("/other", Mode::Allow)
+            ]
+        );
+
+        let limited = |app: &str, sites: &[&str]| AppRule {
+            sites: sites.iter().map(ToString::to_string).collect(),
+            ..rule(app, Mode::Limit)
+        };
+        let two = |first, second| {
+            let apps = vec![
+                limited("/app-1/chat", first),
+                limited("/app-2/chat", second),
+            ];
+            Rules { apps }.followed(newest).apps
+        };
+        let both = two(&["a.example", "b.example"], &["b.example", "c.example"]);
+        assert_eq!(both, [limited("/app-3/chat", &["b.example"])]);
+        let none = two(&["a.example"], &["c.example"]);
+        assert_eq!(none, [rule("/app-3/chat", Mode::Block)]);
     }
 
     #[test]
