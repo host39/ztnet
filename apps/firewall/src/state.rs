@@ -63,8 +63,8 @@ pub trait Enforcer {
     fn load(&mut self, policy: &Policy, resolved: &[Resolved]) -> Result<(), String>;
     /// Opens newly resolved addresses for the apps that list their names.
     fn open(&mut self, policy: &Policy, resolved: &[Resolved]) -> Result<(), String>;
-    /// Whether the system holds the rules right now.
-    fn enforcing(&self) -> bool;
+    /// Whether the system holds the rules of this policy right now.
+    fn enforcing(&self, policy: &Policy) -> bool;
     /// How many programs it has told apart.
     fn known(&self) -> usize;
 }
@@ -180,6 +180,16 @@ impl<E: Enforcer> State<E> {
         Ok(state)
     }
 
+    /// Puts the rules back when something else removed them, such as `nft flush ruleset`.
+    pub fn restore(&mut self) {
+        if !self.enforcer.enforcing(&self.policy) {
+            tracing::warn!("firewall.rules.gone");
+            if let Err(error) = self.load() {
+                tracing::error!(%error, "firewall.rules.restore_failed");
+            }
+        }
+    }
+
     fn save(&self) -> Result<(), String> {
         write_rules(&self.options.rules, &self.rules)?;
         let path = off_file(&self.options);
@@ -283,7 +293,7 @@ impl<E: Enforcer> State<E> {
         match request {
             Request::Status => Response::success(Status {
                 on: self.on,
-                enforcing: self.enforcer.enforcing(),
+                enforcing: self.enforcer.enforcing(&self.policy),
                 apps: self.rules.apps.len(),
                 cgroups: self.enforcer.known(),
                 pending: self.pending.as_ref().map(|pending| {
@@ -382,5 +392,73 @@ impl<E: Enforcer> State<E> {
     pub fn forget_expired(&mut self) {
         let now = Instant::now();
         self.resolved.retain(|_, expires| *expires > now);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Kernel {
+        loaded: Option<usize>,
+    }
+
+    impl Enforcer for Kernel {
+        fn load(&mut self, policy: &Policy, _: &[Resolved]) -> Result<(), String> {
+            self.loaded = Some(policy.apps.len());
+            Ok(())
+        }
+        fn open(&mut self, _: &Policy, _: &[Resolved]) -> Result<(), String> {
+            Ok(())
+        }
+        fn enforcing(&self, policy: &Policy) -> bool {
+            self.loaded == Some(policy.apps.len())
+        }
+        fn known(&self) -> usize {
+            0
+        }
+    }
+
+    fn options(directory: &Path) -> Options {
+        Options {
+            rules: directory.join("firewall.json"),
+            state: directory.into(),
+            confirm: Duration::from_secs(60),
+        }
+    }
+
+    fn open(directory: &Path) -> State<Kernel> {
+        State::open(options(directory), Kernel::default()).expect("starts")
+    }
+
+    fn status(state: &mut State<Kernel>) -> Status {
+        let response = state.handle(Request::Status, true);
+        serde_json::from_value(response.result.expect("data")).expect("a status")
+    }
+
+    fn block(state: &mut State<Kernel>, app: &str) {
+        let rule = serde_json::from_value(serde_json::json!({"app": app, "mode": "block"}))
+            .expect("a rule");
+        assert_eq!(state.handle(Request::Put { rule }, true).error, None);
+    }
+
+    fn directory(name: &str) -> PathBuf {
+        let path = std::env::temp_dir().join(format!("ztnet-state-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path).expect("a directory");
+        path
+    }
+
+    #[test]
+    fn rules_that_are_gone_are_put_back() {
+        let directory = directory("gone");
+        let mut state = open(&directory);
+        block(&mut state, "one");
+        state.enforcer.loaded = None;
+        assert!(!status(&mut state).enforcing);
+        state.restore();
+        assert!(status(&mut state).enforcing);
+        fs::remove_dir_all(directory).expect("removed");
     }
 }

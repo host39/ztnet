@@ -98,8 +98,8 @@ impl Enforcer for Nftables {
         system::nft(&commands)
     }
 
-    fn enforcing(&self) -> bool {
-        system::table_loaded()
+    fn enforcing(&self, policy: &Policy) -> bool {
+        system::table_loaded(!policy.apps.is_empty())
     }
 
     fn known(&self) -> usize {
@@ -264,7 +264,7 @@ fn log_loop(mut log: Log, shared: &Shared) -> io::Result<()> {
     }
 }
 
-/// Rolls back unconfirmed remote changes, follows route changes, saves Activity and forgets
+/// Rolls back unconfirmed remote changes, puts back rules that are gone, follows route changes, saves Activity and forgets
 /// cgroups that are gone.
 fn timer_loop(shared: &Shared) -> io::Result<()> {
     let mut tick: u64 = 0;
@@ -273,6 +273,9 @@ fn timer_loop(shared: &Shared) -> io::Result<()> {
         tick += 1;
         let mut state = lock(shared);
         state.expire();
+        if tick.is_multiple_of(5) {
+            state.restore();
+        }
         if tick.is_multiple_of(15) {
             let routes = system::routes();
             if routes != state.enforcer.routes {

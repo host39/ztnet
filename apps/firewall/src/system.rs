@@ -33,10 +33,15 @@ pub fn nft(commands: &str) -> Result<(), String> {
     }
 }
 
-/// Whether the kernel holds ZTNET's table.
-pub fn table_loaded() -> bool {
+/// Whether the kernel holds ZTNET's table and, with `rules`, the chain that decides.
+pub fn table_loaded(rules: bool) -> bool {
+    let what: &[&str] = if rules {
+        &["list", "chain", "inet", "ztnet", "output"]
+    } else {
+        &["list", "table", "inet", "ztnet"]
+    };
     Command::new("nft")
-        .args(["list", "table", "inet", "ztnet"])
+        .args(what)
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .status()

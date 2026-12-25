@@ -29,10 +29,10 @@ use windows::Win32::NetworkManagement::WindowsFilteringPlatform::{
     FWPM_PROVIDER_FLAG_PERSISTENT, FWPM_PROVIDER0, FWPM_SESSION_FLAG_DYNAMIC, FWPM_SESSION0,
     FWPM_SUBLAYER_FLAG_PERSISTENT, FWPM_SUBLAYER0, FwpmEngineClose0, FwpmEngineOpen0,
     FwpmEngineSetOption0, FwpmFilterAdd0, FwpmFilterCreateEnumHandle0, FwpmFilterDeleteById0,
-    FwpmFilterDestroyEnumHandle0, FwpmFilterEnum0, FwpmFreeMemory0, FwpmGetAppIdFromFileName0,
-    FwpmNetEventSubscribe0, FwpmNetEventUnsubscribe0, FwpmProviderAdd0, FwpmProviderDeleteByKey0,
-    FwpmSubLayerAdd0, FwpmSubLayerDeleteByKey0, FwpmSubLayerGetByKey0, FwpmTransactionAbort0,
-    FwpmTransactionBegin0, FwpmTransactionCommit0,
+    FwpmFilterDestroyEnumHandle0, FwpmFilterEnum0, FwpmFilterGetById0, FwpmFreeMemory0,
+    FwpmGetAppIdFromFileName0, FwpmNetEventSubscribe0, FwpmNetEventUnsubscribe0, FwpmProviderAdd0,
+    FwpmProviderDeleteByKey0, FwpmSubLayerAdd0, FwpmSubLayerDeleteByKey0, FwpmSubLayerGetByKey0,
+    FwpmTransactionAbort0, FwpmTransactionBegin0, FwpmTransactionCommit0,
 };
 use windows::Win32::Storage::FileSystem::QueryDosDeviceW;
 use windows::Win32::System::Rpc::RPC_C_AUTHN_WINNT;
@@ -177,6 +177,19 @@ impl Engine {
             let found = FwpmSubLayerGetByKey0(self.handle, &SUBLAYER, &mut sublayer) == 0;
             if found {
                 FwpmFreeMemory0((&raw mut sublayer).cast());
+            }
+            found
+        }
+    }
+
+    /// Whether the platform holds the filter with this number.
+    pub fn holds(&self, id: u64) -> bool {
+        let mut filter = null_mut();
+        // SAFETY: the out pointer is valid; what it receives is freed at once.
+        unsafe {
+            let found = FwpmFilterGetById0(self.handle, id, &mut filter) == 0;
+            if found {
+                FwpmFreeMemory0((&raw mut filter).cast());
             }
             found
         }
