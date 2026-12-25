@@ -70,3 +70,7 @@ Archivo for headings and Inter for body text. The wordmark is Inter Display Bold
 - In text, write "ZTNET" in capitals.
 - Use the files as they are: no stretching, rotating, outlines, shadows or gradients.
 - On dark backgrounds use the on-dark icon and the `-white` lockup and wordmark.
+
+## Trademark
+
+The ZTNET logo™ is a trademark of this project. The repository's license does not cover it or the image files in this folder, and nobody may use them for another project. See [TRADEMARKS.md](../../TRADEMARKS.md).
