@@ -365,6 +365,9 @@ setup() {
 	[ "$key_file" != - ] || [ "$token_file" != - ] || fail "only one secret can come from standard input"
 	[ -z "$hub" ] || echo "$hub" | grep -Eqx '[][A-Za-z0-9.:-]+:[0-9]{1,5}' || fail "--hub must be host:port"
 	[ "$(id -u)" = 0 ] || fail "run as root"
+	case "$login_server" in
+		http://*) echo "ztnet: warning: $login_server is not encrypted; someone on the way can take the auth key" >&2 ;;
+	esac
 
 	# Global, so the EXIT trap still sees it after setup returns.
 	work=$(mktemp -d)
