@@ -60,6 +60,8 @@ mod system;
 mod trusted;
 #[cfg(any(target_os = "linux", all(test, not(target_os = "macos"))))]
 mod verdict;
+#[cfg(any(windows, test))]
+mod versioned;
 #[cfg(windows)]
 mod windows;
 

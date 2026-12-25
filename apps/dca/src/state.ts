@@ -87,6 +87,8 @@ export type App = {
   icon: string;
   system: boolean;
   uncovered?: boolean;
+  /** Shows web pages with the shared WebView2, which a rule for the app does not reach. */
+  webview?: boolean;
 };
 
 export type Here = {

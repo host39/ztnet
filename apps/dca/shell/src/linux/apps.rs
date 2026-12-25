@@ -41,6 +41,7 @@ pub fn apps() -> Vec<App> {
                 icon,
                 system,
                 uncovered,
+                webview: false,
             };
             found.insert(app.id.clone(), app);
         }
