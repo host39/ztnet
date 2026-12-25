@@ -47,6 +47,11 @@ fail() {
 	exit 1
 }
 
+log() {
+	echo "ztnet: $*" >&2
+	logger -t ztnet "$*"
+}
+
 ts() {
 	/usr/sbin/tailscale --socket="$SOCKET" "$@"
 }
@@ -122,16 +127,50 @@ apply_firewall() {
 	/etc/init.d/firewall reload >/dev/null 2>&1 || true
 }
 
-# Takes out only the entries apply_dns added; the suffix it used is kept in ztnet.main.dns_suffix.
+# Whether the whole value is a host name with a dot. Everything the control server names goes
+# into dnsmasq's settings or hosts file, where a line break would start a setting of its own. A
+# case pattern looks at the whole value; grep would accept one good line among bad ones.
+valid_name() {
+	case "$1" in
+		*[!A-Za-z0-9.-]* | .* | *. | *..*) return 1 ;;
+		*.*) [ "${#1}" -le 253 ] ;;
+		*) return 1 ;;
+	esac
+}
+
+# Takes out the rule and the names that apply_dns added. The suffix stays in ztnet.main.dns_suffix
+# until setup or off, so the control server cannot swap it for another domain.
 remove_dns() {
 	local suffix
 	suffix=$(uci -q get ztnet.main.dns_suffix) || return 0
 	uci -q del_list "dhcp.@dnsmasq[0].server=/$suffix/" || true
 	uci commit dhcp
-	uci -q delete ztnet.main.dns_suffix || true
-	uci commit ztnet
 	rm -f "$HOSTS"
 	/etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
+}
+
+forget_dns() {
+	remove_dns
+	uci -q delete ztnet.main.dns_suffix || true
+	uci commit ztnet
+}
+
+# Prints the tailnet's suffix from the status in $1 if it may be used: a host name, and the one
+# first accepted since setup. Fails without changing anything otherwise.
+tailnet_suffix() {
+	local suffix pinned
+	suffix=$(echo "$1" | jsonfilter -e '@.MagicDNSSuffix' 2>/dev/null) || true
+	[ -n "$suffix" ] || return 1
+	if ! valid_name "$suffix"; then
+		log "the control server sent a tailnet name that is not a host name; the names are left as they were"
+		return 1
+	fi
+	pinned=$(uci -q get ztnet.main.dns_suffix) || pinned=''
+	if [ -n "$pinned" ] && [ "$suffix" != "$pinned" ]; then
+		log "the tailnet's name changed from $pinned to $suffix; run ztnet setup again to accept it"
+		return 1
+	fi
+	echo "$suffix"
 }
 
 # The binary leaves out upstream's userspace network stack, which is what serves MagicDNS on
@@ -139,15 +178,16 @@ remove_dns() {
 # refreshed every names_refresh minutes by the service and by `ztnet refresh`). Names under the
 # tailnet's suffix never go upstream.
 apply_dns() {
-	local suffix
-	remove_dns
-	[ "$(uci -q get ztnet.main.lan_dns)" = 0 ] && return 0
-	suffix=$(ts status --json 2>/dev/null | jsonfilter -e '@.MagicDNSSuffix' 2>/dev/null) || true
-	if [ -z "$suffix" ]; then
-		echo "ztnet: the tailnet has no MagicDNS name yet; tailnet names are not resolved for the LAN" >&2
+	local status suffix
+	if [ "$(uci -q get ztnet.main.lan_dns)" = 0 ]; then
+		remove_dns
 		return 0
 	fi
+	# Without an answer the rule of the last run stays.
+	status=$(ts status --json 2>/dev/null) || status=''
+	suffix=$(tailnet_suffix "$status") || return 0
 	write_hosts
+	uci -q del_list "dhcp.@dnsmasq[0].server=/$suffix/" || true
 	uci add_list "dhcp.@dnsmasq[0].server=/$suffix/"
 	uci commit dhcp
 	uci set "ztnet.main.dns_suffix=$suffix"
@@ -155,19 +195,22 @@ apply_dns() {
 	/etc/init.d/dnsmasq reload >/dev/null 2>&1 || true
 }
 
-# Writes "<address> <name>" for this router and every peer, and tells dnsmasq when it changed.
+# Writes "<address> <name>" for this router and every peer under the tailnet's suffix, and tells
+# dnsmasq when it changed.
 write_hosts() {
-	local status node name address next
+	local status suffix node name address next
 	status=$(ts status --json 2>/dev/null) || return 0
-	next=/tmp/ztnet-hosts.next
-	: >"$next"
+	suffix=$(tailnet_suffix "$status") || return 0
+	# A name of its own, so nobody can put a link there first.
+	next=$(mktemp) || return 0
 	{
 		echo "$status" | jsonfilter -e '@.Self'
 		echo "$status" | jsonfilter -e '@.Peer[*]'
 	} | while read -r node; do
 		name=$(echo "$node" | jsonfilter -e '@.DNSName' 2>/dev/null) || continue
 		name=${name%.}
-		[ -n "$name" ] || continue
+		valid_name "$name" || continue
+		case "$name" in *".$suffix") ;; *) continue ;; esac
 		for address in $(echo "$node" | jsonfilter -e '@.TailscaleIPs[*]' 2>/dev/null); do
 			echo "$address $name" >>"$next"
 		done
@@ -175,6 +218,8 @@ write_hosts() {
 	if cmp -s "$next" "$HOSTS"; then
 		rm -f "$next"
 	else
+		# dnsmasq runs as an account of its own.
+		chmod 0644 "$next"
 		mv "$next" "$HOSTS"
 		killall -HUP dnsmasq 2>/dev/null || true
 	fi
@@ -194,6 +239,7 @@ hosts_loop() {
 }
 
 refresh() {
+	[ "$(uci -q get ztnet.main.lan_dns)" != 0 ] || return 0
 	[ -n "$(uci -q get ztnet.main.dns_suffix)" ] || return 0
 	write_hosts
 }
@@ -333,6 +379,8 @@ setup() {
 	# shellcheck disable=SC2046
 	ts up --auth-key="file:$key" ${login_server:+--login-server="$login_server"} $(network_flags)
 	apply_firewall
+	# A person runs setup, so a new tailnet name is accepted here.
+	forget_dns
 	apply_dns
 	echo "ztnet: joined; approve the advertised routes ($(advertised_routes)) on the control server"
 	# After the network: the hub may be reachable only over it.
@@ -343,7 +391,7 @@ off() {
 	ts down 2>/dev/null || true
 	/etc/init.d/ztnet stop 2>/dev/null || true
 	/etc/init.d/ztnet disable 2>/dev/null || true
-	remove_dns
+	forget_dns
 	remove_firewall
 	uci commit firewall
 	/etc/init.d/firewall reload >/dev/null 2>&1 || true
