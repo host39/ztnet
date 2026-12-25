@@ -319,6 +319,7 @@ if [[ -n "$agent" ]]; then
   sleep 1
   setup_hub "--hub 172.30.0.2:$port --enroll-token-file - --agent-package /root/agent.apk < /root/token" ||
     fail "setup with --hub; hub: $(cat "$work/hub.log")"
+  r 'grep -qx headquarter-agent /etc/apk/world' || fail "the agent stays pinned to the installed file: $(r 'cat /etc/apk/world')"
   [ "$(r 'uci get headquarter-agent.agent.hub')" = "172.30.0.2:$port" ] || fail "the agent config names no hub"
   [ "$(r 'uci get headquarter-agent.agent.capability')" = tailnet.refresh ] || fail "tailnet.refresh not allowed"
   r '[ -s /etc/headquarter-agent/state.json ] && ls /etc/rc.d/S99headquarter-agent > /dev/null' ||
