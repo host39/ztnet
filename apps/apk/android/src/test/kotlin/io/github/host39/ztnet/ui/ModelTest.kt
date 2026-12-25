@@ -205,6 +205,8 @@ class ModelTest {
     assertEquals("http://192.0.2.1:8080", serverUrl("http://192.0.2.1:8080"))
     assertNull(serverUrl(""))
     assertNull(serverUrl("my server"))
+    assertTrue(unencrypted("http://192.0.2.1:8080"))
+    assertFalse(unencrypted("https://net.example.com"))
     assertEquals("jamies-phone", hostName("Jamie’s Phone "))
     assertEquals("", hostName("!!"))
     assertEquals("example.com", siteOf("https://Example.com/path"))

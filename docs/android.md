@@ -6,7 +6,7 @@ The member's screens on Android (#9, #10) follow the design in [#17](https://git
 
 | Screen | What it does |
 | --- | --- |
-| Join A Network | Server type, server address, invite token and device name; or a sign-in in the browser; or Use Only The Firewall, without any network |
+| Join A Network | Server type, server address, invite token and device name, with a warning for an `http://` address; or a sign-in in the browser; or Use Only The Firewall, without any network |
 | Waiting For Approval | Shown until the administrator approves the device; it then connects by itself |
 | Home | The on/off switch, Pause At Home once a network is trusted, with the reason for the current state, the device's own address, exit node, trusted networks, local network access, DNS and a firewall summary. No other device is shown |
 | Exit Node | None, or an exit node the administrator allows, with its latency |
