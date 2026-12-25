@@ -23,6 +23,14 @@ The pages are those of the [desktop app](desktop.md).
 | `ztnet firewall run` | Not needed |
 | A site opens with the DNS answer | The first connection to a new subdomain may fail; the next one works |
 
+## Apps That Use WebView2
+
+Many apps (Widgets, Teams, Office and Outlook among them) show web pages with Microsoft Edge WebView2. Its program, `msedgewebview2.exe`, lies outside the app's folder and makes those connections itself, so **a rule for such an app does not stop its web pages**, also when the window shows the app as blocked.
+
+The list of apps has Microsoft Edge WebView2 as a program of its own. Its rule holds for every app that uses it and follows its updates. Telling those apps apart would take a signed driver.
+
+The window says this for a program that brings `WebView2Loader.dll`. It cannot look into the folder of a Store app, so there it says it for every one that has a rule.
+
 ## Commands
 
 `C:\Program Files\ZTNET\ztnet.exe` has the commands of the Linux one, without `sudo`:

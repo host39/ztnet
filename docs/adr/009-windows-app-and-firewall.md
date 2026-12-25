@@ -28,7 +28,7 @@ Filters sit on the connect and accept layers for IPv4 and IPv6. A change to them
 
 ### Which Program Is an App
 
-A rule names a program's full path or a Store app's package family name. A package stands for the programs in its folder. Programs that keep each version in a folder of its own (`app-1.2.3`) keep their rule through an update. A rule for a program that is not there is refused, because it would only look like protection.
+A rule names a program's full path or a Store app's package family name. A package stands for the programs in its folder. Programs that keep each version in a folder of its own (`app-1.2.3`, and the shared WebView2) keep their rule through an update. A rule for an app does not reach the web pages it shows with the shared WebView2, whose program has a rule of its own. A rule for a program that is not there is refused, because it would only look like protection.
 
 ### Only These Sites
 

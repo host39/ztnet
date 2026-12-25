@@ -238,6 +238,7 @@ function RulePanel({ app, onClose }: { app: App; onClose: () => void }) {
           it, add its program by path.
         </Notice>
       )}
+      {onWindows && <WebViewNotes app={app} restricted={!access.allowed || access.limited} />}
       {isProgram(app.id) && (
         <div className="program">
           <p className="mono">{app.id}</p>
@@ -392,6 +393,23 @@ export function AllowButton({ attempt }: { attempt: Attempt }) {
     <Button onClick={() => setAccess(attempt.app, allowing(accessOf(rule), attemptSite(attempt)))}>
       Allow
     </Button>
+  );
+}
+
+/** What rules mean around the shared WebView2 of Windows. */
+function WebViewNotes({ app, restricted }: { app: App; restricted: boolean }) {
+  if (app.id.toLowerCase().endsWith("\\msedgewebview2.exe")) {
+    return (
+      <Notice tone="warning">A rule for this program holds for every app that uses it.</Notice>
+    );
+  }
+  // A Store app cannot be looked into, so it is told as well.
+  if (!restricted || (!app.webview && isProgram(app.id))) return null;
+  return (
+    <Notice tone="warning">
+      {app.webview ? "This app shows" : "If this app shows"} web pages with Microsoft Edge WebView2,
+      this rule does not reach them. The program Microsoft Edge WebView2 has a rule of its own.
+    </Notice>
   );
 }
 

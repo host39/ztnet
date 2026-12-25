@@ -17,6 +17,8 @@ pub struct App {
     /// A rule for its ID does not reach it: D-Bus starts it in a unit that does not name it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub uncovered: bool,
+    /// Shows web pages with the shared `WebView2`, which a rule for the app does not reach.
+    pub webview: bool,
 }
 
 #[tauri::command(async)]

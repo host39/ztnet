@@ -23,12 +23,53 @@ pub fn apps() -> Vec<App> {
         found.entry(id.to_lowercase()).or_insert_with(|| App {
             system: system(&id, &windows),
             uncovered: false,
+            webview: brings_webview(&id),
             icon: entry.icon.as_ref().and_then(encode).unwrap_or_default(),
             name: entry.name,
             id,
         });
     }
+    if let Some(id) = shared_webview() {
+        found.entry(id.to_lowercase()).or_insert_with(|| App {
+            system: false,
+            uncovered: false,
+            webview: false,
+            icon: String::new(),
+            name: "Microsoft Edge WebView2".into(),
+            id,
+        });
+    }
     found.into_values().collect()
+}
+
+/// A Store app's folder cannot be listed, so only programs are looked at.
+fn brings_webview(id: &str) -> bool {
+    id.contains('\\')
+        && Path::new(id)
+            .parent()
+            .is_some_and(|folder| folder.join("WebView2Loader.dll").is_file())
+}
+
+/// The newest `msedgewebview2.exe` of the runtime that apps share.
+fn shared_webview() -> Option<String> {
+    let programs = std::env::var_os("ProgramFiles(x86)")?;
+    let folder = PathBuf::from(programs).join(r"Microsoft\EdgeWebView\Application");
+    let newest = fs::read_dir(folder)
+        .ok()?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter_map(|version| {
+            let numbers: Vec<u64> = version
+                .file_name()?
+                .to_str()?
+                .split('.')
+                .map(str::parse)
+                .collect::<Result<_, _>>()
+                .ok()?;
+            let program = version.join("msedgewebview2.exe");
+            program.is_file().then_some((numbers, program))
+        })
+        .max()?;
+    resolve(&newest.1).ok()
 }
 
 /// What the firewall knows the app by, or nothing for an entry a rule cannot be about.
