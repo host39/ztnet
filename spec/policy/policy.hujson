@@ -9,8 +9,9 @@
     "group:restricted": ["guest@example.com"],
   },
 
-  // Lab services and exit nodes are tagged devices that only admins may set up.
+  // Lab services, exit nodes and routers are tagged devices that only admins may set up.
   "tagOwners": {
+    "tag:router": ["group:admins"],
     "tag:lab": ["group:admins"],
     "tag:exit": ["group:admins"],
   },
@@ -26,11 +27,18 @@
     },
     // Restricted members reach one lab service and nothing else, and may not use an exit node.
     {"action": "accept", "src": ["group:restricted"], "dst": ["tag:lab:443"]},
+    // The tailnet sees a router's whole home network as the router: it reaches the lab services
+    // and no person's device, whoever set it up.
+    {"action": "accept", "src": ["tag:router"], "dst": ["tag:lab:*"]},
   ],
 
   // Only a tagged exit device may offer itself as an exit; its offer is approved on joining.
   "autoApprovers": {
     "exitNode": ["tag:exit"],
+    // A router's home subnet is approved on joining. Replace this with your own.
+    "routes": {
+      "192.168.0.0/16": ["tag:router"],
+    },
   },
 
   // Checked by the server on every save: a policy edit that breaks one of these is refused.

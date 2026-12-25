@@ -23,6 +23,8 @@ apk add --allow-untrusted ./ztnet_<version>_<arch>.apk
 ztnet setup --login-server https://headscale.example.lan --auth-key-file - < auth-key
 ```
 
+Make the auth key with the tag `tag:router` (on Headscale `headscale preauthkeys create --user <admin user id> --tags tag:router`). The tailnet sees the whole home network as one device, the router: without a tag that device belongs to whoever made the key, and every visitor and gadget at home reaches what they may reach. `ztnet setup` and `ztnet status` warn when the router has no tag. The tag limits nothing under a policy that allows everything ([docs/access.md](access.md)). Under the reference policy a tagged router reaches only `tag:lab`, so a Headquarter hub that the router reaches over the tailnet needs that tag or a rule of its own.
+
 Leave out `--login-server` for hosted Tailscale. The key is read from a file or standard input and handed to `tailscale up` as `--auth-key=file:<path>`, so it never appears in a process list. Setup then:
 
 1. Turns the service on (`enabled`, `login_server`) and starts `tailscaled`.
@@ -89,7 +91,7 @@ The agent's flash figure is Headquarter's own estimate for its size-tuned build;
 | `login_server` | empty | The Headscale server; empty for hosted Tailscale |
 | `port` | `41641` | tailscaled's UDP port |
 | `advertise_network` | `lan` | OpenWrt networks whose IPv4 subnets are advertised (a list) |
-| `accept_routes` | `0` | Use routes other routers advertise. Leave off when homes share a LAN subnet |
+| `accept_routes` | `0` | Use routes other routers advertise. Leave off when homes share a LAN subnet. Under the reference policy a tagged router needs a rule for the other home's subnet |
 | `lan_dns` | `1` | LAN devices resolve tailnet names through the router |
 | `names_refresh` | `15` | Minutes between reads of the tailnet's device names |
 | `router_access` | `0` | Let tailnet devices reach the router's own services (web interface, SSH) |

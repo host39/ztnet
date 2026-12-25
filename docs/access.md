@@ -12,14 +12,14 @@ ZTNET uses the control server's own access policy, DNS settings and exit node ap
 | Member | `group:members` | Their own devices and every port of the lab services (`tag:lab`) | May use |
 | Restricted | `group:restricted` | Port 443 of the lab services, nothing else | May not use or see |
 
-Lab services and exit nodes are tagged devices: sign them in with an auth key that carries the tag (`tag:lab`, `tag:exit`); only admins own those tags. Tagged devices start no connections of their own. Only a `tag:exit` device's exit offer is approved, automatically; an untagged device that offers itself as an exit stays unapproved.
+Lab services, exit nodes and routers are tagged devices: sign them in with an auth key that carries the tag (`tag:lab`, `tag:exit`, `tag:router`); only admins own those tags. Tagged lab and exit devices start no connections of their own. A router reaches the lab services and nothing else, because everything on its home network reaches the tailnet as the router; its `192.168.0.0/16` routes are approved on joining. With a policy that allows everything, a tag changes nothing. Only a `tag:exit` device's exit offer is approved, automatically; an untagged device that offers itself as an exit stays unapproved.
 
 | Server | Apply the policy |
 | --- | --- |
 | Hosted Tailscale | Admin console, Access controls: paste the file and save. The `tests` block runs on save. |
 | Headscale | `policy.path` in the server config (`mode: file`), or `headscale policy set --file policy.hujson`. `headscale policy check --file policy.hujson` runs the tests against the devices that exist; a person with no device yet fails their test until they join. |
 
-An exit node carries internet traffic only: it never forwards to its own connected networks, and `autogroup:internet` leaves out private address ranges. To let members reach a LAN behind a router, the router advertises that subnet ([docs/openwrt.md](openwrt.md)); add the subnet as a destination for the roles that should reach it, and an `autoApprovers.routes` entry for the router's tag.
+An exit node carries internet traffic only: it never forwards to its own connected networks, and `autogroup:internet` leaves out private address ranges. To let members reach a LAN behind a router, the router advertises that subnet ([docs/openwrt.md](openwrt.md)); add the subnet as a destination for the roles that should reach it, and, for a subnet outside `192.168.0.0/16`, an `autoApprovers.routes` entry for `tag:router`.
 
 An exit node that leaves through ProtonVPN: [docs/exit-proton.md](exit-proton.md).
 

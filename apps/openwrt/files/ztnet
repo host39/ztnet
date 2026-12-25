@@ -383,8 +383,19 @@ setup() {
 	forget_dns
 	apply_dns
 	echo "ztnet: joined; approve the advertised routes ($(advertised_routes)) on the control server"
+	warn_untagged
 	# After the network: the hub may be reachable only over it.
 	[ -z "$hub" ] || setup_agent "$hub" "$token" "$local_package"
+}
+
+# The tailnet cannot tell the devices at home apart: without a tag they all have the rights of
+# whoever made the auth key.
+warn_untagged() {
+	local status
+	status=$(ts status --json 2>/dev/null) || return 0
+	[ -n "$(echo "$status" | jsonfilter -e '@.Self.DNSName' 2>/dev/null)" ] || return 0
+	[ -n "$(echo "$status" | jsonfilter -e '@.Self.Tags[0]' 2>/dev/null)" ] ||
+		log "this router has no tag, so every device at home has the rights of whoever made its auth key; join with a key tagged tag:router (docs/openwrt.md)"
 }
 
 off() {
@@ -404,7 +415,10 @@ command=${1-}
 case "$command" in
 	setup) setup "$@" ;;
 	apply) apply ;;
-	status) ts status "$@" ;;
+	status)
+		warn_untagged
+		ts status "$@"
+		;;
 	off) off ;;
 	refresh) refresh ;;
 	hosts-loop) hosts_loop ;;
