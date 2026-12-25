@@ -6,6 +6,8 @@
 # - Activity names the app and the site; an app's update to its next version folder stays blocked;
 # - the rules hold while the service is killed or stopped, and nothing listed opens more;
 # - a backup comes back after the rules are gone;
+# - the block holds through an update: the old uninstaller as a setup of another version starts it,
+#   a cancel there, and the setup after it;
 # - with the official Tailscale app and a Headscale server on this computer: joining, the connect
 #   switch, pausing on a trusted network, connecting there with Pause At Home off, and resuming;
 # - the uninstaller leaves no service and no filter.
@@ -313,7 +315,22 @@ disable_check_updates: true
   Ask @{ op = 'sign_out' } | Out-Null
   Wait-For 'the device signs out' { (& $state) -eq 'NeedsLogin' }
 
-  Start-Process "$env:ProgramFiles\ZTNET\uninstall.exe" '/S' -Wait
+  # An update, with the default of the setup's page. The page itself takes clicks, so the old
+  # uninstaller is started here the way the page starts it, by a setup of another version.
+  $folder = "$env:ProgramFiles\ZTNET"
+  Check 'the app is blocked before an update' (-not (Reaches $blocked 'https://example.com'))
+  $env:ZTNET_SETUP = '9.9.9'
+  $old = Start-Process "$folder\uninstall.exe" "/S _?=$folder" -Wait -PassThru
+  Remove-Item Env:ZTNET_SETUP
+  Check 'the old uninstaller reports success' ($old.ExitCode -eq 0)
+  Check 'and removes the desktop app' (-not (Test-Path "$folder\ztnet-desktop.exe"))
+  Check 'but not the program that removes the filters' (Test-Path $ztnet)
+  Check 'the block holds after a cancel' (-not (Reaches $blocked 'https://example.com'))
+  Start-Process $Setup '/S' -Wait
+  Check 'the block holds after the update' (-not (Reaches $blocked 'https://example.com'))
+  Check 'and the service runs again' ((Get-Service ZTNET).Status -eq 'Running')
+
+  Start-Process "$folder\uninstall.exe" '/S' -Wait
   Wait-For 'the uninstaller removes the service' { -not (Get-Service ZTNET -ErrorAction Ignore) }
   Check 'and every filter' ((Filters) -eq 0)
   Check 'so the app is open again' (Reaches $blocked 'https://example.com')

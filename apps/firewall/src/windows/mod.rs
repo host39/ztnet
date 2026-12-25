@@ -84,14 +84,26 @@ fn install() -> Result<(), String> {
 }
 
 fn uninstall(purge: bool) -> Result<(), String> {
-    ztnet_windows::uninstall(&service::SERVICE)?;
-    Engine::open(Lifetime::Persistent)
+    // The filters go also when the service does not.
+    let service = ztnet_windows::uninstall(&service::SERVICE)
+        .map_err(|error| format!("cannot remove the service: {error}"));
+    let filters = Engine::open(Lifetime::Persistent)
         .and_then(|engine| engine.remove())
-        .map_err(|error| format!("cannot remove the filters: {error}"))?;
+        .map_err(|error| format!("cannot remove the filters: {error}"));
+    let left: Vec<String> = [service, filters]
+        .into_iter()
+        .filter_map(Result::err)
+        .collect();
+    if !left.is_empty() {
+        return Err(left.join("; "));
+    }
     let directory = state_directory();
-    if purge && directory.exists() {
-        std::fs::remove_dir_all(&directory)
-            .map_err(|error| format!("{}: {error}", directory.display()))?;
+    // Not a failure: ZTNET's service and filters are gone, and the uninstaller goes on.
+    if purge
+        && directory.exists()
+        && let Err(error) = std::fs::remove_dir_all(&directory)
+    {
+        say(&format!("kept {}: {error}", directory.display()));
     }
     Ok(())
 }

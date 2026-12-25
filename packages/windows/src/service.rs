@@ -1,4 +1,5 @@
 use std::ffi::{OsStr, OsString};
+use std::io;
 use std::path::Path;
 use std::sync::OnceLock;
 use std::sync::mpsc::{Receiver, channel};
@@ -17,6 +18,8 @@ use windows_service::{define_windows_service, service_dispatcher};
 const STOPPING: Duration = Duration::from_secs(30);
 const NOT_INSTALLED: i32 = 1060;
 const NOT_RUNNING: i32 = 1062;
+/// The service takes no order in its present state.
+const BUSY: i32 = 1061;
 
 /// Calls its first argument once it is ready, and returns when the second says to stop.
 pub type Main = fn(&dyn Fn(), &Receiver<()>) -> Result<(), String>;
@@ -152,18 +155,30 @@ fn end(service: &Service, delete: bool) -> windows_service::Result<()> {
         Err(error) if code(&error) == Some(NOT_INSTALLED) => return Ok(()),
         other => other?,
     };
-    match installed.stop() {
-        Err(error) if code(&error) != Some(NOT_RUNNING) => return Err(error),
-        _ => {}
-    }
+    // One that is starting or stopping takes no order yet, so ask until it has ended.
     let deadline = Instant::now() + STOPPING;
-    while installed.query_status()?.current_state != ServiceState::Stopped
-        && Instant::now() < deadline
-    {
+    let stopped = loop {
+        let state = installed.query_status()?.current_state;
+        if state == ServiceState::Stopped {
+            break Ok(());
+        }
+        if Instant::now() >= deadline {
+            let late = io::Error::new(io::ErrorKind::TimedOut, "the service did not stop");
+            break Err(windows_service::Error::Winapi(late));
+        }
+        if matches!(state, ServiceState::Running | ServiceState::Paused) {
+            match installed.stop() {
+                Err(error) if !matches!(code(&error), Some(NOT_RUNNING | BUSY)) => {
+                    break Err(error);
+                }
+                _ => {}
+            }
+        }
         std::thread::sleep(Duration::from_millis(100));
-    }
+    };
+    // Marked for deletion also when it did not stop: it is then gone after a restart.
     if delete {
         installed.delete()?;
     }
-    Ok(())
+    stopped
 }

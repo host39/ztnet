@@ -8,7 +8,7 @@ One installer brings the member's window and tray menu, the per-app firewall and
 2. Run the ZTNET setup file as an administrator. Windows SmartScreen warns first, because the file is not signed: choose More Info, then Run Anyway.
 3. Open ZTNET from the Start menu and join a network, or go straight to Firewall.
 
-Running a newer setup file updates ZTNET. The rules stay in force meanwhile. Uninstall ZTNET in Windows Settings: the service and every filter go. The rules stay in `C:\ProgramData\ZTNET` unless Delete The Application Data is ticked.
+Running a newer setup file updates ZTNET. The rules stay in force meanwhile, also when the setup uninstalls the old version first. When you cancel it there, the desktop app is gone but the rules still hold and `ztnet` still works: run a setup again, then uninstall if you want ZTNET gone. Uninstall ZTNET in Windows Settings: the service and every filter go. The rules stay in `C:\ProgramData\ZTNET` unless Delete The Application Data is ticked.
 
 ## What Differs From Linux
 
