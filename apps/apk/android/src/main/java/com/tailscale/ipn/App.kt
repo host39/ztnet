@@ -728,17 +728,25 @@ open class UninitializedApp : Application() {
           getString(R.string.using_exit_node, exitNodeName)
         } else null
     val icon = if (vpnRunning) R.drawable.ic_notification else R.drawable.ic_notification_disabled
-    val action =
-        if (vpnRunning) IPNReceiver.INTENT_DISCONNECT_VPN else IPNReceiver.INTENT_CONNECT_VPN
     val actionLabel = getString(if (vpnRunning) R.string.disconnect else R.string.connect)
-    val buttonIntent = Intent(this, IPNReceiver::class.java).apply { this.action = action }
+    // ZTNET firewall: the member's Disconnect stops the tunnel and the firewall, so it goes to
+    // the service, which no other app reaches. The broadcast stops only the tunnel.
     val pendingButtonIntent: PendingIntent =
-        PendingIntent.getBroadcast(
-            this,
-            0,
-            buttonIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
-        )
+        if (vpnRunning) {
+          PendingIntent.getService(
+              this,
+              0,
+              Intent(this, IPNService::class.java).setAction(IPNService.ACTION_STOP_VPN),
+              PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+          )
+        } else {
+          PendingIntent.getBroadcast(
+              this,
+              0,
+              Intent(this, IPNReceiver::class.java).setAction(IPNReceiver.INTENT_CONNECT_VPN),
+              PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+          )
+        }
     val intent =
         Intent(this, MainActivity::class.java).apply {
           flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TASK

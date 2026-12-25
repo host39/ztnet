@@ -58,6 +58,8 @@ A new VPN is built before the old one is closed, when the tunnel pauses, goes of
 - With Always-on VPN, Android starts the service after a reboot, the saved rules load before the VPN is built, and firewall-only mode starts if no tailnet is signed in.
 - The member can always open ZTNET and undo a rule: ZTNET's own traffic never passes the filter.
 
+Other apps cannot turn the firewall off: their `DISCONNECT_VPN` stops only the tunnel while it is on ([what other apps can switch](android.md#what-other-apps-can-switch)).
+
 ## Control Path
 
 For tests and support, `adb` drives the firewall through a content provider that only holders of the `DUMP` permission (the shell and the system) may call. Package `io.github.host39.ztnet`:

@@ -8,6 +8,7 @@ import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.VpnService
 import android.os.Build
+import com.tailscale.ipn.App
 import com.tailscale.ipn.IPNService
 import com.tailscale.ipn.NetworkChangeCallback
 import com.tailscale.ipn.UninitializedApp
@@ -70,6 +71,22 @@ object Firewall {
             .setAction(IPNService.ACTION_STOP_VPN)
             .putExtra(TrustedNetworks.EXTRA_PAUSE, true)
     )
+  }
+
+  /**
+   * Disconnect as other apps and automation ask for it (`DISCONNECT_VPN`): while the firewall is on
+   * only the tunnel stops, so no other app can lift the rules.
+   */
+  @JvmStatic
+  fun disconnect(context: Context) {
+    val app = App.get()
+    init(context)
+    if (enabled()) {
+      TrustedNetworks.onMemberSwitch(context, false)
+      app.setWantRunning(false)
+    } else {
+      app.stopVPN()
+    }
   }
 
   fun setService(vpn: VpnService?) {

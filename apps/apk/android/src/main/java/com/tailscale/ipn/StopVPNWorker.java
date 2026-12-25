@@ -10,6 +10,8 @@ import androidx.work.ForegroundInfo;
 import androidx.work.Worker;
 import androidx.work.WorkerParameters;
 
+import io.github.host39.ztnet.Firewall;
+
 /**
  * A worker that exists to support IPNReceiver.
  */
@@ -30,7 +32,8 @@ public final class StopVPNWorker extends Worker {
     @NonNull
     @Override
     public Result doWork() {
-        UninitializedApp.get().stopVPN();
+        // ZTNET firewall: another app's disconnect leaves the rules in force.
+        Firewall.disconnect(getApplicationContext());
         return Result.success();
     }
 }
