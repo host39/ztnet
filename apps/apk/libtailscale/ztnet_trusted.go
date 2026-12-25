@@ -10,7 +10,6 @@ package libtailscale
 import (
 	"encoding/json"
 	"errors"
-	"sync"
 
 	"github.com/tailscale/tailscale-android/libtailscale/trusted"
 )
@@ -29,14 +28,14 @@ type TrustedHost interface {
 	Pin(check string) string
 }
 
-var trustedMu sync.Mutex
+var trustedMu trusted.Guard
 
 // TrustedEvaluate decides after a network change. It returns "", "down" or
 // "up" for the tunnel, or "exit-off" or "exit-on" when only the exit node
 // changes at home (trusted.HomeExit). tunnel is whether the tunnel runs, exit
 // whether it uses an exit node.
 func TrustedEvaluate(dir string, host TrustedHost, tunnel, exit bool) (string, error) {
-	return trustedStep(dir, host, trusted.KindNetwork, tunnel, exit)
+	return trustedMu.Evaluate(trusted.Store{Dir: dir}, host, trusted.KindNetwork, tunnel, exit)
 }
 
 // TrustedMember records the member's switch after the tunnel followed it, and
@@ -47,58 +46,11 @@ func TrustedMember(dir string, host TrustedHost, on, exit bool) (string, error) 
 	if on {
 		kind = trusted.KindOn
 	}
-	action, err := trustedStep(dir, host, kind, on, exit)
+	action, err := trustedMu.Evaluate(trusted.Store{Dir: dir}, host, kind, on, exit)
 	if action == trusted.Up || !on {
 		action = trusted.None // the tunnel already did
 	}
 	return action, err
-}
-
-func trustedStep(dir string, host TrustedHost, kind string, tunnel, exit bool) (string, error) {
-	trustedMu.Lock()
-	defer trustedMu.Unlock()
-	store := trusted.Store{Dir: dir}
-	cfg, err := store.Config()
-	if err != nil {
-		return "", err
-	}
-	running := tunnel
-	if cfg.ExitOnly() {
-		// The switch is not about the exit node: on is a change like any other.
-		if kind == trusted.KindOff {
-			return "", nil
-		}
-		kind = trusted.KindNetwork
-		running = tunnel && exit
-	}
-	state := store.State()
-	if kind == trusted.KindNetwork && state == (trusted.State{}) && (!running || !cfg.Enabled) {
-		return "", nil // nothing to pause or resume: no router check, no battery spent
-	}
-	current := ""
-	if kind != trusted.KindOff {
-		current = trustedCurrent(cfg, host)
-	}
-	next, action := trusted.Step(state, trusted.Event{Kind: kind, Enabled: cfg.Enabled, Current: current, Running: running})
-	if next != state {
-		if err := store.SetState(next); err != nil {
-			return "", err
-		}
-	}
-	if cfg.ExitOnly() && action != trusted.None {
-		action = "exit-" + map[string]string{trusted.Down: "off", trusted.Up: "on"}[action]
-	}
-	return action, nil
-}
-
-func trustedCurrent(cfg trusted.Config, host TrustedHost) string {
-	switch host.Network() {
-	case "none":
-		return ""
-	case "mobile":
-		return trusted.Untrusted
-	}
-	return trusted.Match(cfg, host.SSID(), host.Pin)
 }
 
 // TrustedStatus returns {"enabled","home","networks","paused"}.

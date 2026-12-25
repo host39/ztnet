@@ -54,7 +54,7 @@ The same commands without `sudo` and without a Wi-Fi name. The ZTNET app checks 
 
 ## Android
 
-The app notices network changes through upstream's network callback while it runs. While paused it may be stopped, so Android wakes it when a network becomes available, and a check every 15 minutes catches a move to mobile data that was already connected. Neither exists while not paused. It reads the Wi-Fi name with the location permission (Allow All The Time, because checks run in the background) and location turned on; without it, the router check decides alone. Add Trusted Network asks for location, and Trusted Networks offers Allow All The Time.
+The app notices network changes through upstream's network callback while it runs. While paused it may be stopped, so Android wakes it when a network becomes available, and a check every 15 minutes catches a move to mobile data that was already connected. Neither exists while not paused. It reads the Wi-Fi name with the location permission (Allow All The Time, because checks run in the background) and location turned on; without it, the router check decides alone. Add Trusted Network asks for location, and Trusted Networks offers Allow All The Time. The router check ends after five seconds whatever the other side does, and neither the switch, the status nor the Quick Settings tile waits for it.
 
 For tests and support, `adb shell content call` reaches the same control path as the firewall ([firewall-android.md](firewall-android.md)):
 

@@ -39,8 +39,10 @@ import io.github.host39.ztnet.ui.Change
 import io.github.host39.ztnet.ui.Trusted
 import java.io.File
 import java.net.InetSocketAddress
+import java.net.Socket
 import java.security.MessageDigest
 import java.security.cert.X509Certificate
+import java.util.concurrent.Callable
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -65,7 +67,10 @@ object TrustedNetworks {
   private const val TAG = "TrustedNetworks"
   private const val PERIODIC_WORK = "ztnet-trusted-check"
   private const val RESUME_WORK = "ztnet-trusted-resume"
-  private const val CHECK_TIMEOUT_MS = 3000
+  private const val CHECK_TIMEOUT_MS = 3000L
+
+  /** The whole router check: the lookup, the connection and the handshake. */
+  private const val CHECK_DEADLINE_MS = 5000L
 
   /** Whether the member turned ZTNET off, for the starts Android makes by itself. */
   private const val OFF = "off"
@@ -75,6 +80,7 @@ object TrustedNetworks {
 
   private val json = Json { ignoreUnknownKeys = true }
   private val executor = Executors.newSingleThreadExecutor()
+  private val checks = Executors.newCachedThreadPool()
   private val pending = AtomicBoolean(false)
 
   fun dir(context: Context): String =
@@ -334,24 +340,38 @@ object TrustedNetworks {
     // The certificate is not verified on purpose: the pin of its key is the check.
     override fun pin(check: String): String {
       val net = network ?: return ""
-      return try {
-        val colon = check.lastIndexOf(':')
-        val host = check.substring(0, colon).removePrefix("[").removeSuffix("]")
-        val port = check.substring(colon + 1).toInt()
-        val address = net.getByName(host)
-        net.socketFactory.createSocket().use { raw ->
-          raw.soTimeout = CHECK_TIMEOUT_MS
-          raw.connect(InetSocketAddress(address, port), CHECK_TIMEOUT_MS)
-          val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(AnyKey), null) }
-          (tls.socketFactory.createSocket(raw, host, port, false) as SSLSocket).use { socket ->
-            socket.startHandshake()
-            val key = socket.session.peerCertificates.first().publicKey.encoded
-            val sum = MessageDigest.getInstance("SHA-256").digest(key)
-            "sha256//" + Base64.encodeToString(sum, Base64.NO_WRAP)
+      val raw =
+          try {
+            net.socketFactory.createSocket()
+          } catch (e: Exception) {
+            return ""
           }
-        }
+      // A timeout on the socket holds for each read, so a server that sends a byte now and then
+      // could keep the check going. The deadline covers all of it, and closing the socket ends it.
+      val answer = checks.submit(Callable { pinThrough(net, raw, check) })
+      return try {
+        answer.get(CHECK_DEADLINE_MS, TimeUnit.MILLISECONDS)
       } catch (e: Exception) {
         ""
+      } finally {
+        raw.close()
+        answer.cancel(true)
+      }
+    }
+
+    private fun pinThrough(net: Network, raw: Socket, check: String): String {
+      val colon = check.lastIndexOf(':')
+      val host = check.substring(0, colon).removePrefix("[").removeSuffix("]")
+      val port = check.substring(colon + 1).toInt()
+      val address = net.getByName(host)
+      raw.soTimeout = CHECK_TIMEOUT_MS.toInt()
+      raw.connect(InetSocketAddress(address, port), CHECK_TIMEOUT_MS.toInt())
+      val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(AnyKey), null) }
+      return (tls.socketFactory.createSocket(raw, host, port, false) as SSLSocket).use { socket ->
+        socket.startHandshake()
+        val key = socket.session.peerCertificates.first().publicKey.encoded
+        val sum = MessageDigest.getInstance("SHA-256").digest(key)
+        "sha256//" + Base64.encodeToString(sum, Base64.NO_WRAP)
       }
     }
 
