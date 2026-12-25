@@ -6,6 +6,7 @@ package firewall
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -84,5 +85,53 @@ func TestSitesAreNormalized(t *testing.T) {
 	}
 	if !app.Lists("www.example.com") || !app.Lists("example.com") || app.Lists("badexample.com") {
 		t.Error("domain matching")
+	}
+}
+
+func TestDamagedRules(t *testing.T) {
+	const saved = `{"apps":[{"app":"org.example.app","mode":"block"}]}`
+	for name, damage := range map[string]string{"empty": "", "cut": saved[:20]} {
+		for _, copied := range []bool{true, false} {
+			dir := t.TempDir()
+			host := &fakeHost{}
+			open := func() *Firewall {
+				fw, err := New(dir, host, func(int) bool { return true }, t.Logf)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return fw
+			}
+			fw := open()
+			if err := fw.SetRules([]byte(saved)); err != nil {
+				t.Fatal(err)
+			}
+			fw.Close()
+			os.WriteFile(filepath.Join(dir, rulesFile), []byte(damage), 0o600)
+			if !copied {
+				os.Remove(filepath.Join(dir, goodFile))
+			}
+
+			fw = open()
+			status := fw.Status()
+			want := 0
+			if copied {
+				want = 1
+			}
+			if !status.Damaged || status.Apps != want {
+				t.Errorf("%s, copy %v: %+v", name, copied, status)
+			}
+			if kept, err := os.ReadFile(filepath.Join(dir, brokenFile)); err != nil || string(kept) != damage {
+				t.Errorf("%s: the damaged file was not kept: %q %v", name, kept, err)
+			}
+			if err := fw.SetRules([]byte(saved)); err != nil {
+				t.Errorf("%s: saving does not work: %v", name, err)
+			}
+			fw.Close()
+			fw = open()
+			if status := fw.Status(); status.Damaged || status.Apps != 1 {
+				t.Errorf("%s: after the repair: %+v", name, status)
+			}
+			fw.Close()
+		}
 	}
 }

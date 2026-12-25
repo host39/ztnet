@@ -66,9 +66,14 @@ type backupDevice struct {
 	store   trusted.Store
 }
 
-func (d backupDevice) Rules() (string, error)            { return FirewallRules() }
-func (d backupDevice) SetRules(document string) error    { return FirewallSetRules(document) }
-func (d backupDevice) Trusted() (trusted.Config, error)  { return d.store.Config() }
+func (d backupDevice) Rules() (string, error)         { return FirewallRules() }
+func (d backupDevice) SetRules(document string) error { return FirewallSetRules(document) }
+
+// Trusted gives what holds of a damaged list, so that a restore can replace it.
+func (d backupDevice) Trusted() (trusted.Config, error) {
+	c, _ := d.store.Config()
+	return c, nil
+}
 func (d backupDevice) SetTrusted(c trusted.Config) error { return d.store.SetConfig(c) }
 func (d backupDevice) Paused() bool                      { return d.store.State().Paused != "" }
 func (d backupDevice) Prefs() ipn.PrefsView              { return d.backend.Prefs() }

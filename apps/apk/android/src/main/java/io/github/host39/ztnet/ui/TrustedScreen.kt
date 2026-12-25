@@ -38,6 +38,12 @@ fun TrustedScreen(state: MemberState, nav: Navigator, actions: MemberActions, no
             Look.note,
         )
       }
+      if (trusted.damaged) {
+        Note(
+            "The saved list was damaged. Check it, and change something to save it anew.",
+            Glyphs.Lock,
+        )
+      }
       Rows(
           {
             SwitchRow(

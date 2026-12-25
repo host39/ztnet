@@ -110,7 +110,8 @@ func (a *Activity) save() error {
 	return writeFile(a.path, data)
 }
 
-// writeFile replaces a file atomically.
+// writeFile replaces a file atomically, and durably: without the syncs a
+// power cut can leave it empty.
 func writeFile(path string, data []byte) error {
 	tmp, err := os.CreateTemp(filepath.Dir(path), filepath.Base(path)+".*")
 	if err != nil {
@@ -128,5 +129,13 @@ func writeFile(path string, data []byte) error {
 	if err := tmp.Close(); err != nil {
 		return err
 	}
-	return os.Rename(tmp.Name(), path)
+	if err := os.Rename(tmp.Name(), path); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }

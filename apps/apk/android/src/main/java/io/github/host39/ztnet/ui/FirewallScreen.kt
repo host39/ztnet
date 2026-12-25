@@ -147,6 +147,13 @@ private fun FirewallHead(state: MemberState, nav: Navigator, actions: MemberActi
   when {
     firewall.error.isNotEmpty() ->
         Notice("The saved rules could not be read: ${firewall.error}", Tone.Danger)
+    firewall.damaged && firewall.rules.isEmpty() ->
+        Notice("The saved rules were damaged and no rule is in force. Add them again.", Tone.Danger)
+    firewall.damaged ->
+        Notice(
+            "The saved rules were damaged. The last good copy holds; change a rule to save it anew.",
+            Tone.Warning,
+        )
     firewall.rules.isEmpty() -> Words("Every app is allowed until you give it a rule", Look.note)
     !firewall.on ->
         Notice("The firewall is off. Your rules are kept but not enforced.", Tone.Warning)
