@@ -305,6 +305,12 @@ func (a *App) runBackend(ctx context.Context, hardwareAttestation bool) error {
 			if err := b.firewallReconfigure(cfg.rcfg, cfg.dcfg); err != nil {
 				a.closeVpnService(err, b)
 			}
+		case <-firewallRefresh: // ZTNET firewall
+			b.firewallNetworkChanged()
+		case <-firewallRetry: // ZTNET firewall
+			if b.lastCfg == nil {
+				b.startFirewallOnly()
+			}
 		case s := <-onDisconnect:
 			if vpnService.service != nil && vpnService.service.ID() == s.ID() {
 				if b.devices.Down() {
@@ -485,6 +491,17 @@ func (a *App) closeVpnService(err error, b *backend) {
 	mp := new(ipn.MaskedPrefs)
 	mp.WantRunning = false
 	mp.WantRunningSet = true
+
+	// ZTNET firewall: its VPN comes first. EditPrefs waits for this loop to
+	// take the next configuration, so from here it runs on its own.
+	if b.firewallFallback() {
+		go func() {
+			if _, localApiErr := a.EditPrefs(*mp); localApiErr != nil {
+				log.Printf("localapi edit prefs error %v", localApiErr)
+			}
+		}()
+		return
+	}
 
 	if _, localApiErr := a.EditPrefs(*mp); localApiErr != nil {
 		log.Printf("localapi edit prefs error %v", localApiErr)

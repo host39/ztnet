@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"net/netip"
 	"reflect"
+	"slices"
 	"testing"
 	"time"
 
@@ -122,5 +123,20 @@ func TestActivityFolds(t *testing.T) {
 	}
 	if got := a.List(now.Add(time.Hour)); len(got) != MaxEntries || got[0].Last <= got[len(got)-1].Last {
 		t.Errorf("cap: %d entries", len(got))
+	}
+}
+
+func TestVPNServers(t *testing.T) {
+	a := netip.MustParseAddr
+	fallback := []netip.Addr{a("8.8.8.8")}
+	for _, tc := range []struct{ network, want []netip.Addr }{
+		{[]netip.Addr{a("192.168.1.1")}, []netip.Addr{a("192.168.1.1")}},
+		{[]netip.Addr{a("127.0.0.1"), a("::1"), a("0.0.0.0"), a("::ffff:127.0.0.1"), a("9.9.9.9")}, []netip.Addr{a("9.9.9.9")}},
+		{[]netip.Addr{a("127.0.0.1")}, fallback},
+		{nil, fallback},
+	} {
+		if got := VPNServers(tc.network, fallback); !slices.Equal(got, tc.want) {
+			t.Errorf("VPNServers(%v) = %v, want %v", tc.network, got, tc.want)
+		}
 	}
 }

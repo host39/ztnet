@@ -19,6 +19,23 @@ const minTTL = 60 * time.Second
 // maxNames caps the addresses the cache holds.
 const maxNames = 8192
 
+// VPNServers returns the DNS servers to give the VPN. Android refuses a
+// loopback or unspecified address and then builds no VPN at all, so those are
+// left out. When none is left it returns fallback, because without a server
+// Android would use the network's own, past the filter.
+func VPNServers(network, fallback []netip.Addr) []netip.Addr {
+	var out []netip.Addr
+	for _, addr := range network {
+		if bare := addr.Unmap().WithZone(""); bare.IsValid() && !bare.IsLoopback() && !bare.IsUnspecified() {
+			out = append(out, addr)
+		}
+	}
+	if len(out) == 0 {
+		return append(out, fallback...)
+	}
+	return out
+}
+
 // names records which names DNS answers resolved to which addresses. Android
 // resolves names in its own resolver process, not in the app, so an answer
 // cannot be tied to the app that asked; like on Linux, an address learned

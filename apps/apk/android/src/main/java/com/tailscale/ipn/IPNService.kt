@@ -62,13 +62,17 @@ open class IPNService : VpnService(), libtailscale.IPNService {
           START_NOT_STICKY
         }
         ACTION_RESTART_VPN -> {
-          // ZTNET trusted networks: a restart does not turn on what is off or paused.
-          if (!TrustedNetworks.staysOff(this)) {
+          if (Firewall.enabled()) {
+            // ZTNET firewall: the VPN holds every app, so only the list is read again. Building
+            // it anew would leave a moment in which nothing filters.
+            Libtailscale.firewallRefresh()
+          } else if (!TrustedNetworks.staysOff(this)) {
+            // ZTNET trusted networks: a restart does not turn on what is off or paused.
             app.setWantRunning(false) {
               close()
-              app.startVPN()
+              app.resumeVPN() // ZTNET: not the member's own start
             }
-          } else if (!Firewall.enabled()) {
+          } else {
             close()
           }
           START_NOT_STICKY
