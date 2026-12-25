@@ -82,7 +82,7 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) (err error)
 
 	if disableTUN := len(rcfg.LocalAddrs) == 0; disableTUN {
 		b.logger.Logf("updateTUN: closing old TUNs")
-		b.CloseTUNs()
+		b.firewallCloseTUNs() // ZTNET: instead of CloseTUNs, the firewall keeps a VPN
 		b.logger.Logf("updateTUN: closed old TUNs")
 
 		// Since the previous tunnel(s) are closed, the [multiTUN] device is
@@ -98,7 +98,6 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) (err error)
 		if b.devices.Down() {
 			b.logger.Logf("updateTUN: tunnel brought down: %v", err)
 		}
-		b.startFirewallOnly() // ZTNET: the firewall keeps its own VPN without a tunnel.
 		return nil
 	}
 
@@ -265,6 +264,7 @@ func closeFileDescriptor() error {
 func (b *backend) CloseTUNs() {
 	b.lastCfg = nil
 	b.devices.Shutdown()
+	firewallBuilt(nil)  // ZTNET firewall: nothing is left to try again
 	closeFirewallOnly() // ZTNET firewall
 }
 

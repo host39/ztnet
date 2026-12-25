@@ -150,6 +150,11 @@ private fun FirewallHead(state: MemberState, nav: Navigator, actions: MemberActi
     firewall.rules.isEmpty() -> Words("Every app is allowed until you give it a rule", Look.note)
     !firewall.on ->
         Notice("The firewall is off. Your rules are kept but not enforced.", Tone.Warning)
+    firewall.vpnError.isNotEmpty() ->
+        Notice(
+            "The firewall could not start and ZTNET keeps trying: ${firewall.vpnError}",
+            Tone.Danger,
+        )
     !firewall.active ->
         Notice("The firewall is not running.", Tone.Danger, "Start") { actions.setFirewall(true) }
     firewall.lockdown == false ->

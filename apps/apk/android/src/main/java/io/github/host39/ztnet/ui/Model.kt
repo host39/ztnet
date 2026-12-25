@@ -177,6 +177,8 @@ data class FirewallState(
     val alwaysOn: Boolean? = null,
     val lockdown: Boolean? = null,
     val error: String = "",
+    /** Why the firewall's VPN could not be built; ZTNET keeps trying. */
+    val vpnError: String = "",
     val rules: List<AppRule> = emptyList(),
     val apps: List<AppInfo> = emptyList(),
     val attempts: List<Attempt> = emptyList(),

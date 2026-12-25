@@ -83,6 +83,7 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
       val on: Boolean = true,
       val mode: String = "off",
       val error: String = "",
+      val vpnError: String = "",
       @SerialName("isAlwaysOn") val alwaysOn: Boolean? = null,
       @SerialName("isLockdownEnabled") val lockdown: Boolean? = null,
   )
@@ -304,6 +305,7 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
                   alwaysOn = status.alwaysOn,
                   lockdown = status.lockdown,
                   error = status.error,
+                  vpnError = status.vpnError,
                   rules = rules.apps,
                   attempts = attempts,
               ),
