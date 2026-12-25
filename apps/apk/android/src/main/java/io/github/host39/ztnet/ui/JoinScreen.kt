@@ -67,6 +67,14 @@ fun JoinScreen(state: MemberState, actions: MemberActions, onBack: (() -> Unit)?
       }
       if (!hosted) {
         Field("Server Address", server, { server = it }, type = KeyboardType.Uri)
+        if (serverUrl(server)?.let(::unencrypted) == true) {
+          Words(
+              "This address is not encrypted. Somebody on the way can pose as the server and take " +
+                  "the token.",
+              Look.note,
+              color = Look.colors.danger,
+          )
+        }
       }
       Field("Invite Token", token, { token = it }, mono = true, secret = true)
       Field("Device Name", device, { device = it }, action = ImeAction.Done)

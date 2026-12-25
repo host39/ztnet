@@ -451,7 +451,8 @@ data class RestorePreview(
           onOff(current.network.acceptRoutes),
           onOff(backup.network.acceptRoutes),
       )
-      compare("Server", current.network.controlUrl, backup.network.controlUrl)
+      fun server(url: String) = if (unencrypted(url)) "$url (not encrypted)" else url
+      compare("Server", server(current.network.controlUrl), server(backup.network.controlUrl))
     }
 }
 
@@ -502,6 +503,9 @@ fun serverUrl(text: String): String? {
   val valid = Regex("^https?://[A-Za-z0-9.\\-_\\[\\]:]+(/[^\\s]*)?$")
   return url.takeIf { trimmed.isNotEmpty() && valid.matches(it) }
 }
+
+/** Whether a server is reached without encryption, so that anyone on the way can pose as it. */
+fun unencrypted(url: String): Boolean = url.startsWith("http://", ignoreCase = true)
 
 /** A device name as a DNS label, which is what the server keeps. */
 fun hostName(text: String): String =
