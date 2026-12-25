@@ -546,3 +546,38 @@ func TestLocalNetworkSize(t *testing.T) {
 		}
 	}
 }
+
+// changingHost changes the rules while the filter asks who owns a flow.
+type changingHost struct {
+	*fakeHost
+	change func()
+}
+
+func (h *changingHost) Owner(proto uint8, local, remote netip.AddrPort) int {
+	if h.change != nil {
+		h.change()
+		h.change = nil
+	}
+	return h.fakeHost.Owner(proto, local, remote)
+}
+
+func TestRuleChangeDuringDecision(t *testing.T) {
+	host := &changingHost{fakeHost: &fakeHost{packages: map[int][]string{10050: {"org.example.app"}}}}
+	host.network.Store(WiFi)
+	host.uid.Store(10050)
+	fw, err := New(t.TempDir(), host, func(int) bool { return true }, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fw.Close()
+	host.change = func() {
+		if err := fw.SetRules([]byte(`{"apps":[{"app":"org.example.app","mode":"block"}]}`)); err != nil {
+			t.Error(err)
+		}
+	}
+	p := packet{proto: protoTCP, src: phoneAddr, dst: netip.MustParseAddr("203.0.113.1"), sport: 40000, dport: 443}
+	fw.decide(p)
+	if got := fw.decide(p); got != Drop {
+		t.Errorf("the flow kept a decision from before the rule: %v", got)
+	}
+}

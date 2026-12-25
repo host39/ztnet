@@ -35,6 +35,10 @@ Where the design and the app differ:
 - Mullvad and ProtonVPN are not in the exit list; ProtonVPN is an exit node of the lab ([ADR-007](adr/007-provider-exits.md)).
 - DNS servers are set by the administrator, so there is no list to add to.
 
+## Diagnostic Logs
+
+The Tailscale client that ZTNET is built on uploads diagnostic logs of itself to Tailscale. This is on from the start. With Headscale the upload stopped once the device had joined. An administrator of a hosted Tailscale network can turn on network flow logs, which travel the same way ([ADR-004](adr/004-no-traffic-logs.md)). The switch is **Remote client logging** under Settings, More Settings. A device that an organisation manages cannot turn it off.
+
 ## Code
 
 | Path under `apps/apk/android/src/main/java/io/github/host39/ztnet/` | Role |
