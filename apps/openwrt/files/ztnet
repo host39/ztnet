@@ -328,6 +328,9 @@ setup_agent() {
 		agent_fits "$package"
 		apk add --allow-untrusted --no-network "$package" >/dev/null || fail "could not install the Headquarter agent"
 	fi
+	# An installation from a file pins the package to that very file; the plain name lets
+	# `apk upgrade` take later versions from Headquarter's feed.
+	sed -i 's/^headquarter-agent[<>=~].*$/headquarter-agent/' /etc/apk/world
 	uci set "headquarter-agent.agent.hub=$hub"
 	uci -q del_list headquarter-agent.agent.capability=tailnet.refresh || true
 	uci add_list headquarter-agent.agent.capability=tailnet.refresh
