@@ -15,7 +15,7 @@ ZTNET is a thin layer over the official Tailscale clients ([ADR-001](adr/001-ups
 | Push guard and branch cleanup | `hooks/pre-push`, `scripts/delete-merged-branch` from DotMCP, set up as in [the dev guide](dev.md#git-hooks) (no Husky, as there is no Node.js workspace) |
 | Make targets | Root `Makefile` with `help`, `test`, `audit` and `check` |
 | CI | `code-quality.yml` with a `CI scope` job (`scripts/ci-scope.sh`), and `security.yml` with `cargo deny` (`deny.toml`) and zizmor |
-| Dependency updates | Dependabot for the root Cargo workspace and GitHub Actions with a seven-day cooldown ([dependency updates](dependency-updates.md)) |
+| Dependency updates | Dependabot for the root Cargo workspace and GitHub Actions without a release wait until the first stable release ([dependency updates](dependency-updates.md)) |
 | ADRs | `docs/adr/` with an index |
 | Cargo workspace, lints and toolchain | Root `Cargo.toml` (shared dependency versions and the template's Clippy lints), `rust-toolchain.toml`, `rustfmt.toml`, for `apps/` only |
 | Rust imports and logging | `.claude/rules/rust-imports.md` (imports, `tracing` with dotted keys), checked by `scripts/lint-rust-imports.sh` |
