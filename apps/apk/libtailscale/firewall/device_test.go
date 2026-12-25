@@ -501,3 +501,37 @@ func TestTurnedOff(t *testing.T) {
 		t.Fatalf("on again, after a restart: %+v", s)
 	}
 }
+
+// A destination the network cannot reach, as IPv6 on one that has none, is
+// refused at once, so the app does not wait before it tries another address.
+func TestUnreachableUDPIsRefused(t *testing.T) {
+	host := &fakeHost{packages: map[int][]string{}}
+	host.network.Store(WiFi)
+	fw, err := New(t.TempDir(), host, func(int) bool { return true }, t.Logf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer fw.Close()
+	// No socket can connect to the zero address.
+	fw.forwarder().redirect = func(netip.AddrPort) netip.AddrPort { return netip.AddrPort{} }
+	p := newPhone(t)
+	dev := fw.Wrap(p.tun)
+	defer dev.Close()
+
+	host.uid.Store(10050)
+	remote := tcpip.FullAddress{NIC: 1, Addr: tcpip.AddrFrom4([4]byte{198, 51, 100, 1}), Port: 443}
+	conn, err := gonet.DialUDP(p.stack, nil, &remote, ipv4.ProtocolNumber)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.Write([]byte("hello")); err != nil {
+		t.Fatal(err)
+	}
+	refused := p.stack.Stats().ICMP.V4.PacketsReceived.DstUnreachable
+	for end := time.Now().Add(2 * time.Second); refused.Value() == 0; time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("a send to an unreachable address was not refused")
+		}
+	}
+}
