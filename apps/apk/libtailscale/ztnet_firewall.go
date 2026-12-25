@@ -132,8 +132,8 @@ func SetFirewallHost(host FirewallHost, dir string) error {
 	ztnetFirewall.host = host
 	fw, err := firewall.New(dir, hostAdapter{host}, protectSocket, log.Printf)
 	if err != nil {
-		// A saved document that does not load stays on disk; the firewall
-		// is off until a valid one replaces it, and status says why.
+		// Damaged rules do not end up here: they load from their copy, or
+		// empty, and a valid document replaces them.
 		log.Printf("firewall: %v", err)
 		ztnetFirewall.err = err
 		return err

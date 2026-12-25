@@ -84,6 +84,7 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
       val mode: String = "off",
       val error: String = "",
       val vpnError: String = "",
+      val damaged: Boolean = false,
       @SerialName("isAlwaysOn") val alwaysOn: Boolean? = null,
       @SerialName("isLockdownEnabled") val lockdown: Boolean? = null,
   )
@@ -294,7 +295,8 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
     val rules = if (loaded) rules() else RuleDocument()
     val attempts: List<Attempt> =
         if (loaded) json.decodeFromString(Libtailscale.firewallActivity()) else emptyList()
-    val trusted = TrustedNetworks.status(app)
+    // A list that cannot be read must not hide the firewall.
+    val trusted = runCatching { TrustedNetworks.status(app) }.getOrNull()
     local.update {
       it.copy(
           firewall =
@@ -306,10 +308,11 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
                   lockdown = status.lockdown,
                   error = status.error,
                   vpnError = status.vpnError,
+                  damaged = status.damaged,
                   rules = rules.apps,
                   attempts = attempts,
               ),
-          trusted = trusted,
+          trusted = trusted ?: it.trusted,
           nameInBackground = nameInBackground(),
       )
     }

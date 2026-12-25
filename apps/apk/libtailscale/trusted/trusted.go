@@ -186,14 +186,41 @@ type Store struct{ Dir string }
 func (s Store) configPath() string { return filepath.Join(s.Dir, "trusted.json") }
 func (s Store) statePath() string  { return filepath.Join(s.Dir, "trusted-state.json") }
 
+func (s Store) goodPath() string   { return s.configPath() + ".good" }
+func (s Store) brokenPath() string { return s.configPath() + ".broken" }
+
 // Config reads the list; a missing file is an empty list with the setting on.
+// A file that cannot be read gives the last good copy, and without one the
+// empty list and an error.
 func (s Store) Config() (Config, error) {
+	c, err := readConfig(s.configPath())
+	if err == nil {
+		return c, nil
+	}
+	if good, goodErr := readConfig(s.goodPath()); goodErr == nil && exists(s.goodPath()) {
+		return good, nil
+	}
+	return Config{Enabled: true}, err
+}
+
+// Damaged reports whether the saved list cannot be read.
+func (s Store) Damaged() bool {
+	_, err := readConfig(s.configPath())
+	return err != nil
+}
+
+func readConfig(path string) (Config, error) {
 	c := Config{Enabled: true}
-	err := readJSON(s.configPath(), &c)
+	err := readJSON(path, &c)
 	return c, err
 }
 
-// SetConfig validates and saves the list.
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}
+
+// SetConfig validates and saves the list. A damaged one is kept beside it.
 func (s Store) SetConfig(c Config) error {
 	if err := c.Validate(); err != nil {
 		return err
@@ -201,7 +228,17 @@ func (s Store) SetConfig(c Config) error {
 	if c.Networks == nil {
 		c.Networks = []Network{}
 	}
-	return writeJSON(s.configPath(), c)
+	if s.Damaged() {
+		if data, err := os.ReadFile(s.configPath()); err == nil {
+			if err := os.WriteFile(s.brokenPath(), data, 0o600); err != nil {
+				return err
+			}
+		}
+	}
+	if err := writeJSON(s.configPath(), c); err != nil {
+		return err
+	}
+	return writeJSON(s.goodPath(), c)
 }
 
 // State reads the state; a missing or unreadable file is the empty state.
@@ -227,14 +264,35 @@ func readJSON(path string, v any) error {
 	return json.Unmarshal(data, v)
 }
 
+// writeJSON replaces a file atomically, and durably: without the syncs a
+// power cut can leave it empty.
 func writeJSON(path string, v any) error {
 	data, err := json.Marshal(v)
 	if err != nil {
 		return err
 	}
 	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	file, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, path)
+	_, err = file.Write(data)
+	if err == nil {
+		err = file.Sync()
+	}
+	if closed := file.Close(); err == nil {
+		err = closed
+	}
+	if err != nil {
+		return err
+	}
+	if err := os.Rename(tmp, path); err != nil {
+		return err
+	}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }

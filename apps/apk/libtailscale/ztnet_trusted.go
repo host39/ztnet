@@ -53,23 +53,22 @@ func TrustedMember(dir string, host TrustedHost, on, exit bool) (string, error) 
 	return action, err
 }
 
-// TrustedStatus returns {"enabled","home","networks","paused"}.
+// TrustedStatus returns {"enabled","home","networks","paused","damaged"}. A
+// damaged list is reported, not refused, so the screens stay usable.
 func TrustedStatus(dir string) (string, error) {
 	trustedMu.Lock()
 	defer trustedMu.Unlock()
 	store := trusted.Store{Dir: dir}
-	cfg, err := store.Config()
-	if err != nil {
-		return "", err
-	}
+	cfg, _ := store.Config()
 	if cfg.Networks == nil {
 		cfg.Networks = []trusted.Network{}
 	}
 	state := store.State()
 	out, err := json.Marshal(struct {
 		trusted.Config
-		Paused string `json:"paused"`
-	}{cfg, state.Paused})
+		Paused  string `json:"paused"`
+		Damaged bool   `json:"damaged,omitempty"`
+	}{cfg, state.Paused, store.Damaged()})
 	return string(out), err
 }
 
@@ -89,10 +88,7 @@ func TrustedSetConfig(dir, doc string) error {
 	trustedMu.Lock()
 	defer trustedMu.Unlock()
 	store := trusted.Store{Dir: dir}
-	old, err := store.Config()
-	if err != nil {
-		return err
-	}
+	old, _ := store.Config() // a valid list replaces a damaged one
 	if old.ExitOnly() != cfg.ExitOnly() && store.State().Paused != "" {
 		return errors.New("change what happens at home after leaving the trusted network, or after turning Pause At Home off")
 	}

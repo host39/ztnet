@@ -135,3 +135,31 @@ func TestPinOf(t *testing.T) {
 		t.Errorf("got %s", got)
 	}
 }
+
+func TestDamagedList(t *testing.T) {
+	list := Config{Enabled: true, Networks: []Network{{Name: "Home", Check: "192.168.1.1:443", Pin: pinA}}}
+	for _, damage := range []string{"", `{"enabled":tr`} {
+		for _, copied := range []bool{true, false} {
+			s := Store{Dir: t.TempDir()}
+			if err := s.SetConfig(list); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(s.configPath(), []byte(damage), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if !copied {
+				os.Remove(s.goodPath())
+			}
+			got, err := s.Config()
+			if !s.Damaged() || (err == nil) != copied || (len(got.Networks) == 1) != copied {
+				t.Errorf("%q, copy %v: %+v %v", damage, copied, got, err)
+			}
+			if err := s.SetConfig(list); err != nil || s.Damaged() {
+				t.Errorf("%q: saving does not repair: %v", damage, err)
+			}
+			if kept, err := os.ReadFile(s.brokenPath()); err != nil || string(kept) != damage {
+				t.Errorf("%q: the damaged file was not kept: %q %v", damage, kept, err)
+			}
+		}
+	}
+}

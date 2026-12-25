@@ -94,6 +94,8 @@ type Firewall struct {
 
 	mu  sync.Mutex
 	off bool
+	// damaged is true while the saved rules could not be read.
+	damaged bool
 	// generation counts the changes that made the decisions stale, so that
 	// one made before a change is not kept after it.
 	generation uint64
@@ -126,6 +128,13 @@ type appInfo struct {
 const rulesFile = "firewall.json"
 const activityFile = "firewall-activity.json"
 
+// Beside the rules: a copy of the last document that was saved, and what was
+// found where the rules could not be read.
+const (
+	goodFile   = "firewall.json.good"
+	brokenFile = "firewall.json.broken"
+)
+
 // offFile exists while the member keeps the firewall off.
 const offFile = "firewall-off"
 
@@ -146,18 +155,7 @@ func New(dir string, host Host, protect func(fd int) bool, logf func(string, ...
 	f.names = newNames(f.listed)
 	f.activity = loadActivity(filepath.Join(dir, activityFile), f.now())
 	f.policy = &Policy{}
-	data, err := os.ReadFile(filepath.Join(dir, rulesFile))
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-	case err != nil:
-		return nil, err
-	default:
-		rules, policy, err := ParseRules(data)
-		if err != nil {
-			return nil, fmt.Errorf("saved rules: %w", err)
-		}
-		f.rules, f.policy = rules, policy
-	}
+	f.load()
 	if _, err := os.Stat(filepath.Join(dir, offFile)); err == nil {
 		f.off = true
 	} else if !errors.Is(err, os.ErrNotExist) {
@@ -178,6 +176,40 @@ func (f *Firewall) listed(name string) bool {
 		}
 	}
 	return false
+}
+
+// load reads the saved rules. Where they cannot be read, the last good copy
+// holds, or no rule at all, and the next document saved repairs them.
+func (f *Firewall) load() {
+	rules, policy, err := readRules(filepath.Join(f.dir, rulesFile))
+	switch {
+	case err == nil:
+		f.rules, f.policy = rules, policy
+		return
+	case errors.Is(err, os.ErrNotExist):
+		return
+	}
+	f.damaged = true
+	f.logf("firewall: saved rules: %v", err)
+	if data, err := os.ReadFile(filepath.Join(f.dir, rulesFile)); err == nil {
+		if err := writeFile(filepath.Join(f.dir, brokenFile), data); err != nil {
+			f.logf("firewall: keeping the damaged rules: %v", err)
+		}
+	}
+	rules, policy, err = readRules(filepath.Join(f.dir, goodFile))
+	if err != nil {
+		f.logf("firewall: the copy of the rules: %v", err)
+		return
+	}
+	f.rules, f.policy = rules, policy
+}
+
+func readRules(path string) (Rules, *Policy, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return Rules{}, nil, err
+	}
+	return ParseRules(data)
 }
 
 // Close saves Activity and stops the forwarder.
@@ -274,7 +306,12 @@ func (f *Firewall) SetRules(data []byte) error {
 	if err := writeFile(filepath.Join(f.dir, rulesFile), saved); err != nil {
 		return err
 	}
+	// The rules are saved; a copy that cannot be written does not undo that.
+	if err := writeFile(filepath.Join(f.dir, goodFile), saved); err != nil {
+		f.logf("firewall: copying the rules: %v", err)
+	}
 	f.mu.Lock()
+	f.damaged = false
 	f.rules, f.policy = rules, policy
 	f.resetLocked()
 	f.mu.Unlock()
@@ -604,6 +641,8 @@ type Status struct {
 	Flows     int  `json:"flows"`
 	Connected bool `json:"connected"`
 	Exit      bool `json:"exit"`
+	// Damaged is true while the saved rules could not be read.
+	Damaged bool `json:"damaged,omitempty"`
 }
 
 // Status returns the current state.
@@ -617,6 +656,7 @@ func (f *Firewall) Status() Status {
 		Flows:     len(f.flows),
 		Connected: f.routes.Connected,
 		Exit:      f.routes.Exit,
+		Damaged:   f.damaged,
 	}
 }
 

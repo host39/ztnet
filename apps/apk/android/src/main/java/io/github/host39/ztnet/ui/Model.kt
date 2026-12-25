@@ -94,6 +94,8 @@ data class Trusted(
     val home: String = HOME_PAUSE,
     val networks: List<TrustedNetwork> = emptyList(),
     val paused: String = "",
+    /** The saved list could not be read; the last good copy, or nothing, holds. */
+    val damaged: Boolean = false,
 ) {
   val exitOnly: Boolean
     get() = home == HOME_EXIT
@@ -179,6 +181,8 @@ data class FirewallState(
     val error: String = "",
     /** Why the firewall's VPN could not be built; ZTNET keeps trying. */
     val vpnError: String = "",
+    /** The saved rules could not be read; the last good copy, or nothing, holds. */
+    val damaged: Boolean = false,
     val rules: List<AppRule> = emptyList(),
     val apps: List<AppInfo> = emptyList(),
     val attempts: List<Attempt> = emptyList(),
