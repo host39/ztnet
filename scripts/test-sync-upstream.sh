@@ -47,6 +47,11 @@ git -C "$FORK" commit --quiet -m "fork"
 run() { (cd "$FORK" && bash scripts/sync-upstream.sh >"$WORK/out" 2>&1) && status=0 || status=$?; }
 env_ref() { sed -n 's/^UPSTREAM_REF=//p' "$FORK/scripts/upstream.env"; }
 
+# Upstream can name a branch anything Git allows. This one would run a command inside a sed
+# program and sorts after the honest release.
+# shellcheck disable=SC2016  # the branch name holds the text, unexpanded
+git -C "$UP" branch 'release-branch/9#;1e${IFS}touch${IFS}pwned;true' release-branch/1.4
+
 # 1. Clean sync to the newest even minor, keeping our change.
 run
 [[ "$status" -eq 0 ]] || { cat "$WORK/out"; fail "clean sync exited $status"; }
@@ -55,7 +60,8 @@ grep -qx "app 1.4" "$FORK/apps/apk/app.txt" || fail "upstream change missing"
 grep -qx "our setting" "$FORK/apps/apk/config.txt" || fail "our change lost"
 [[ -z "$(git -C "$FORK" status --porcelain)" ]] || fail "tree not clean after sync"
 grep -q "release-branch/1.4" <<< "$(git -C "$FORK" log -1 --format=%s)" || fail "commit subject"
-pass "clean sync skips the odd minor and keeps our change"
+[[ ! -e "$FORK/pwned" ]] || fail "a branch name ran as code"
+pass "clean sync skips the odd minor and odd names, and keeps our change"
 
 # 2. Already up to date: no new commit.
 HEAD_BEFORE="$(git -C "$FORK" rev-parse HEAD)"
