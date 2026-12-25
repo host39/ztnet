@@ -16,7 +16,7 @@ Each app has one of three modes. An app without a rule is allowed.
 
 | Command | Does |
 | --- | --- |
-| `ztnet firewall status` | Whether the table is loaded, how many apps have rules, and a change waiting for confirmation |
+| `ztnet firewall status` | Whether the table is loaded and the rules file is sound, how many apps have rules, and a change waiting for confirmation |
 | `ztnet firewall on`, `ztnet firewall off` | Turns the whole firewall on or off; off keeps the rules and blocks nothing, also after a restart |
 | `ztnet firewall list` | The rule document |
 | `ztnet firewall reset <app>` | Removes the app's rule |
@@ -74,6 +74,7 @@ Activity comes from the log group and from packets the helper drops itself: time
 - **Fail closed.** The table has no `owner` flag, so it stays in the kernel when the helper exits. Known apps keep their verdicts; a new app's packets wait in queue 0, which has no `bypass`, and are dropped until the helper is back; domain entries age out, so a limited app loses sites rather than gaining them. DNS keeps working (queue 1 has `bypass`). systemd restarts the helper after a second.
 - **No rules, no queue.** With an empty rule document, or with the firewall off, the table is empty, so a helper that is down changes nothing.
 - **Boot.** `ztnet-firewalld.service` runs before `network-pre.target`, so the saved rules are in place before any interface comes up. It also starts after `nftables.service`, whose configuration on Debian begins with `flush ruleset`. When something removes the table later, the helper loads it again within five seconds.
+- **Damaged rules.** Every save also writes `firewall.good`, a copy of the rules. When `firewall.json` cannot be read, the copy holds and the window says so; without a readable copy no app is blocked. The next saved change repairs the file and keeps the damaged one as `firewall.broken`.
 - **Requirements.** The unified cgroup v2 hierarchy at `/sys/fs/cgroup` and kernel 5.13 or later. The helper refuses to start, and says why, on anything else.
 - **Uninstall.** Removing the package stops the helper and deletes `table inet ztnet`. Purging also deletes the rule document and Activity. The `ztnet` group stays, as Debian leaves system groups in place.
 

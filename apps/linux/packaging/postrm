@@ -4,7 +4,8 @@
 set -e
 
 if [ "$1" = purge ]; then
-  rm -f /etc/ztnet/firewall.json /etc/ztnet/firewall.tmp
+  rm -f /etc/ztnet/firewall.json /etc/ztnet/firewall.good /etc/ztnet/firewall.broken \
+    /etc/ztnet/firewall.tmp
   rmdir /etc/ztnet 2>/dev/null || true
   rm -rf /var/lib/ztnet
 fi

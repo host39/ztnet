@@ -5,7 +5,7 @@ use std::io::{Read, Write};
 use serde_json::Value;
 
 use crate::activity::Entry;
-use crate::control::{Activity, Changed, Request, Status};
+use crate::control::{Activity, Changed, Damage, Request, Status};
 use crate::rules::{AppRule, Mode, Rules};
 
 #[cfg(not(windows))]
@@ -153,6 +153,11 @@ fn show_status(status: Status) {
         (true, true) => "Firewall: enforcing",
         (true, false) => "Firewall: not loaded",
     });
+    match status.damaged {
+        Some(Damage::Copy) => say("The rules file is damaged: the last good rules hold"),
+        Some(Damage::Lost) => say("The rules file is damaged: no rule is enforced"),
+        None => {}
+    }
     say(&format!("Apps with rules: {}", status.apps));
     if let Some(seconds) = status.pending {
         say(&format!(

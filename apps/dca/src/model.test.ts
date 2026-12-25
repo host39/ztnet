@@ -183,5 +183,7 @@ describe("a firewall whose rules are gone", () => {
     expect(firewallState(gone)).toBe("Not Enforced");
     expect(firewallWarning(gone)).not.toBe("");
     expect(firewallWarning(wall)).toBe("");
+    const lost = { ...wall, status: { on: true, enforcing: true, damaged: "lost" as const } };
+    expect(firewallState(lost)).toBe("Not Enforced");
   });
 });

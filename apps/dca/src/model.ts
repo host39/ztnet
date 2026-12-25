@@ -272,13 +272,19 @@ export const quote = (path: string) =>
 /** What the firewall does now: a switch that is on does not prove that the rules are in force. */
 export function firewallState({ status }: Firewall): "On" | "Off" | "Not Enforced" {
   if (!status.on) return "Off";
-  return status.enforcing ? "On" : "Not Enforced";
+  return status.enforcing && status.damaged !== "lost" ? "On" : "Not Enforced";
 }
 
 /** What is wrong with the rules in force, for a warning; "" when nothing is. */
 export function firewallWarning({ status }: Firewall): string {
+  if (status.damaged === "lost") {
+    return "The rules file is damaged and no rule is enforced. Add a rule or restore a backup.";
+  }
   if (status.on && !status.enforcing) {
     return "The firewall is on, but its rules are not in force right now.";
+  }
+  if (status.damaged === "copy") {
+    return "The rules file is damaged. The last good rules hold until you save a change.";
   }
   return "";
 }
