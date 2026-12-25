@@ -38,9 +38,12 @@ REF="${1:-}"
 if [[ -z "$REF" ]]; then
   # Tailscale stable releases have an even minor version; odd minors are
   # unstable builds and never become a sync target by default.
+  # Upstream chooses these names, and Git allows shell and sed characters in them: only
+  # release-branch/<number>.<number> is taken, filtered before sorting.
   REF="$(git ls-remote --heads "$UPSTREAM_URL" 'release-branch/*' \
     | awk '{print $2}' | sed 's#refs/heads/##' \
-    | awk -F. '$2 % 2 == 0' | sort -V | tail -1)"
+    | grep -xE 'release-branch/[0-9]+\.[0-9]+' \
+    | awk -F. '$2 % 2 == 0' | sort -V | tail -1 || true)"
 fi
 if [[ -z "$REF" ]]; then
   echo "No upstream release branch found." >&2
@@ -61,14 +64,11 @@ applied=0
 git diff --binary --full-index "$BASE" "$TARGET" \
   | git apply --3way --index --directory="$PREFIX" || applied=$?
 
-sed -i \
-  -e "s#^UPSTREAM_REF=.*#UPSTREAM_REF=$REF#" \
-  -e "s#^UPSTREAM_COMMIT=.*#UPSTREAM_COMMIT=$TARGET#" \
-  "$STATE"
+printf 'UPSTREAM_URL=%s\nUPSTREAM_REF=%s\nUPSTREAM_COMMIT=%s\n' "$UPSTREAM_URL" "$REF" "$TARGET" > "$STATE"
 git add "$STATE"
 
 VERSION="$(sed -n 's/^[[:space:]]*tailscale\.com v//p' "$PREFIX/go.mod" | head -1)"
-MESSAGE="Sync $PREFIX/ with upstream tailscale-android $REF
+MESSAGE="chore(upstream): sync apps/apk with tailscale-android $REF
 
 Upstream commit $TARGET, tailscale.com v$VERSION."
 
@@ -80,7 +80,7 @@ if [[ "$applied" -ne 0 ]]; then
   echo
   echo "The upstream diff overlaps our changes. Resolve the conflict markers," >&2
   echo "git add the files, then commit with:" >&2
-  echo "  git commit -m \"Sync $PREFIX/ with upstream tailscale-android $REF\"" >&2
+  echo "  git commit -m \"chore(upstream): sync apps/apk with tailscale-android $REF\"" >&2
   exit 2
 fi
 
