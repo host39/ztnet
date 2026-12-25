@@ -14,6 +14,9 @@ pub struct App {
     pub icon: String,
     /// It came with the system; the others the member installed.
     pub system: bool,
+    /// A rule for its ID does not reach it: D-Bus starts it in a unit that does not name it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub uncovered: bool,
 }
 
 #[tauri::command(async)]

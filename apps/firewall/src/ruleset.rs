@@ -4,7 +4,7 @@
 use std::fmt::Write;
 use std::net::IpAddr;
 
-use crate::apps::{Cgroup, level};
+use crate::apps::{Cgroup, level, shared};
 use crate::rules::{App, Mode, Network, Policy};
 use crate::state::{MIN_TTL, Resolved, Routes, TAILNET};
 
@@ -55,6 +55,16 @@ pub fn key(path: &str) -> Option<(String, usize)> {
     Some((ancestor.join("/"), deepest))
 }
 
+/// The key a cgroup gets under this policy. The programs in dbus-daemon's shared unit are told
+/// apart only by their path, so with a rule for a path the unit stays out of the table and each
+/// of its packets is decided by itself.
+fn entry(policy: &Policy, path: &str) -> Option<(String, usize)> {
+    if shared(path) && policy.apps.iter().any(|app| app.app.starts_with('/')) {
+        return None;
+    }
+    key(path)
+}
+
 /// Whether a cgroup is one systemd puts other units in: a slice, or a user's service manager.
 fn holds_units(path: &str) -> bool {
     let name = path.rsplit('/').next().unwrap_or(path);
@@ -63,7 +73,7 @@ fn holds_units(path: &str) -> bool {
 
 /// The verdict a cgroup gets, and whether it skips the exit node.
 pub fn verdict(policy: &Policy, cgroup: &Cgroup) -> (String, bool) {
-    match policy.lookup(cgroup.app_id.as_deref(), cgroup.executable.as_deref()) {
+    match policy.lookup(&cgroup.app_ids, cgroup.executable.as_deref()) {
         None => ("accept".into(), false),
         Some((_, app)) if app.mode == Mode::Allow => ("accept".into(), app.skip_exit),
         Some((index, app)) => (
@@ -75,7 +85,7 @@ pub fn verdict(policy: &Policy, cgroup: &Cgroup) -> (String, bool) {
 
 /// Commands that add one classified cgroup to a loaded table.
 pub fn add_cgroup(policy: &Policy, cgroup: &Cgroup) -> Option<String> {
-    let (path, level) = key(&cgroup.path)?;
+    let (path, level) = entry(policy, &cgroup.path)?;
     let (verdict, skip) = verdict(policy, cgroup);
     let mut text = format!("add element {TABLE} apps{level} {{ \"{path}\" : {verdict} }}\n");
     if skip && skips(policy) {
@@ -189,7 +199,7 @@ pub fn generate(inputs: &Inputs<'_>) -> String {
     let mut maps: Vec<Vec<String>> = vec![Vec::new(); *LEVELS.end() + 1];
     let mut skipped: Vec<Vec<String>> = vec![Vec::new(); *LEVELS.end() + 1];
     for cgroup in inputs.cgroups {
-        let Some((path, level)) = key(&cgroup.path) else {
+        let Some((path, level)) = entry(policy, &cgroup.path) else {
             continue;
         };
         let (verdict, skip) = verdict(policy, cgroup);
@@ -382,7 +392,7 @@ mod tests {
     fn cgroup(path: &str, app_id: Option<&str>, executable: Option<&str>) -> Cgroup {
         Cgroup {
             path: path.into(),
-            app_id: app_id.map(Into::into),
+            app_ids: app_id.map(Into::into).into_iter().collect(),
             executable: executable.map(Into::into),
         }
     }
@@ -474,6 +484,16 @@ mod tests {
         assert!(text.contains("meta skuid >= 1000 queue num 0\n"));
         assert!(text.contains("chain route {"));
         assert!(text.contains("chain postrouting {"));
+    }
+
+    #[test]
+    fn a_shared_unit_is_in_the_table_only_without_rules_for_paths() {
+        let unit = "user.slice/user-1000.slice/user@1000.service/app.slice/dbus.service";
+        let shared = cgroup(unit, None, None);
+        let by_id = policy(r#"{"apps":[{"app":"org.example.App","mode":"block"}]}"#);
+        assert!(add_cgroup(&by_id, &shared).is_some());
+        let by_path = policy(r#"{"apps":[{"app":"/usr/bin/curl","mode":"block"}]}"#);
+        assert_eq!(add_cgroup(&by_path, &shared), None);
     }
 
     #[test]

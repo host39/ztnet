@@ -79,8 +79,15 @@ export type State = {
   firewall_error: string;
 };
 
-/** Without `system` the member installed the app, or added the program by its path. */
-export type App = { id: string; name: string; icon: string; system: boolean };
+/** Without `system` the member installed the app, or added the program by its path. With
+ * `uncovered`, D-Bus starts the app where a rule for it does not reach. */
+export type App = {
+  id: string;
+  name: string;
+  icon: string;
+  system: boolean;
+  uncovered?: boolean;
+};
 
 export type Here = {
   online: boolean;

@@ -22,6 +22,7 @@ pub fn apps() -> Vec<App> {
         };
         found.entry(id.to_lowercase()).or_insert_with(|| App {
             system: system(&id, &windows),
+            uncovered: false,
             icon: entry.icon.as_ref().and_then(encode).unwrap_or_default(),
             name: entry.name,
             id,

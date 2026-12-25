@@ -147,6 +147,7 @@ export function FirewallPage() {
                       <AppIcon app={app} />
                       {app.name}
                     </button>
+                    {app.uncovered && <Pill tone="warning">Not Covered</Pill>}
                   </td>
                   <td>
                     {access.allowed ? (
@@ -229,6 +230,12 @@ function RulePanel({ app, onClose }: { app: App; onClose: () => void }) {
         <h2 className="grow">{app.name}</h2>
         <IconButton icon="close" label="Close" onClick={onClose} />
       </header>
+      {app.uncovered && (
+        <Notice tone="warning">
+          Rules for this app do not reach it, because D-Bus starts it in a unit it shares. To block
+          it, add its program by path.
+        </Notice>
+      )}
       {isProgram(app.id) && (
         <div className="program">
           <p className="mono">{app.id}</p>

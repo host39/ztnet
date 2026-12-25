@@ -21,10 +21,11 @@ impl Policy {
             .find(|(_, rule)| same_app(&rule.app, app))
     }
 
-    /// The rule for a process: the application ID first, then the executable path.
-    pub fn lookup(&self, app_id: Option<&str>, executable: Option<&str>) -> Option<(usize, &App)> {
-        app_id
-            .and_then(|app| self.find(app))
+    /// The rule for a process: its application IDs first, then the executable path.
+    pub fn lookup(&self, app_ids: &[String], executable: Option<&str>) -> Option<(usize, &App)> {
+        app_ids
+            .iter()
+            .find_map(|app| self.find(app))
             .or_else(|| executable.and_then(|path| self.find(path)))
     }
 
@@ -168,13 +169,13 @@ mod tests {
             .expect("valid");
         assert_eq!(
             policy
-                .lookup(Some("org.gnome.Terminal"), Some(curl))
+                .lookup(&["org.gnome.Terminal".into()], Some(curl))
                 .map(|(index, _)| index),
             Some(0)
         );
         assert!(
             policy
-                .lookup(Some("org.gnome.Terminal"), Some(wget))
+                .lookup(&["org.gnome.Terminal".into()], Some(wget))
                 .is_none()
         );
     }
