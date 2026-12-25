@@ -108,7 +108,9 @@ type Firewall struct {
 
 type decision struct {
 	action Action
-	last   time.Time
+	// uid owns the flow, or is -1.
+	uid  int
+	last time.Time
 	// expires is set when the owner was unknown.
 	expires time.Time
 }
@@ -133,12 +135,12 @@ func New(dir string, host Host, protect func(fd int) bool, logf func(string, ...
 		protect:  protect,
 		logf:     logf,
 		now:      time.Now,
-		names:    newNames(),
 		flows:    make(map[flow]decision),
 		frags:    make(map[fragKey]decision),
 		apps:     make(map[int]appInfo),
 		stopSave: make(chan struct{}),
 	}
+	f.names = newNames(f.listed)
 	f.activity = loadActivity(filepath.Join(dir, activityFile), f.now())
 	f.policy = &Policy{}
 	data, err := os.ReadFile(filepath.Join(dir, rulesFile))
@@ -160,6 +162,19 @@ func New(dir string, host Host, protect func(fd int) bool, logf func(string, ...
 	}
 	go f.saveLoop()
 	return f, nil
+}
+
+// listed reports whether some rule lists a name.
+func (f *Firewall) listed(name string) bool {
+	f.mu.Lock()
+	policy := f.policy
+	f.mu.Unlock()
+	for i := range policy.Apps {
+		if policy.Apps[i].Lists(name) {
+			return true
+		}
+	}
+	return false
 }
 
 // Close saves Activity and stops the forwarder.
@@ -305,7 +320,7 @@ func (f *Firewall) forwarder() *forwarder {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.fwd == nil {
-		fwd, err := newForwarder(f.protect, f.logf)
+		fwd, err := newForwarder(f.protect, f.uidOf, f.logf)
 		if err != nil {
 			f.logf("firewall: forwarder: %v", err)
 			return nil
@@ -343,21 +358,48 @@ func (f *Firewall) decide(p packet) Action {
 	routes, policy := f.routes, f.policy
 	f.mu.Unlock()
 
-	action, owned := f.newFlow(p, routes, policy, now)
+	action, uid, owned := f.newFlow(p, routes, policy, now)
 
 	f.mu.Lock()
-	d := decision{action: action, last: now}
+	d := decision{action: action, uid: uid, last: now}
 	if !owned {
 		d.expires = now.Add(ownerRetry)
 	}
 	if p.proto == protoTCP || p.proto == protoUDP {
+		if len(f.flows) >= maxFlows {
+			dropOne(f.flows)
+		}
 		f.flows[key] = d
 	}
 	if p.fragged {
+		if len(f.frags) >= maxFlows {
+			dropOne(f.frags)
+		}
 		f.frags[p.fragKey()] = d
 	}
 	f.mu.Unlock()
 	return action
+}
+
+// maxFlows caps the decisions kept. Dropping one only means that its flow is
+// decided again.
+const maxFlows = 16384
+
+func dropOne[K comparable](m map[K]decision) {
+	for k := range m {
+		delete(m, k)
+		return
+	}
+}
+
+// uidOf names the app behind a flow the forwarder carries, or -1.
+func (f *Firewall) uidOf(key flow) int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if d, ok := f.flows[key]; ok {
+		return d.uid
+	}
+	return -1
 }
 
 func (f *Firewall) sweepLocked(now time.Time) {
@@ -379,26 +421,27 @@ func (f *Firewall) sweepLocked(now time.Time) {
 	}
 }
 
-// newFlow decides a flow. It also reports whether Android named its owner.
-func (f *Firewall) newFlow(p packet, routes Routes, policy *Policy, now time.Time) (Action, bool) {
+// newFlow decides a flow. It also returns the UID that owns it, or -1, and
+// reports whether Android named its owner.
+func (f *Firewall) newFlow(p packet, routes Routes, policy *Policy, now time.Time) (Action, int, bool) {
 	path := classify(p, routes)
 	viaTailscale := routes.Connected && (path == Tailnet || inAny(routes.Tailscale, p.dst))
 	if p.proto != protoTCP && p.proto != protoUDP {
 		// Android names owners of TCP and UDP only; ICMP to the tailnet goes
 		// to Tailscale, and the forwarder carries no ICMP.
 		if viaTailscale {
-			return ToTailscale, true
+			return ToTailscale, -1, true
 		}
-		return Drop, true
+		return Drop, -1, true
 	}
 	// Private DNS in automatic mode tries DNS over TLS to the VPN's DNS
 	// servers, which hides the names Only These Sites needs. Refusing it
 	// makes Android fall back to plain DNS.
 	if p.proto == protoTCP && p.dport == 853 && policy.NeedsDNS() && containsAddr(routes.DNS, p.dst) {
-		return Drop, true
+		return Drop, -1, true
 	}
 
-	app, packages, owned := f.owner(p, now)
+	app, packages, uid, owned := f.owner(p, now)
 	rule := policy.findAny(packages)
 	conn := Connection{App: app, Destination: p.dst, Path: path}
 	if path == Internet {
@@ -416,41 +459,42 @@ func (f *Firewall) newFlow(p packet, routes Routes, policy *Policy, now time.Tim
 	}
 	if !verdict.Allow {
 		f.activity.record(app, p.dst, conn.Domain, *verdict.Reason, now)
-		return Drop, owned
+		return Drop, uid, owned
 	}
 	skip := verdict.Exit == ExitSkip || (rule != nil && rule.SkipExit) || f.splitSkips(routes, packages)
 	switch path {
 	case Tailnet:
 		if routes.Connected {
-			return ToTailscale, owned
+			return ToTailscale, uid, owned
 		}
-		return Drop, owned
+		return Drop, uid, owned
 	case LAN:
 		// Whether the LAN goes through the exit node stays Tailscale's
 		// Local Network Access setting (the bypass routes).
 		if routes.Connected && routes.Exit && !skip && !inAny(routes.Bypass, p.dst) &&
 			!p.dst.IsLinkLocalUnicast() && !p.dst.IsMulticast() {
-			return ToTailscale, owned
+			return ToTailscale, uid, owned
 		}
-		return Forward, owned
+		return Forward, uid, owned
 	case DNS:
 		if viaTailscale || (routes.Connected && routes.Exit && !inAny(routes.Bypass, p.dst)) {
-			return ToTailscale, owned
+			return ToTailscale, uid, owned
 		}
-		return Forward, owned
+		return Forward, uid, owned
 	}
 	if routes.Connected && routes.Exit && !skip {
-		return ToTailscale, owned
+		return ToTailscale, uid, owned
 	}
-	return Forward, owned
+	return Forward, uid, owned
 }
 
 // owner returns the app name Activity shows and the packages of the UID
-// that owns the flow, both empty for the system, and whether Android named it.
-func (f *Firewall) owner(p packet, now time.Time) (string, []string, bool) {
+// that owns the flow, both empty for the system, the UID, and whether Android
+// named it.
+func (f *Firewall) owner(p packet, now time.Time) (string, []string, int, bool) {
 	uid := f.host.Owner(p.proto, netip.AddrPortFrom(p.src, p.sport), netip.AddrPortFrom(p.dst, p.dport))
 	if uid < 0 || uid%100000 < firstAppUID {
-		return "", nil, uid >= 0
+		return "", nil, uid, uid >= 0
 	}
 	f.mu.Lock()
 	info, ok := f.apps[uid]
@@ -462,16 +506,16 @@ func (f *Firewall) owner(p packet, now time.Time) (string, []string, bool) {
 		f.mu.Unlock()
 	}
 	if len(info.packages) == 0 {
-		return fmt.Sprintf("uid:%d", uid), nil, true
+		return fmt.Sprintf("uid:%d", uid), nil, uid, true
 	}
 	// Apps that share a UID share a rule: the first package with one.
 	f.mu.Lock()
 	rule := f.policy.findAny(info.packages)
 	f.mu.Unlock()
 	if rule != nil {
-		return rule.App, info.packages, true
+		return rule.App, info.packages, uid, true
 	}
-	return info.packages[0], info.packages, true
+	return info.packages[0], info.packages, uid, true
 }
 
 func (p *Policy) findAny(packages []string) *App {

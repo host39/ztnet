@@ -36,12 +36,21 @@ The firewall runs while some app has a rule, unless the member turned it off (Ne
 | Filter (`apps/apk/libtailscale/firewall`) | Wraps the TUN device in front of Tailscale's packet path; `tailscale.com` is unchanged. For each new TCP or UDP flow it asks `ConnectivityManager.getConnectionOwnerUid` for the owner, maps the UID to its packages, reads Wi-Fi or mobile data from the underlying network, and decides with the shared rule model. The decision is kept per flow until five idle minutes pass, the rules change or the network changes, and for one second when Android did not name the owner |
 | Tailscale | Gets the tailnet, the subnet routes accepted from peers, MagicDNS, and the internet while an exit node is on and the app does not skip it |
 | Forwarder | A gVisor network stack that ends every other allowed flow (the internet in firewall-only mode and for Skip Exit Node, and the LAN) and opens it again from a socket passed to `VpnService.protect` |
-| DNS | Answers to this device's own questions on their way back to the apps (UDP, and TCP when one segment holds the message) are read; the A and AAAA records of the asked name, CNAMEs followed, are kept with their TTL (at least 60 seconds). Android resolves names in its own resolver process, so like on Linux an address learned for a name counts for every app that lists the name |
+| DNS | Answers to this device's own questions on their way back to the apps (UDP, and TCP when one segment holds the message) are read; the A and AAAA records of the asked name, CNAMEs followed, are kept with their TTL (at least 60 seconds, at most seven days, far above what sites use). Android resolves names in its own resolver process, so like on Linux an address learned for a name counts for every app that lists the name |
 | Activity | Blocked attempts with app, destination, the domain when DNS showed one, and the reason (`app`, `network`, `sites`). Repeats fold into one entry; at most 1000 entries and 7 days, saved next to the rules every 30 seconds, never sent anywhere |
 
 Firewall-only mode needs no tailnet: when Tailscale has no tunnel up (signed out or disconnected) and the VPN service runs, ZTNET builds a VPN of its own (`10.233.233.1/32`, `fd00:ec7e:2::1/128` and the underlying network's DNS servers) and forwards everything it allows. It is rebuilt when the underlying DNS servers change, and replaced by Tailscale's tunnel when that comes up. Android refuses a loopback or unspecified DNS server, so those are left out, and when the network names no other, ZTNET gives the VPN Google's public servers, which upstream also falls back to.
 
 A new VPN is built before the old one is closed, when the tunnel pauses, goes off or comes back, so no moment passes unfiltered. When a build fails, the old VPN stays with its filter, the Firewall screen says why, and ZTNET tries again after a few seconds and then less often, up to every five minutes. When the VPN with the tunnel cannot be built, the service stays and runs the firewall alone. Combined mode is the same filter in front of Tailscale's tunnel.
+
+## Limits
+
+| What | Most | When it is reached |
+| --- | --- | --- |
+| UDP flows the forwarder carries | 256 for one app, 1024 together | The one idle longest is closed: the app's own, or one of the app that holds the most |
+| TCP connections the forwarder carries | 256 for one app, 1024 together, each with at most 128 KiB waiting each way | A new one of that app is reset. A connection whose app no longer answers is closed after about two minutes |
+| Flow decisions | 16384 | One is dropped and decided again |
+| Addresses learned from DNS, and names for each | 8192 and 16, up to 64 of those that rules list | What no rule lists goes first, then what was not used longest |
 
 ## Fail Closed and Boot
 
