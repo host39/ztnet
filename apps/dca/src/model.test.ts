@@ -6,6 +6,8 @@ import {
   clock,
   describe as describeChange,
   explain,
+  firewallState,
+  firewallWarning,
   hostName,
   isOn,
   linkOf,
@@ -173,4 +175,13 @@ test("a program added by its path stays in the list while it is allowed", () => 
   expect(appName([], windows)).toBe("Chess");
   expect(quote(path)).toBe(path);
   expect(quote("/opt/it's here")).toBe("'/opt/it'\\''s here'");
+});
+
+describe("a firewall whose rules are gone", () => {
+  test("is not shown as on, and warns", () => {
+    const gone = { ...wall, status: { on: true, enforcing: false } };
+    expect(firewallState(gone)).toBe("Not Enforced");
+    expect(firewallWarning(gone)).not.toBe("");
+    expect(firewallWarning(wall)).toBe("");
+  });
 });

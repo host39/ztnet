@@ -6,6 +6,7 @@ import {
   attemptSite,
   clock,
   describe,
+  firewallWarning,
   isOn,
   isProgram,
   linkOf,
@@ -111,6 +112,7 @@ export function FirewallPage() {
         </Button>
       </PageHead>
       {state.firewall_error && <Notice tone="danger">{state.firewall_error}</Notice>}
+      {firewallWarning(wall) && <Notice tone="danger">{firewallWarning(wall)}</Notice>}
       {state.firewall && !wall.status.on && (
         <Notice tone="warning">The firewall is off. Your rules are kept but not enforced.</Notice>
       )}

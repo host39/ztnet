@@ -5,6 +5,8 @@ import {
   appName,
   clock,
   describe,
+  firewallState,
+  firewallWarning,
   isOn,
   isToday,
   linkOf,
@@ -233,9 +235,10 @@ function FirewallSummary() {
   return (
     <Card
       title="Firewall"
-      note={state.firewall ? (wall.status.on ? "On" : "Off") : "Not running"}
+      note={state.firewall ? firewallState(wall) : "Not running"}
       side={<Button onClick={() => go("firewall")}>Open Firewall</Button>}
     >
+      {firewallWarning(wall) && <Notice tone="danger">{firewallWarning(wall)}</Notice>}
       <div className="figures">
         {figures.map(([label, value, tone]) => (
           <div key={label}>

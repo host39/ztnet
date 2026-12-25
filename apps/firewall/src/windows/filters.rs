@@ -21,6 +21,8 @@ pub struct Filters {
     programs: Programs,
     /// None until the first load, because the filters of an earlier run are still there.
     planned: Option<Vec<Planned>>,
+    /// The numbers Windows gave the rule filters.
+    ids: Vec<u64>,
     blocks: HashMap<u64, (usize, Reason)>,
     opened: HashMap<Filter, u64>,
 }
@@ -34,6 +36,7 @@ impl Filters {
             sites: Engine::open(Lifetime::Session)?,
             programs: Programs::new(),
             planned: None,
+            ids: Vec::new(),
             blocks: HashMap::new(),
             opened: HashMap::new(),
         })
@@ -44,7 +47,13 @@ impl Filters {
         self.blocks.get(&filter).copied()
     }
 
+    /// Whether every rule filter is still there; something else can remove them.
+    fn intact(&self) -> bool {
+        self.rules.prepared() && self.ids.iter().all(|id| self.rules.holds(*id))
+    }
+
     fn add_sites(&mut self, wanted: &[Filter]) -> io::Result<()> {
+        self.opened.retain(|_, id| self.sites.holds(*id));
         let missing: Vec<&Filter> = wanted
             .iter()
             .filter(|filter| !self.opened.contains_key(filter))
@@ -78,17 +87,20 @@ impl Filters {
     }
 
     fn swap_rules(&mut self, planned: Vec<Planned>) -> io::Result<()> {
-        let blocks = self.rules.transaction(|engine| {
+        let (ids, blocks) = self.rules.transaction(|engine| {
             engine.clear()?;
+            let mut ids = Vec::new();
             let mut blocks = HashMap::new();
             for one in &planned {
                 let id = engine.add(&one.filter)?;
+                ids.push(id);
                 if let Some(block) = one.blocks {
                     blocks.insert(id, block);
                 }
             }
-            Ok(blocks)
+            Ok((ids, blocks))
         })?;
+        self.ids = ids;
         self.blocks = blocks;
         self.planned = Some(planned);
         Ok(())
@@ -103,8 +115,10 @@ impl Enforcer for Filters {
         let planned = plan::filters(policy, &routes(), &programs);
         let sites = plan::opened(policy, &programs, resolved);
         let change = || {
+            // Sites need the sublayer too, so it comes back before them.
+            self.rules.prepare()?;
             self.add_sites(&sites)?;
-            if self.planned.as_ref() != Some(&planned) {
+            if self.planned.as_ref() != Some(&planned) || !self.intact() {
                 self.swap_rules(planned)?;
             }
             self.drop_sites(&sites)
@@ -119,8 +133,8 @@ impl Enforcer for Filters {
             .map_err(|error| error.to_string())
     }
 
-    fn enforcing(&self) -> bool {
-        self.rules.prepared()
+    fn enforcing(&self, _policy: &Policy) -> bool {
+        self.intact()
     }
 
     fn known(&self) -> usize {

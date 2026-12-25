@@ -12,7 +12,7 @@
 # - a change from a remote session rolls back unless confirmed, a confirmed one is saved;
 # - turned off, the rules stay saved and nothing is blocked, also after a restart; on again they hold;
 # - with the helper killed, blocks hold, a new app's traffic waits, and DNS keeps working;
-# - a restarted helper loads the saved rules; deleting the table leaves nothing of ZTNET.
+# - a restarted helper loads the saved rules; a flushed ruleset is loaded again; deleting the table leaves nothing of ZTNET.
 #
 #   sudo scripts/test-firewall.sh <ztnet-firewalld>
 #
@@ -249,6 +249,15 @@ allowed test.fresh connect 203.0.113.1 8080
 refused test.other connect 203.0.113.1 8080
 refused test.blocked connect 203.0.113.1 8080
 check "a restarted helper loads the saved rules and lets new apps through"
+
+# As Debian's nftables.conf does on a restart or a reload of nftables.service.
+dev nft flush ruleset
+for _ in $(seq 100); do
+  grep -q "Firewall: enforcing" <<< "$("$helper" status)" && break
+  sleep 0.1
+done
+refused test.blocked connect 203.0.113.1 8080
+check "after a flush of the ruleset the helper puts its table back"
 
 kill -9 "$daemon"
 wait "$daemon" 2>/dev/null || true

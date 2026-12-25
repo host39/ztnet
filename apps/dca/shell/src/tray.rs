@@ -135,6 +135,9 @@ fn firewall(state: &Value) -> String {
     if state["firewall"]["status"]["on"] == false {
         return "Off".into();
     }
+    if state["firewall"]["status"]["enforcing"] == false {
+        return "Not Enforced".into();
+    }
     let blocked = state["firewall"]["rules"]["apps"]
         .as_array()
         .into_iter()
@@ -243,5 +246,11 @@ mod tests {
         state["firewall"]["status"]["on"] = json!(false);
         assert_eq!(firewall(&state), "Off");
         assert_eq!(firewall(&json!({ "firewall": null })), "Not Running");
+    }
+
+    #[test]
+    fn a_firewall_without_its_rules_is_not_shown_as_on() {
+        let state = serde_json::json!({"firewall": {"status": {"on": true, "enforcing": false}}});
+        assert_eq!(super::firewall(&state), "Not Enforced");
     }
 }

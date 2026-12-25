@@ -5,7 +5,8 @@
 Description=ZTNET firewall helper
 Documentation=https://github.com/host39/ztnet/blob/main/docs/firewall.md
 DefaultDependencies=no
-After=local-fs.target
+# Debian's nftables.conf starts with `flush ruleset`, so the rules load after it.
+After=local-fs.target nftables.service
 Before=network-pre.target shutdown.target
 Wants=network-pre.target
 Conflicts=shutdown.target

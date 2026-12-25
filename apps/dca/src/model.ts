@@ -268,3 +268,17 @@ export function explain(query: string, apps: App[], firewall: Firewall): Explana
 /** A path as one word of a shell command. */
 export const quote = (path: string) =>
   /^[\w./+-]+$/.test(path) ? path : `'${path.replaceAll("'", "'\\''")}'`;
+
+/** What the firewall does now: a switch that is on does not prove that the rules are in force. */
+export function firewallState({ status }: Firewall): "On" | "Off" | "Not Enforced" {
+  if (!status.on) return "Off";
+  return status.enforcing ? "On" : "Not Enforced";
+}
+
+/** What is wrong with the rules in force, for a warning; "" when nothing is. */
+export function firewallWarning({ status }: Firewall): string {
+  if (status.on && !status.enforcing) {
+    return "The firewall is on, but its rules are not in force right now.";
+  }
+  return "";
+}

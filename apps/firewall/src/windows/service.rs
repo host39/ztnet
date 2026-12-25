@@ -136,6 +136,9 @@ fn keep(shared: &Shared) {
         tick += 1;
         let mut state = lock(shared);
         state.expire();
+        if tick.is_multiple_of(5) {
+            state.restore();
+        }
         if tick.is_multiple_of(15) {
             state.forget_expired();
             if let Err(error) = state.load() {
