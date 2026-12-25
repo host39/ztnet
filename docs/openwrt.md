@@ -137,7 +137,7 @@ On top of the `ztnet` package this takes about 0.1 MiB of flash: 98 KB of packag
 
 ## Logs
 
-tailscaled's own lines go to `logread` (`logread -e tailscaled`). Log upload to Tailscale and network flow logs are compiled out, so the router sends neither.
+tailscaled's own lines go to `logread` (`logread -e tailscaled`), its verbose ones included, and some of those name accepted connections between tailnet addresses. A Headquarter hub receives them when you share the router's log. Log upload to Tailscale and network flow logs are compiled out, so the router sends neither.
 
 ## Routers With 16 MB of Flash
 

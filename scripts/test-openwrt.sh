@@ -247,6 +247,8 @@ for _ in $(seq 40); do
 done
 docker exec "$run-lan" ping -c 2 -W 2 100.64.0.2 > /dev/null || fail "LAN cannot reach the tailnet after a restart"
 echo "LAN reaches and resolves the tailnet; the tailnet reaches the LAN; normal routing works; a restart restores the names"
+# The verbose lines stay in the log, as ADR-005 and the guide say (#98).
+r 'logread -e tailscaled | grep -q "\[v1\] "' || fail "no verbose tailscaled line in logread"
 
 # What a broken-into control server can send (#77): a stand-in answers `tailscale status --json`
 # with names that would write into dnsmasq's settings or take over another domain.

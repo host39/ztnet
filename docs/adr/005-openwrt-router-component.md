@@ -29,7 +29,7 @@ Upstream's default Linux build is the reason routers struggle: at tailscale.com 
 
 Left out on purpose:
 
-- **Log upload (`logtail`) and network flow logs (`netlog`).** The router cannot send its logs to Tailscale or record traffic, whatever the control server asks ([ADR-004](004-no-traffic-logs.md)). Its own lines go to `logread` like every OpenWrt service.
+- **Log upload (`logtail`) and network flow logs (`netlog`).** The router cannot send its logs to Tailscale or record traffic, whatever the control server asks ([ADR-004](004-no-traffic-logs.md)). Its own lines go to `logread` like every OpenWrt service. That includes the verbose ones (`[v1]`, `[v2]`), some of which name accepted connections between tailnet addresses: upstream's usual build drops them inside `logtail`, and the owner chose on 2026-12-25 to keep them.
 - **MagicDNS resolver.** Upstream answers `100.100.100.100` only through its userspace network stack (gVisor), which adds 3 MiB. See Tailnet Names below.
 - **Tailnet Lock, health warnings, port mapping, exit node use and exit node offering.** Size first. A router without Tailnet Lock still joins a locked tailnet once an administrator signs it; it does not check peer signatures itself.
 
