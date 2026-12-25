@@ -5,11 +5,11 @@ use ztnet_windows::{Engine, Filter, Lifetime, app_id};
 
 use crate::plan::{self, Planned, Programs};
 use crate::rules::{Network, Policy, Reason};
-use crate::state::{Enforcer, Resolved, Routes};
+use crate::state::{Enforcer, Resolved, Routes, local_size};
 use crate::windows::programs;
 
 const TAILSCALE: &str = "Tailscale";
-/// A route to more than this is a way to the internet, not a local network.
+/// A route to more than this is a way to the internet, not a route of the tailnet or the LAN.
 const WIDEST: (u8, u8) = (8, 16);
 
 /// ZTNET's filters in the Windows Filtering Platform. The rules stay in force while the service
@@ -165,7 +165,7 @@ fn routes() -> Routes {
         }
         if route.interface == TAILSCALE {
             routes.tailnet.push(network);
-        } else if route.gateway.is_none() {
+        } else if route.gateway.is_none() && route.own && route.physical && local_size(&network) {
             routes.lan.push(network);
         }
     }

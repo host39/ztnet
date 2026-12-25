@@ -5,9 +5,9 @@ use std::ptr::null_mut;
 
 use windows::Win32::Foundation::{ERROR_NOT_FOUND, HANDLE};
 use windows::Win32::NetworkManagement::IpHelper::{
-    FreeMibTable, GetIfEntry2, GetIpForwardTable2, GetIpInterfaceEntry, MIB_IF_ROW2,
-    MIB_IPFORWARD_ROW2, MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE, MIB_UNICASTIPADDRESS_ROW,
-    NotifyUnicastIpAddressChange,
+    FreeMibTable, GetIfEntry2, GetIpForwardTable2, GetIpInterfaceEntry, GetUnicastIpAddressTable,
+    MIB_IF_ROW2, MIB_IPFORWARD_ROW2, MIB_IPINTERFACE_ROW, MIB_NOTIFICATION_TYPE,
+    MIB_UNICASTIPADDRESS_ROW, NotifyUnicastIpAddressChange,
 };
 use windows::Win32::NetworkManagement::WiFi::{
     WLAN_CONNECTION_ATTRIBUTES, WlanCloseHandle, WlanEnumInterfaces, WlanFreeMemory,
@@ -24,6 +24,10 @@ pub struct Route {
     pub prefix: u8,
     /// None for a network this computer is connected to itself.
     pub gateway: Option<IpAddr>,
+    /// The destination is the subnet of an address on the interface.
+    pub own: bool,
+    /// The interface is hardware, not a VPN's or another virtual adapter.
+    pub physical: bool,
     /// The name Windows shows for the interface, and its number.
     pub interface: String,
     pub interface_id: u128,
@@ -43,13 +47,59 @@ pub fn routes() -> io::Result<Vec<Route>> {
     unsafe {
         let first = (&raw const (*table).Table).cast::<MIB_IPFORWARD_ROW2>();
         let rows = std::slice::from_raw_parts(first, (*table).NumEntries as usize);
-        let routes = rows.iter().filter_map(route).collect();
+        let addresses = addresses();
+        let routes = rows
+            .iter()
+            .filter_map(|row| route(row, addresses.as_deref().unwrap_or_default()))
+            .collect();
         FreeMibTable(table.cast_const().cast());
         Ok(routes)
     }
 }
 
-fn route(row: &MIB_IPFORWARD_ROW2) -> Option<Route> {
+/// An address of this computer, with the interface it is on and its subnet's length.
+struct Address {
+    interface: u64,
+    address: IpAddr,
+    prefix: u8,
+}
+
+fn addresses() -> io::Result<Vec<Address>> {
+    let mut table = null_mut();
+    // SAFETY: the out pointer is valid for the call.
+    check(unsafe { GetUnicastIpAddressTable(AF_UNSPEC, &mut table) })?;
+    // SAFETY: Windows returned a table with `NumEntries` rows, which lives until freed.
+    unsafe {
+        let first = (&raw const (*table).Table).cast::<MIB_UNICASTIPADDRESS_ROW>();
+        let rows = std::slice::from_raw_parts(first, (*table).NumEntries as usize);
+        let addresses = rows
+            .iter()
+            .filter_map(|row| {
+                Some(Address {
+                    interface: row.InterfaceLuid.Value,
+                    address: address(&row.Address)?,
+                    prefix: row.OnLinkPrefixLength,
+                })
+            })
+            .collect();
+        FreeMibTable(table.cast_const().cast());
+        Ok(addresses)
+    }
+}
+
+/// Whether two addresses of one family share their first `prefix` bits.
+fn same_subnet(one: IpAddr, other: IpAddr, prefix: u8) -> bool {
+    let bits = |address: IpAddr| match address {
+        IpAddr::V4(address) => u128::from(address.to_bits()) << 96,
+        IpAddr::V6(address) => address.to_bits(),
+    };
+    let kept = u128::MAX
+        .checked_shl(128 - u32::from(prefix.min(128)))
+        .unwrap_or(0);
+    one.is_ipv4() == other.is_ipv4() && bits(one) & kept == bits(other) & kept
+}
+
+fn route(row: &MIB_IPFORWARD_ROW2, addresses: &[Address]) -> Option<Route> {
     if row.Loopback {
         return None;
     }
@@ -70,10 +120,22 @@ fn route(row: &MIB_IPFORWARD_ROW2) -> Option<Route> {
     check(unsafe { GetIpInterfaceEntry(&mut settings) }).ok()?;
     let name = &interface.Alias;
     let end = name.iter().position(|unit| *unit == 0)?;
+    let destination = address(&row.DestinationPrefix.Prefix)?;
+    let prefix = row.DestinationPrefix.PrefixLength;
+    // SAFETY: the LUID is one number however it is read.
+    let luid = unsafe { row.InterfaceLuid.Value };
+    let own = addresses.iter().any(|entry| {
+        entry.interface == luid
+            && entry.prefix == prefix
+            && same_subnet(entry.address, destination, prefix)
+    });
     Some(Route {
-        destination: address(&row.DestinationPrefix.Prefix)?,
-        prefix: row.DestinationPrefix.PrefixLength,
+        destination,
+        prefix,
+        own,
         gateway: (!gateway.is_unspecified()).then_some(gateway),
+        // The first bit is `HardwareInterface`.
+        physical: interface.InterfaceAndOperStatusFlags._bitfield & 1 != 0,
         interface: String::from_utf16_lossy(&name[..end]),
         interface_id: interface.InterfaceGuid.to_u128(),
         metric: row.Metric.saturating_add(settings.Metric),

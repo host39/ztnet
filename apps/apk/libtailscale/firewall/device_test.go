@@ -535,3 +535,14 @@ func TestUnreachableUDPIsRefused(t *testing.T) {
 		}
 	}
 }
+
+func TestLocalNetworkSize(t *testing.T) {
+	for prefix, local := range map[string]bool{
+		"192.168.1.0/24": true, "10.0.0.0/8": true, "2001:db8:1::/64": true,
+		"0.0.0.0/0": false, "128.0.0.0/1": false, "8.0.0.0/7": false, "2000::/3": false,
+	} {
+		if got := LocalNetwork(netip.MustParsePrefix(prefix)); got != local {
+			t.Errorf("LocalNetwork(%s) = %v", prefix, got)
+		}
+	}
+}

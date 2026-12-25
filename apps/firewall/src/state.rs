@@ -29,6 +29,19 @@ pub struct Routes {
     pub lan: Vec<Network>,
 }
 
+/// The shortest prefix that still is a local network, for IPv4 and IPv6. A wider one, such as
+/// the `/1` a hostile network hands out, is a way to the internet.
+const WIDEST_LAN: (u8, u8) = (8, 48);
+
+pub fn local_size(network: &Network) -> bool {
+    let widest = if network.is_ipv4() {
+        WIDEST_LAN.0
+    } else {
+        WIDEST_LAN.1
+    };
+    network.prefix >= widest
+}
+
 /// An address a listed domain resolved to, with the seconds it stays valid.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Resolved {

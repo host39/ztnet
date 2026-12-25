@@ -22,6 +22,8 @@ The rule document is the one Linux uses, and [`spec/firewall/vectors.json`](../s
 | `block` | Block Everything: no internet; the tailnet, the LAN and DNS stay open |
 | `limit` | Only These Sites: the listed domains (with their subdomains) and CIDRs, plus the tailnet, the LAN and DNS |
 
+The LAN is the subnet of the underlying network's interface, none wider than `/8` for IPv4 or `/48` for IPv6.
+
 `networks` blocks the app's internet on Wi-Fi or on mobile data whatever the mode. `skip_exit` sends the app's internet traffic outside the exit node while its mode still applies. An app without a rule is allowed, and so is everything that is not an app (UIDs below 10000, such as the system's own resolver). Apps that share a UID share the rule of the first of their packages that has one.
 
 The firewall runs while some app has a rule, unless the member turned it off (Network Only), and only on Android 10 or later. Off keeps the rules (`firewall-off` beside them says so). The document is validated before anything changes; a refused document leaves the rules in force. It is saved in the app's no-backup storage (`files/firewall/firewall.json` under `noBackupFilesDir`), so it is not copied by Android backups.
