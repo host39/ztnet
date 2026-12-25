@@ -48,7 +48,7 @@ mod network;
 mod packet;
 #[cfg(any(windows, all(test, not(target_os = "macos"))))]
 mod plan;
-#[cfg(any(windows, target_os = "macos"))]
+#[cfg(any(windows, target_os = "macos", test))]
 mod router;
 #[cfg(target_os = "linux")]
 mod ruleset;

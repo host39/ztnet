@@ -20,7 +20,11 @@ TRUSTED_STATE=$STATE_DIR/trusted-state
 TRUSTED_OFF=$STATE_DIR/trusted-off
 TRUSTED_EXIT=$STATE_DIR/trusted-exit-only
 CHANGES=$STATE_DIR/changes
-TAILSCALED_SOCKET=/var/run/tailscale/tailscaled.sock
+SWITCHED=$STATE_DIR/switched
+# ZTNET_LOCK and ZTNET_IPV4_WAIT are for scripts/test-trusted.sh.
+LOCK=${ZTNET_LOCK:-/run/ztnet-trusted.lock}
+IPV4_WAIT=${ZTNET_IPV4_WAIT:-8}
+TAILSCALED_SOCKET=${ZTNET_TAILSCALED_SOCKET:-/var/run/tailscale/tailscaled.sock}
 
 usage() {
   cat <<'USAGE'
@@ -201,13 +205,34 @@ note() {
   {
     [[ ! -r "$CHANGES" ]] || tail -n 99 "$CHANGES"
     printf '%s\t%s\t%s\n' "$(date +%s)" "$1" "${2-}"
-  } > "$CHANGES.tmp"
-  mv -f -- "$CHANGES.tmp" "$CHANGES"
+  } > "$CHANGES.tmp" && mv -f -- "$CHANGES.tmp" "$CHANGES"
 }
 
+# Only root may open the lock: whoever can open it can hold it for ever.
 trusted_lock() {
-  exec 9> /run/ztnet-trusted.lock
+  (umask 077 && : >> "$LOCK")
+  chmod 0600 "$LOCK"
+  exec 9> "$LOCK"
   flock 9
+}
+
+trusted_unlock() {
+  exec 9>&-
+}
+
+# Everything a check decides on, to see whether it changed while the lock was free: the saved
+# state and the network around this machine.
+trusted_snapshot() {
+  cat -- "$TRUSTED_LIST" "$TRUSTED_STATE" 2> /dev/null || true
+  [[ ! -e "$TRUSTED_OFF" ]] || echo off
+  [[ ! -e "$TRUSTED_EXIT" ]] || echo exit
+  switched
+  default_route
+}
+
+# Changes with each press of the switch, so that what began before it gives way.
+switched() {
+  cat -- "$SWITCHED" 2> /dev/null || true
 }
 
 trusted_load() {
@@ -258,22 +283,50 @@ is_vpn() {
   [[ $type != 1 || -e /sys/class/net/$1/tun_flags ]]
 }
 
-# Prints the interface and gateway of the default route outside every tunnel. Hardware comes
-# first, then whatever is no VPN, such as a bridge or a VLAN.
-default_route() {
+# Prints "interface gateway" for each interface that leads to the internet with the addresses of
+# one family (-4 or -6): a default route, or routes that cover it together, such as the two halves
+# 0.0.0.0/1 and 128.0.0.0/1. 2000::/3 is all of the IPv6 internet.
+internet_routes() {
+  ip -o "$1" route show 2> /dev/null | awk '{
+    dev = ""; via = "-"
+    for (i = 1; i < NF; i++) { if ($i == "dev") dev = $(i + 1); if ($i == "via") via = $(i + 1) }
+    if (dev == "" || dev == "tailscale0") next
+    share = 0
+    if ($1 == "default" || $1 == "2000::/3") share = 1
+    else if (split($1, part, "/") == 2 && part[2] <= 4) share = 1 / 2 ^ part[2]
+    if (share == 0) next
+    covered[dev] += share
+    if (!(dev in gateway) || gateway[dev] == "-") { if (!(dev in gateway)) order[++count] = dev; gateway[dev] = via }
+  }
+  END { for (i = 1; i <= count; i++) if (covered[order[i]] >= 1) print order[i], gateway[order[i]] }'
+}
+
+# Prints the first of those interfaces that is no VPN's: hardware comes first, then whatever else,
+# such as a bridge or a VLAN.
+first_route() {
   local dev via other=''
   while read -r dev via; do
+    [[ "$via" != - ]] || via=''
     if [[ -e /sys/class/net/$dev/device ]]; then
       echo "$dev $via"
       return 0
     fi
     if [[ -z "$other" ]] && ! is_vpn "$dev"; then other="$dev $via"; fi
-  done < <(ip -o -4 route show default 2>/dev/null | awk '{
-    dev = ""; via = ""
-    for (i = 1; i < NF; i++) { if ($i == "dev") dev = $(i + 1); if ($i == "via") via = $(i + 1) }
-    if (dev != "" && dev != "tailscale0") print dev, via
-  }')
+  done < <(internet_routes "$1")
   [[ -z "$other" ]] || echo "$other"
+}
+
+# Prints the interface and, with IPv4, the gateway of the way to the internet outside every
+# tunnel.
+default_route() {
+  local found
+  found=$(first_route -4)
+  if [[ -n "$found" ]]; then
+    echo "$found"
+    return 0
+  fi
+  found=$(first_route -6)
+  [[ -z "$found" ]] || echo "${found%% *}"
 }
 
 wifi_ssid() {
@@ -285,17 +338,46 @@ wifi_ssid() {
   nmcli -e no -g 802-11-wireless.ssid connection show id "$connection" 2> /dev/null || true
 }
 
-# The router check: sha256//<base64> of the TLS public key at host:port, or nothing. The
-# certificate is not verified on purpose: the pin of its key is the check. The connection is bound
-# to the interface $2, so a route through a tunnel cannot bring the real router to another network.
+# Whether the server at host:port has the TLS key with the pin $3, sha256//<base64>. curl compares
+# the key of the handshake itself: a certificate says nothing, as anyone can copy one, and it is not
+# verified on purpose. The connection is bound to the interface $2, so a route through a tunnel
+# cannot bring the real router to another network.
+answers_with() {
+  local connected status=0
+  [[ "$3" == sha256//* ]] || return 1
+  connected=$(curl --silent --insecure --globoff --noproxy '*' --interface "if!$2" \
+    --max-time 5 --output /dev/null --pinnedpubkey "$3" --write-out '%{time_appconnect}' \
+    "https://$1/" 2> /dev/null) || status=$?
+  # 90 is another key; no TLS connection leaves the time at zero.
+  [[ $status -ne 90 && "$connected" =~ [1-9] ]]
+}
+
+# Prints the pin of the TLS key at host:port on the interface $2, or nothing. The server decides
+# what text curl shows for its certificate, so a key read from it counts only when curl then finds
+# that the server has it.
 pin_of() {
-  local certificates key
+  local certificates line certificate='' key pin tried=0
   certificates=$(curl --silent --insecure --globoff --noproxy '*' --interface "if!$2" \
     --max-time 5 --output /dev/null --write-out '%{certs}' "https://$1/" 2> /dev/null) || true
-  key=$(openssl x509 -pubkey -noout <<< "$certificates" 2> /dev/null) || return 0
-  [[ -n "$key" ]] || return 0
-  printf 'sha256//%s\n' "$(openssl pkey -pubin -outform der <<< "$key" |
-    openssl dgst -sha256 -binary | base64 -w 0)"
+  while IFS= read -r line; do
+    if [[ "$line" == *'-----BEGIN CERTIFICATE-----' ]]; then
+      certificate='-----BEGIN CERTIFICATE-----'
+    elif [[ -n "$certificate" ]]; then
+      certificate+=$'\n'$line
+      [[ "$line" == '-----END CERTIFICATE-----'* ]] || continue
+      key=$(openssl x509 -pubkey -noout <<< "$certificate" 2> /dev/null) || key=''
+      certificate=''
+      [[ -n "$key" ]] || continue
+      pin=sha256//$(openssl pkey -pubin -outform der <<< "$key" |
+        openssl dgst -sha256 -binary | base64 -w 0)
+      if answers_with "$1" "$2" "$pin"; then
+        echo "$pin"
+        return 0
+      fi
+      tried=$((tried + 1))
+      [[ $tried -lt 4 ]] || return 0
+    fi
+  done <<< "$certificates"
 }
 
 # Prints the trusted networks, split by a character that `read` keeps empty fields for: with a
@@ -311,17 +393,22 @@ trusted_others() {
 }
 
 # Prints the trusted network this machine is on, "-" for another network, nothing without one.
+# While paused, a network with only IPv6 gets a moment: at home IPv4 may still be on its way, and
+# the router check would fail.
 trusted_current() {
   local dev gateway ssid name want check pin
-  local -A pins=()
   read -r dev gateway < <(default_route) || true
   [[ -n "${dev-}" ]] || return 0
+  if [[ -n "${1-}" && -z "$(first_route -4)" ]]; then
+    sleep "$IPV4_WAIT"
+    read -r dev gateway < <(default_route) || true
+    [[ -n "${dev-}" ]] || return 0
+  fi
   ssid=$(wifi_ssid "$dev")
   while IFS=$'\037' read -r name want check pin; do
     [[ -n "$name" ]] || continue
     if [[ -n "$want" && -n "$ssid" && "$want" != "$ssid" ]]; then continue; fi
-    [[ -v "pins[$check]" ]] || pins[$check]=$(pin_of "$check" "$dev")
-    if [[ -n "${pins[$check]}" && "${pins[$check]}" == "$pin" ]]; then
+    if answers_with "$check" "$dev" "$pin"; then
       echo "$name"
       return 0
     fi
@@ -329,38 +416,74 @@ trusted_current() {
   echo -
 }
 
+# Turns the network on through the local API, which answers at once. `tailscale up` waits for the
+# control server, and refuses to run with a limit unless every other setting is repeated.
+connect() {
+  curl --fail --silent --show-error --max-time 10 --unix-socket "$TAILSCALED_SOCKET" -X PATCH \
+    --header 'Content-Type: application/json' --data '{"WantRunning":true,"WantRunningSet":true}' \
+    "http://local-tailscaled.sock/localapi/v0/prefs" > /dev/null
+}
+
 # Pauses (down) or resumes (up) what pauses at home: the network, or only the exit node.
 trusted_act() {
   case "$1/$exit_only" in
     down/no) tailscale down ;;
-    up/no) tailscale up ;;
+    up/no) connect ;;
     down/yes) use_exit_node false ;;
     up/yes) use_exit_node true ;;
   esac
 }
 
-# After a network change: pauses or resumes.
+# Saves a pause before the tunnel goes down and clears it only after the tunnel is back, so a
+# save or a command that fails leaves something to repeat.
+trusted_apply() {
+  if [[ -z "$paused$next_paused" ]]; then
+    trusted_act "$1"
+  elif [[ "$1" == down || -n "$next_paused" ]]; then
+    trusted_save
+    trusted_act "$1"
+  else
+    trusted_act "$1"
+    trusted_save
+  fi
+}
+
+# After a network change: pauses or resumes. The router check runs without the lock, so a slow
+# network does not hold up the switch, and it starts again when something changed meanwhile.
 trusted_check() {
-  local running current
-  trusted_lock
+  local running current seen attempt
+  for attempt in 1 2 3; do
+    trusted_lock
+    trusted_load
+    running=$(tunnel_running)
+    # Nothing to pause or resume: no router check.
+    if [[ -z "$paused" && ( $running != yes || $enabled != yes ) ]]; then
+      trusted_unlock
+      return 0
+    fi
+    seen=$(trusted_snapshot)
+    trusted_unlock
+    current=$(trusted_current "$paused")
+    trusted_lock
+    [[ "$(trusted_snapshot)" != "$seen" ]] || break
+    trusted_unlock
+    [[ $attempt -lt 3 ]] || return 0
+  done
   trusted_load
   running=$(tunnel_running)
-  # Nothing to pause or resume: no router check.
-  if [[ -z "$paused" && ( $running != yes || $enabled != yes ) ]]; then return 0; fi
-  current=$(trusted_current)
   trusted_step "$paused" network "$enabled" "$current" "$running"
-  trusted_act "$action"
-  trusted_save
+  trusted_apply "$action"
+  trusted_unlock
   case "$action" in
     down)
       # Something else turned it on in the meantime; Activity has the pause already.
       [[ -z "$paused" ]] || return 0
-      note "$([[ $exit_only == yes ]] && echo exit-off || echo paused)" "$current"
+      note "$([[ $exit_only == yes ]] && echo exit-off || echo paused)" "$current" || true
       logger -t ztnet "paused on the trusted network $current" || true
       ;;
     up)
       note "$([[ $exit_only == yes ]] && echo exit-on || echo resumed)" \
-        "$([[ $enabled == yes ]] && echo "$paused")"
+        "$([[ $enabled == yes ]] && echo "$paused")" || true
       logger -t ztnet "resumed" || true
       ;;
   esac
@@ -369,34 +492,59 @@ trusted_check() {
 # The member's on/off switch. Only the member turns it: `down` stays down everywhere, and `up` on a
 # trusted network waits there while Pause At Home is on.
 switch() {
-  local current running
+  local current='' running before attempt
   [[ $EUID -eq 0 ]] || fail "run as root"
+  mkdir -p "${SWITCHED%/*}"
   trusted_lock
   trusted_load
+  # Said before anything that can fail or take long: an `up` still checking its router gives way.
+  echo "$$ $1 $RANDOM$RANDOM" > "$SWITCHED" 2> /dev/null || true
+  before=$(switched)
+  # The router check of `up` runs without the lock; off needs none.
+  if [[ "$1" == on && $exit_only == no ]]; then
+    for attempt in 1 2 3; do
+      local seen
+      seen=$(trusted_snapshot)
+      trusted_unlock
+      current=$(trusted_current)
+      trusted_lock
+      # Turned off, or on again, meanwhile.
+      [[ "$(switched)" == "$before" ]] || return 0
+      [[ "$(trusted_snapshot)" != "$seen" ]] || break
+      [[ $attempt -lt 3 ]] || fail "the network keeps changing; try again"
+    done
+    trusted_load
+  fi
   # With `home exit` the switch is not about the exit node.
   if [[ $exit_only == yes ]]; then
-    if [[ "$1" == on ]]; then tailscale up; else tailscale down; fi
-    note "$1"
+    if [[ "$1" == on ]]; then connect; else tailscale down; fi
+    trusted_unlock
+    note "$1" || true
     # An exit node chosen while it was off is still to go off at home.
     if [[ "$1" == on ]]; then trusted_check; fi
     return 0
   fi
   if [[ "$1" == on ]]; then
-    current=$(trusted_current)
     running=$(tunnel_running)
     trusted_step "$paused" on "$enabled" "$current" "$running"
   else
     trusted_step "$paused" off "$enabled" '' yes
   fi
-  trusted_act "$action"
-  # Turning it on again while it is paused changes nothing.
-  if [[ -z "$next_paused" || "$next_paused" != "$paused" ]]; then
-    note "$1"
-    [[ -z "$next_paused" ]] || note paused "$next_paused"
+  # An off clears the pause first: left behind, leaving home would turn ZTNET on again.
+  if [[ "$1" == off ]]; then
+    [[ -z "$paused" ]] || trusted_save
+    trusted_act "$action"
+  else
+    trusted_apply "$action"
   fi
+  trusted_unlock
   [[ -z "$next_paused" ]] ||
     echo "ztnet: on, and paused on $next_paused until you leave (ztnet trusted off connects here)"
-  trusted_save
+  # Turning it on again while it is paused changes nothing.
+  if [[ -z "$next_paused" || "$next_paused" != "$paused" ]]; then
+    note "$1" || true
+    [[ -z "$next_paused" ]] || note paused "$next_paused" || true
+  fi
 }
 
 trusted_list() {

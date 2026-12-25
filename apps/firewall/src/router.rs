@@ -1,10 +1,12 @@
 //! The router check: which TLS key answers at an address. The certificate is not verified on
 //! purpose, because the pin of its key is the check; that the router holds the key is.
 
-use std::io;
+use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpStream, ToSocketAddrs};
+use std::sync::mpsc::channel;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant};
 
 use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
@@ -33,19 +35,20 @@ pub fn pin(check: &str, interface: u32) -> String {
         .unwrap_or_default()
 }
 
+/// One limit for the lookup, the connection and the handshake together: a server, or a resolver,
+/// that answers a little at a time cannot keep the check going.
 fn answer(check: &str, interface: u32) -> io::Result<Vec<u8>> {
+    let until = Instant::now() + PATIENCE;
     let (host, _) = check.rsplit_once(':').ok_or(io::ErrorKind::InvalidInput)?;
     let host = host.trim_matches(['[', ']']).to_string();
     let name = ServerName::try_from(host).map_err(io::Error::other)?;
-    let address = check
-        .to_socket_addrs()?
-        .next()
-        .ok_or(io::ErrorKind::NotFound)?;
+    let address = look_up(check.to_string(), until)?;
     let socket = bound(address, interface)?;
-    socket.connect_timeout(&address.into(), PATIENCE)?;
-    let mut stream = TcpStream::from(socket);
-    stream.set_read_timeout(Some(PATIENCE))?;
-    stream.set_write_timeout(Some(PATIENCE))?;
+    socket.connect_timeout(&address.into(), left(until)?)?;
+    let mut stream = Limited {
+        stream: TcpStream::from(socket),
+        until,
+    };
 
     let provider = Arc::new(crypto::aws_lc_rs::default_provider());
     let verifier = Arc::new(Seen {
@@ -69,6 +72,51 @@ fn answer(check: &str, interface: u32) -> io::Result<Vec<u8>> {
     Ok(certificate.clone())
 }
 
+fn left(until: Instant) -> io::Result<Duration> {
+    let left = until.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        Err(io::ErrorKind::TimedOut.into())
+    } else {
+        Ok(left)
+    }
+}
+
+/// The system's lookup has no limit of its own, so it runs on a thread that is left behind.
+fn look_up(check: String, until: Instant) -> io::Result<SocketAddr> {
+    let (found, answer) = channel();
+    thread::spawn(move || {
+        let _ = found.send(check.to_socket_addrs().map(|mut all| all.next()));
+    });
+    answer
+        .recv_timeout(left(until)?)
+        .map_err(|_| io::ErrorKind::TimedOut)??
+        .ok_or_else(|| io::ErrorKind::NotFound.into())
+}
+
+/// A stream whose reads and writes all end at one time.
+struct Limited {
+    stream: TcpStream,
+    until: Instant,
+}
+
+impl Read for Limited {
+    fn read(&mut self, buffer: &mut [u8]) -> io::Result<usize> {
+        self.stream.set_read_timeout(Some(left(self.until)?))?;
+        self.stream.read(buffer)
+    }
+}
+
+impl Write for Limited {
+    fn write(&mut self, buffer: &[u8]) -> io::Result<usize> {
+        self.stream.set_write_timeout(Some(left(self.until)?))?;
+        self.stream.write(buffer)
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        self.stream.flush()
+    }
+}
+
 /// A socket that leaves through one interface, whatever the routes of a tunnel say.
 fn bound(address: SocketAddr, interface: u32) -> io::Result<Socket> {
     let socket = Socket::new(Domain::for_address(address), Type::STREAM, None)?;
@@ -85,6 +133,12 @@ fn bind(socket: &Socket, interface: u32, ipv4: bool) -> io::Result<()> {
     } else {
         socket.bind_device_by_index_v6(Some(interface))
     }
+}
+
+/// Linux compiles this module for its tests alone; its router check is in the `ztnet` script.
+#[cfg(target_os = "linux")]
+fn bind(_socket: &Socket, _interface: u32, _ipv4: bool) -> io::Result<()> {
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -191,6 +245,35 @@ impl<'a> Field<'a> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_silent_or_slow_server_does_not_hold_the_check() {
+        use std::net::TcpListener;
+        for drip in [false, true] {
+            let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+            let address = listener.local_addr().unwrap();
+            thread::spawn(move || {
+                let (mut client, _) = listener.accept().unwrap();
+                // The start of a long TLS record, one byte a second.
+                let record = [22, 3, 3, 64, 0, 2].into_iter().chain([0; 60]);
+                for byte in record.take(if drip { 66 } else { 0 }) {
+                    if client.write_all(&[byte]).is_err() {
+                        return;
+                    }
+                    thread::sleep(Duration::from_secs(1));
+                }
+                thread::sleep(PATIENCE * 3);
+            });
+            let started = Instant::now();
+            let interface = u32::from(cfg!(not(target_os = "linux")));
+            assert_eq!(pin(&address.to_string(), interface), "");
+            assert!(
+                started.elapsed() < PATIENCE + Duration::from_secs(2),
+                "{drip}"
+            );
+        }
+    }
+
+    #[cfg(not(target_os = "linux"))]
     #[test]
     fn binds_the_connection_to_the_interface() {
         // The loopback interface, which has the first index on both systems.

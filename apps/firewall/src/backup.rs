@@ -198,6 +198,9 @@ impl Network {
 
 /// In the trusted network files: what is paused.
 pub const PAUSED: &str = "trusted-state";
+/// Changes with each press of the on/off switch, so that what began before it gives way.
+#[cfg(any(windows, target_os = "macos"))]
+pub const SWITCHED: &str = "switched";
 
 /// The trusted network files, on Linux those of the `ztnet` command (`apps/linux/ztnet`).
 pub struct TrustedFiles {
@@ -408,9 +411,21 @@ fn device_name(peer: &Value) -> String {
 /// Held while the trusted networks, what is paused or the list of changes is written.
 pub fn lock() -> Result<File, String> {
     let path = platform::lock_file();
-    File::create(&path)
+    private(&path)
         .and_then(|file| file.lock().map(|()| file))
         .map_err(|error| format!("{}: {error}", path.display()))
+}
+
+/// Only root may open the lock on Linux: whoever can open it can hold it for ever.
+fn private(path: &Path) -> io::Result<File> {
+    let file = File::create(path)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        // Also for a file that exists already; `/run` keeps it until the next restart.
+        file.set_permissions(fs::Permissions::from_mode(0o600))?;
+    }
+    Ok(file)
 }
 
 fn firewall_rules(device: &impl Device) -> Result<Rules, String> {

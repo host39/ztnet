@@ -3,7 +3,8 @@
 
 use std::fs;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
-use std::time::Duration;
+use std::thread;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde_json::Value;
 
@@ -17,6 +18,10 @@ use crate::trusted::{Action, Event, Kind, step};
 
 /// A change of networks comes as several events.
 const SETTLED: Duration = Duration::from_secs(2);
+/// A network that keeps changing is still checked after this long.
+const LONGEST_SETTLE: Duration = Duration::from_secs(10);
+/// How long a paused computer waits for IPv4 on a network that has only IPv6 so far.
+const IPV4_WAIT: Duration = Duration::from_secs(8);
 /// When a check of the trusted network failed, such as before anyone signed in.
 const RETRY: Duration = Duration::from_mins(1);
 
@@ -28,6 +33,8 @@ pub struct Attached {
     pub router: Option<String>,
     /// The index of the interface to that network.
     pub interface: u32,
+    /// The way to the internet is IPv6 alone.
+    pub ipv6_only: bool,
 }
 
 /// What Windows and macOS each do their own way. Everything else about a `Device` is the same.
@@ -55,8 +62,36 @@ impl<S: System> Device for S {
     }
 
     fn connect(&self, on: bool) -> Result<(), String> {
-        let lock = backup::lock()?;
         let files = TrustedFiles::new();
+        let switched = {
+            let _lock = backup::lock()?;
+            // Said first: an `on` still checking its router gives way to this one.
+            press(&files)
+        };
+        // The router check of `on` runs without the lock, so it holds up nothing; off needs none.
+        let mut current_network = String::new();
+        let mut lock = backup::lock()?;
+        for attempt in 1.. {
+            let trusted = files.read()?;
+            if !on || trusted.home == Home::Exit {
+                break;
+            }
+            let seen = network_of::<S>();
+            drop(lock);
+            current_network = current::<S>(&trusted, "");
+            lock = backup::lock()?;
+            // Turned off, or on again, meanwhile.
+            if pressed(&files) != switched {
+                return Ok(());
+            }
+            if network_of::<S>() == seen && files.read()? == trusted {
+                break;
+            }
+            if attempt == 3 {
+                return Err("the network keeps changing; try again".into());
+            }
+        }
+        let current = current_network;
         let trusted = files.read()?;
         let name = if on { "on" } else { "off" };
         // The switch is not about the exit node.
@@ -66,17 +101,12 @@ impl<S: System> Device for S {
             } else {
                 self.disconnect()?;
             }
-            note(name, "")?;
+            record(name, "");
             drop(lock);
             // An exit node chosen while it was off is still to go off at home.
             return if on { self.check() } else { Ok(()) };
         }
         let paused = files.paused()?;
-        let current = if on {
-            current::<S>(&trusted)
-        } else {
-            String::new()
-        };
         let event = Event {
             kind: if on { Kind::On } else { Kind::Off },
             enabled: trusted.enabled,
@@ -84,22 +114,31 @@ impl<S: System> Device for S {
             current: &current,
         };
         let (next, action) = step(&paused, event);
-        match action {
-            Action::Nothing => {}
-            Action::Down => self.disconnect()?,
-            Action::Up => drop(stay_connected()?),
+        let act = || match action {
+            Action::Nothing => Ok(()),
+            Action::Down => self.disconnect(),
+            Action::Up => stay_connected().map(drop),
+        };
+        // A pause is saved before the tunnel is left down, and cleared after it is back. An off
+        // clears it first: left behind, leaving home would turn the network on again.
+        if paused.is_empty() && next.is_empty() {
+            act()?;
+        } else if !next.is_empty() || !on {
+            remember(&files, &next)?;
+            act()?;
+        } else {
+            act()?;
+            remember(&files, &next)?;
         }
-        remember(&files, &next)?;
         // Turning it on again while it is paused changes nothing.
         if !next.is_empty() && next == paused {
             return Ok(());
         }
-        note(name, "")?;
-        if next.is_empty() {
-            Ok(())
-        } else {
-            note("paused", &next)
+        record(name, "");
+        if !next.is_empty() {
+            record("paused", &next);
         }
+        Ok(())
     }
 
     fn here(&self) -> Result<Option<Here>, String> {
@@ -107,11 +146,12 @@ impl<S: System> Device for S {
             ssid,
             router,
             interface,
+            ..
         }) = S::attached()
         else {
             return Ok(None);
         };
-        let trusted = match current::<S>(&TrustedFiles::new().read()?) {
+        let trusted = match current::<S>(&TrustedFiles::new().read()?, "") {
             name if name == "-" => String::new(),
             name => name,
         };
@@ -192,48 +232,92 @@ impl<S: System> Device for S {
     }
 
     fn check(&self) -> Result<(), String> {
-        let _lock = backup::lock()?;
         let files = TrustedFiles::new();
-        let trusted = files.read()?;
-        let paused = files.paused()?;
-        let exit_only = trusted.home == Home::Exit;
-        // Not reachable counts as not running.
-        let running = tunnel_running(exit_only).unwrap_or_default();
-        // Nothing to pause or resume: no router check.
-        if paused.is_empty() && !(running && trusted.enabled) {
-            return Ok(());
-        }
-        let current = current::<S>(&trusted);
-        let event = Event {
-            kind: Kind::Network,
-            enabled: trusted.enabled,
-            running,
-            current: &current,
-        };
-        let (next, action) = step(&paused, event);
-        let (change, network) = match action {
-            Action::Nothing => return remember(&files, &next),
-            Action::Down => {
-                if exit_only {
-                    use_exit_node(false)?;
-                } else {
-                    self.disconnect()?;
+        let read = || Ok::<_, String>((files.read()?, files.paused()?));
+        // The router check runs without the lock, so a slow network does not hold up the switch,
+        // and starts again when something changed meanwhile.
+        for _ in 0..3 {
+            let (seen, network) = {
+                let _lock = backup::lock()?;
+                (read()?, network_of::<S>())
+            };
+            let (trusted, paused) = &seen;
+            let exit_only = trusted.home == Home::Exit;
+            // Not reachable counts as not running.
+            let running = tunnel_running(exit_only).unwrap_or_default();
+            // Nothing to pause or resume: no router check.
+            if paused.is_empty() && !(running && trusted.enabled) {
+                return Ok(());
+            }
+            let current = current::<S>(trusted, paused);
+            let _lock = backup::lock()?;
+            if read()? != seen || network_of::<S>() != network {
+                continue;
+            }
+            let event = Event {
+                kind: Kind::Network,
+                enabled: trusted.enabled,
+                running: tunnel_running(exit_only).unwrap_or_default(),
+                current: &current,
+            };
+            let (next, action) = step(paused, event);
+            let (change, network) = match action {
+                Action::Nothing => return remember(&files, &next),
+                Action::Down => {
+                    // Saved first, so a save that fails leaves the tunnel up.
+                    remember(&files, &next)?;
+                    if exit_only {
+                        use_exit_node(false)?;
+                    } else {
+                        self.disconnect()?;
+                    }
+                    (if exit_only { "exit-off" } else { "paused" }, &current)
                 }
-                (if exit_only { "exit-off" } else { "paused" }, &current)
+                Action::Up => {
+                    resume(trusted.home)?;
+                    // Cleared last, so a resume that fails is tried again.
+                    remember(&files, &next)?;
+                    (if exit_only { "exit-on" } else { "resumed" }, paused)
+                }
+            };
+            // Something else turned it on in the meantime; Activity has the pause already.
+            if action == Action::Down && !paused.is_empty() {
+                return Ok(());
             }
-            Action::Up => {
-                resume(trusted.home)?;
-                (if exit_only { "exit-on" } else { "resumed" }, &paused)
-            }
-        };
-        remember(&files, &next)?;
-        // Something else turned it on in the meantime; Activity has the pause already.
-        if action == Action::Down && !paused.is_empty() {
+            tracing::info!(change, "trusted.changed");
+            // Without a name it was the setting, not another network.
+            record(change, if trusted.enabled { network } else { "" });
             return Ok(());
         }
-        tracing::info!(change, "trusted.changed");
-        // Without a name it was the setting, not another network.
-        note(change, if trusted.enabled { network } else { "" })
+        Err("the trusted networks kept changing during the check".into())
+    }
+}
+
+/// Which network this computer is on, to see whether it changed during a router check.
+fn network_of<S: System>() -> Option<(u32, String, Option<String>)> {
+    S::attached().map(|one| (one.interface, one.ssid, one.router))
+}
+
+fn press(files: &TrustedFiles) -> String {
+    let now = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| elapsed.as_nanos());
+    let pressed = now.to_string();
+    // A full disk must not stop the switch.
+    if let Err(error) = fs::write(files.path(backup::SWITCHED), &pressed) {
+        tracing::warn!(%error, "trusted.switch.save_failed");
+    }
+    pressed
+}
+
+fn pressed(files: &TrustedFiles) -> String {
+    fs::read_to_string(files.path(backup::SWITCHED)).unwrap_or_default()
+}
+
+/// Activity comes last and never undoes what was done.
+fn record(change: &str, network: &str) {
+    if let Err(error) = note(change, network) {
+        tracing::warn!(%error, "trusted.activity.save_failed");
     }
 }
 
@@ -281,7 +365,8 @@ pub fn follow(device: &impl Device, changes: &Receiver<()>) {
         if change == Err(RecvTimeoutError::Disconnected) {
             return;
         }
-        while changes.recv_timeout(SETTLED).is_ok() {}
+        let until = Instant::now() + LONGEST_SETTLE;
+        while Instant::now() < until && changes.recv_timeout(SETTLED).is_ok() {}
         let checked = device.check();
         if let Err(error) = &checked {
             tracing::warn!(%error, "trusted.check_failed");
@@ -302,10 +387,16 @@ fn tunnel_running(exit_only: bool) -> Result<bool, String> {
 }
 
 /// The trusted network this computer is on, `-` for another one, empty without one.
-fn current<S: System>(trusted: &Trusted) -> String {
+fn current<S: System>(trusted: &Trusted, paused: &str) -> String {
+    let mut attached = S::attached();
+    // At home IPv4 may still be on its way, and the router check would fail.
+    if !paused.is_empty() && attached.as_ref().is_some_and(|one| one.ipv6_only) {
+        thread::sleep(IPV4_WAIT);
+        attached = S::attached();
+    }
     let Some(Attached {
         ssid, interface, ..
-    }) = S::attached()
+    }) = attached
     else {
         return String::new();
     };
