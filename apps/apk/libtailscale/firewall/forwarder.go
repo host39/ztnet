@@ -213,20 +213,24 @@ func relayTCP(client *gonet.TCPConn, server *net.TCPConn) {
 func (f *forwarder) acceptUDP(r *udp.ForwarderRequest) bool {
 	id := r.ID()
 	dst := addrPort(id.LocalAddress, id.LocalPort)
+	// Connecting a UDP socket sends nothing and returns at once. Where the
+	// network cannot reach the destination, as with IPv6 on one that has none,
+	// the stack answers the app with "port unreachable", so it tries another
+	// address without waiting.
+	ctx, cancel := context.WithTimeout(f.ctx, dialTimeout)
+	defer cancel()
+	server, err := f.dialer.DialContext(ctx, "udp", f.target(dst))
+	if err != nil {
+		return false
+	}
 	var wq waiter.Queue
 	ep, tcpErr := r.CreateEndpoint(&wq)
 	if tcpErr != nil {
+		server.Close()
 		return false
 	}
 	client := gonet.NewUDPConn(&wq, ep)
 	go func() {
-		ctx, cancel := context.WithTimeout(f.ctx, dialTimeout)
-		server, err := f.dialer.DialContext(ctx, "udp", f.target(dst))
-		cancel()
-		if err != nil {
-			client.Close()
-			return
-		}
 		idle := udpIdle
 		if dst.Port() == 53 {
 			idle = dnsIdle
