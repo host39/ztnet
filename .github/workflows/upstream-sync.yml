@@ -50,10 +50,9 @@ jobs:
               echo "result=synced" >> "$GITHUB_OUTPUT"
               ;;
             2)
-              git ls-files --unmerged | awk '{print $4}' | sort -u > "$RUNNER_TEMP/conflicts"
               ref="$(sed -n 's/^UPSTREAM_REF=//p' scripts/upstream.env)"
               git add -A
-              git commit --quiet -m "Sync apps/apk/ with upstream tailscale-android $ref (conflicts)"
+              git commit --quiet -m "chore(upstream): sync apps/apk with tailscale-android $ref (conflicts)"
               echo "result=conflict" >> "$GITHUB_OUTPUT"
               ;;
             *)
@@ -70,44 +69,8 @@ jobs:
       - name: Open the pull request
         if: steps.sync.outputs.result == 'synced' || steps.sync.outputs.result == 'conflict'
         env:
-          RESULT: ${{ steps.sync.outputs.result }}
           REF: ${{ steps.sync.outputs.ref }}
           COMMIT: ${{ steps.sync.outputs.commit }}
           BRANCH: ${{ steps.sync.outputs.branch }}
           REPO: ${{ github.repository }}
-        run: |
-          # One branch per upstream commit: an earlier run already opened it.
-          if git ls-remote --exit-code --heads origin "$BRANCH" > /dev/null; then
-            echo "$BRANCH already exists; nothing to do."
-            exit 0
-          fi
-          git push origin "HEAD:refs/heads/$BRANCH"
-
-          body="$RUNNER_TEMP/body.md"
-          {
-            echo "Automated sync of \`apps/apk/\` to upstream tailscale-android \`$REF\` (\`$COMMIT\`), opened by the Upstream sync workflow."
-            echo
-            if [ "$RESULT" = conflict ]; then
-              echo "The upstream diff conflicts with our changes. These files hold conflict markers; resolve them on this branch before merging:"
-              echo
-              while read -r file; do echo "- \`$file\`"; done < "$RUNNER_TEMP/conflicts"
-              echo
-            fi
-            echo "Before merging, walk the \"Our Custom Changes\" list in the README and confirm each one still works (docs/dev.md)."
-          } > "$body"
-
-          draft=()
-          if [ "$RESULT" = conflict ]; then draft=(--draft); fi
-          url="$(gh pr create --repo "$REPO" --base main --head "$BRANCH" "${draft[@]}" \
-            --title "Sync apps/apk/ with upstream tailscale-android $REF" --body-file "$body")"
-          echo "Opened $url"
-
-          # Pull requests opened with GITHUB_TOKEN start no workflows, so run CI here.
-          gh workflow run code-quality.yml --repo "$REPO" --ref "$BRANCH"
-
-          # Close older sync pull requests that this one supersedes (closing, not deleting).
-          gh pr list --repo "$REPO" --state open --json number,headRefName \
-            --jq ".[] | select(.headRefName | startswith(\"upstream-sync/\")) | select(.headRefName != \"$BRANCH\") | .number" \
-          | while read -r number; do
-              gh pr close "$number" --repo "$REPO" --comment "Superseded by $url."
-            done
+        run: scripts/open-sync-pr.sh
