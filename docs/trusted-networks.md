@@ -9,7 +9,9 @@ While ZTNET is paused, its on/off switch stays on. With Exit Node Off chosen for
 
 ## How a Network Is Trusted
 
-A trusted network has a name, an optional Wi-Fi name and a router check: an HTTPS server on that network (the gateway's port 443 by default) and the pin of its TLS key, taken when the network is added. After each network change the device asks that server for its key over the network itself, never through the tunnel: the connection is bound to the interface of the default route outside every VPN, so a tailnet or VPN route to the same address does not count. Two limits: an IPsec VPN that works by policies instead of an interface of its own (strongSwan or libreswan without XFRM interfaces) still catches the check, and a name in `--check` is looked up by the system's resolver, so give an address where the tailnet or an exit node sets the DNS server. A network that only copies the Wi-Fi name is not trusted. Mobile data never is.
+A trusted network has a name, an optional Wi-Fi name and a router check: an HTTPS server on that network (the gateway's port 443 by default) and the pin of its TLS key, taken when the network is added. After each network change the device asks that server for its key over the network itself, never through the tunnel: the connection is bound to the interface that leads to the internet outside every VPN, by a default route of either IP family or by routes that cover the internet together, so a tailnet or VPN route to the same address does not count. Two limits: an IPsec VPN that works by policies instead of an interface of its own (strongSwan or libreswan without XFRM interfaces) still catches the check, and a name in `--check` is looked up by the system's resolver, so give an address where the tailnet or an exit node sets the DNS server. A network that only copies the Wi-Fi name is not trusted. Mobile data never is.
+
+On a computer the whole check ends after five seconds, and turning ZTNET off works while it waits. A pause is saved before the tunnel goes down and cleared after it is back, so a full disk leaves the tunnel up instead of leaving it off after you go. While paused, a network that has only IPv6 is given eight seconds for IPv4 to arrive before ZTNET resumes.
 
 The router needs to answer HTTPS: OpenWrt with LuCI over HTTPS does, and so does any other HTTPS server on the home network. After a new router or a new certificate key, add the network again.
 
@@ -76,6 +78,6 @@ Android's Always-on VPN starts ZTNET's service after a restart, and the firewall
 | --- | --- |
 | `go test ./libtailscale/trusted` (in `apps/apk/`) | The shared decisions (`spec/trusted/vectors.json`), the router check match, the list and the saved state |
 | `scripts/test-trusted.sh --vectors-only` (in `make test`) | The same decisions in the Linux `ztnet` command |
-| `sudo scripts/test-trusted.sh` (CI) | The Linux flow in network namespaces with stand-ins for `tailscale`, `ip`, `nmcli` and the local API, and a TLS server as the router: pause, resume, `ztnet up` at home, a `ztnet down` that stays down, a copied Wi-Fi name, a tunnel route to the router, the setting, Exit Node Off |
+| `sudo scripts/test-trusted.sh` (CI) | The Linux flow in network namespaces with stand-ins for `tailscale`, `ip`, `nmcli` and the local API, and a TLS server as the router: pause, resume, `ztnet up` at home, a `ztnet down` that stays down, a copied Wi-Fi name, a copied certificate, a silent and a slow router, a full disk, networks without an IPv4 default route, a tunnel route to the router, the setting, Exit Node Off |
 
 Not covered yet, for the owner on real devices: battery use while paused, home Wi-Fi to mobile data and back on a phone (Doze, a stopped app), a real router's HTTPS key, and a desktop with NetworkManager.

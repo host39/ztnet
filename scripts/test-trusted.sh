@@ -13,7 +13,7 @@
 #   scripts/test-trusted.sh --vectors-only   # no root needed (make test)
 #   sudo scripts/test-trusted.sh             # everything (CI)
 #
-# Needs jq, openssl, curl and iproute2; the full run needs root for the namespaces and the lock in
+# Needs jq, openssl, curl, python3 and iproute2; the full run needs root for the namespaces and the lock in
 # /run. A stand-in curl answers for tailscaled's local API and passes the router check on.
 set -euo pipefail
 
@@ -84,13 +84,24 @@ case "\$1" in
     [[ "\$(cat "$work/exit")" == on ]] && exit_status=', "ExitNodeStatus": {"Online": true}'
     printf '{"BackendState": "%s"%s}\n' "\$(cat "$work/backend")" "\$exit_status"
     ;;
-  up) echo Running > "$work/backend" ;;
+  # As the real one, which wants every non-default setting beside any flag.
+  up)
+    [[ \$# -eq 1 ]] || { echo "requires mentioning all non-default flags" >&2; exit 1; }
+    echo Running > "$work/backend"
+    ;;
   down) echo Stopped > "$work/backend" ;;
 esac
 STUB
+# The routes of each family come from routes4 and routes6 when they exist.
 cat > "$work/bin/ip" <<STUB
 #!/usr/bin/env bash
-[[ -s "$work/dev" ]] && echo "default via 10.9.0.1 dev \$(cat "$work/dev") proto dhcp metric 600"
+family=4
+[[ " \$* " != *" -6 "* ]] || family=6
+if [[ -e "$work/routes\$family" ]]; then
+  cat "$work/routes\$family"
+elif [[ \$family == 4 && -s "$work/dev" ]]; then
+  echo "default via 10.9.0.1 dev \$(cat "$work/dev") proto dhcp metric 600"
+fi
 exit 0
 STUB
 cat > "$work/bin/nmcli" <<STUB
@@ -103,6 +114,7 @@ STUB
 cat > "$work/bin/curl" <<STUB
 #!/usr/bin/env bash
 case "\$*" in
+  *PATCH*'"WantRunning":true'*) echo Running > "$work/backend" ;;
   *localapi/v0/prefs*) printf '{"InternalExitNodePrior": "%s"}\n' "\$(cat "$work/prior")" ;;
   *set-use-exit-node-enabled?enabled=true*) echo on > "$work/exit" ;;
   *set-use-exit-node-enabled?enabled=false*) echo off > "$work/exit" ;;
@@ -299,6 +311,146 @@ check "Activity gets the changes in order" \
   "$(tail -n 4 "$work/state/changes" | cut -f 2 | tr '\n' ' ')" "off on paused resumed "
 check "a change of the setting names no network" "$(tail -n 1 "$work/state/changes" | cut -f 3)" ""
 check "a pause names its network" "$(grep -c "$(printf 'paused\tHome')" "$work/state/changes" | sed 's/^[1-9].*/some/')" some
+
+# A settled state at a cafe, with Home trusted by its router.
+z trusted remove Home
+rm -f "$work/state/trusted-off" "$work/state/trusted-exit-only" "$work/state/trusted-state"
+on_wifi Lab39
+z trusted add Home --any-ssid --check 10.9.0.1:18443 > /dev/null
+on_wifi Cafe
+pin=$(cut -f 4 "$work/state/trusted-networks")
+point_at() { printf 'Home\t\t%s\t%s\n' "$1" "$pin" > "$work/state/trusted-networks"; }
+# Home is trusted by its router alone here: elsewhere is a route out of the other interface.
+elsewhere() { echo 'default via 10.7.0.1 dev eth0' > "$work/routes4"; }
+at_home() { rm -f "$work/routes4" "$work/routes6"; on_wifi Lab39; }
+
+# A server that names itself with the router's certificate, which any guest of the home network has.
+{
+  echo '[req]'
+  echo 'distinguished_name = name'
+  echo 'prompt = no'
+  echo 'string_mask = utf8only'
+  echo '[name]'
+  printf 'description = %s\n' "$(awk '{printf "%s\\n", $0}' "$work/router.crt")"
+} > "$work/imposter.cnf"
+openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -utf8 \
+  -config "$work/imposter.cnf" -keyout "$work/imposter.key" -out "$work/imposter.crt" 2> /dev/null
+ip netns exec zt-home openssl s_server -quiet -www -accept 10.9.0.1:18445 -cert "$work/imposter.crt" \
+  -key "$work/imposter.key" > /dev/null 2>&1 &
+servers+=($!)
+sleep 1
+check "the test certificate names itself with the router's" \
+  "$(openssl x509 -in "$work/imposter.crt" -noout -subject -nameopt utf8,sep_multiline |
+    sed -n '/BEGIN CERTIFICATE/,/END CERTIFICATE/p' | sed 's/^ *description=//' |
+    openssl x509 -noout -fingerprint)" "$(openssl x509 -in "$work/router.crt" -noout -fingerprint)"
+on_wifi Lab39
+echo Running > "$work/backend"
+point_at 10.9.0.1:18445
+z trusted check
+check "a copied router certificate does not pass the router check" "$(backend)" Running
+
+# A server that accepts and says nothing, and one that sends a byte a second.
+ip netns exec zt-home python3 -I -c '
+import socket, threading, time
+def serve(port, drip):
+    server = socket.socket()
+    server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    server.bind(("10.9.0.1", port))
+    server.listen()
+    held = []
+    while True:
+        client, _ = server.accept()
+        held.append(client)
+        if drip:
+            def send(client=client):
+                for byte in bytes.fromhex("160303400002") + bytes(60):
+                    try:
+                        client.sendall(bytes([byte]))
+                    except OSError:
+                        return
+                    time.sleep(1)
+            threading.Thread(target=send, daemon=True).start()
+threading.Thread(target=serve, args=(18446, False), daemon=True).start()
+serve(18447, True)
+' &
+servers+=($!)
+sleep 1
+for port in 18446 18447; do
+  point_at "10.9.0.1:$port"
+  echo Running > "$work/backend"
+  start=$SECONDS
+  z trusted check &
+  checking=$!
+  sleep 1
+  before=$SECONDS
+  z down
+  check "off works while the check waits (port $port)" "$((SECONDS - before <= 1)) $(backend)" "1 Stopped"
+  wait "$checking"
+  check "the check ends in time (port $port)" "$((SECONDS - start <= 8)) $(backend)" "1 Stopped"
+done
+point_at 10.9.0.1:18443
+
+# An off pressed while an `up` still asks the router stays off.
+point_at 10.9.0.1:18446
+echo Stopped > "$work/backend"
+z up > /dev/null &
+turning=$!
+sleep 1
+z down
+wait "$turning" || true
+check "an off during the check of an up is not undone" "$(backend)" Stopped
+point_at 10.9.0.1:18443
+
+# Only root can open the lock, also one that another version left readable.
+chmod 0644 /run/ztnet-trusted.lock
+z trusted check
+check "only root can open the lock" "$(stat -c %a /run/ztnet-trusted.lock)" 600
+
+# A full disk: the files a save writes to are /dev/full.
+full() { ln -sf /dev/full "$work/state/$1.tmp"; }
+space() { rm -f "$work/state/$1.tmp"; }
+echo Running > "$work/backend"
+full trusted-state
+z trusted check 2> /dev/null || true
+check "a pause that cannot be saved leaves the tunnel up" "$(backend)" Running
+space trusted-state
+full changes
+z trusted check 2> /dev/null
+check "a pause holds when Activity cannot be written" "$(backend) $(state)" "Stopped paused=Home "
+space changes
+full trusted-state
+elsewhere
+z trusted check 2> /dev/null || true
+check "a resume that cannot be saved still resumes" "$(backend) $(state)" "Running paused=Home "
+space trusted-state
+z trusted check
+check "and is remembered once there is space" "$(backend) $(state)" "Running paused= "
+full trusted-state
+z down 2> /dev/null
+check "off works with a full disk" "$(backend)" Stopped
+z up > /dev/null 2>&1
+check "and so does on" "$(backend)" Running
+space trusted-state
+
+# Networks without an IPv4 default route. Start each paused at home.
+pause_at_home() { at_home; z trusted check; }
+pause_at_home
+: > "$work/routes4"
+echo 'default via fe80::1 dev eth0 proto ra metric 100' > "$work/routes6"
+ZTNET_IPV4_WAIT=1 z trusted check
+check "a network with only IPv6 counts: it resumes there" "$(backend)" Running
+pause_at_home
+printf '0.0.0.0/1 via 10.7.0.1 dev eth0\n128.0.0.0/1 via 10.7.0.1 dev eth0\n' > "$work/routes4"
+: > "$work/routes6"
+z trusted check
+check "two half routes are a network" "$(backend)" Running
+pause_at_home
+: > "$work/routes4"
+echo 'default via fe80::1 dev wlan0 proto ra' > "$work/routes6"
+(sleep 1; echo 'default via 10.9.0.1 dev wlan0' > "$work/routes4") &
+ZTNET_IPV4_WAIT=3 z trusted check
+wait $!
+check "at home, IPv4 arriving after IPv6 does not resume" "$(backend) $(state)" "Stopped paused=Home "
 
 [[ $fails -eq 0 ]] || { echo "$fails failed" >&2; exit 1; }
 echo "all passed"

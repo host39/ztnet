@@ -6,6 +6,7 @@ use ztnet_windows::{Connection, signed_in, wifi_name};
 use crate::control::Request;
 use crate::desktop::preference;
 use crate::network::{Attached, System};
+use crate::trusted::leads_to_internet;
 use crate::windows::service::{Shared, answer};
 
 const TAILSCALE: &str = "Tailscale";
@@ -59,20 +60,35 @@ impl System for Member<'_> {
         let routes = ztnet_windows::routes()
             .inspect_err(|error| tracing::warn!(%error, "trusted.routes.unknown"))
             .ok()?;
-        let route = routes
+        let outside: Vec<_> = routes
             .into_iter()
+            .filter(|route| !route.tunnel && route.interface != TAILSCALE)
+            .collect();
+        // IPv4 first; hardware before what is no tunnel, such as a Hyper-V switch.
+        let route = outside
+            .iter()
             .filter(|route| {
-                route.prefix == 0
-                    && route.destination.is_ipv4()
-                    && !route.tunnel
-                    && route.interface != TAILSCALE
+                leads_to_internet(
+                    outside
+                        .iter()
+                        .filter(|other| {
+                            other.interface_index == route.interface_index
+                                && other.destination.is_ipv4() == route.destination.is_ipv4()
+                        })
+                        .map(|other| (other.destination, other.prefix)),
+                ) && route.prefix <= 4
             })
-            // Hardware first, then what is no tunnel, such as a Hyper-V switch.
-            .min_by_key(|route| (!route.physical, route.metric))?;
+            .min_by_key(|route| (!route.destination.is_ipv4(), !route.physical, route.metric))?;
+        let ipv4 = route.destination.is_ipv4();
         Some(Attached {
             ssid: wifi_name(route.interface_id).unwrap_or_default(),
-            router: route.gateway.map(|gateway| format!("{gateway}:443")),
+            // An IPv6 router's address holds only on its link, which a check cannot name.
+            router: route
+                .gateway
+                .filter(|_| ipv4)
+                .map(|gateway| format!("{gateway}:443")),
             interface: route.interface_index,
+            ipv6_only: !ipv4,
         })
     }
 }

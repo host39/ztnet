@@ -1,6 +1,8 @@
 //! When to pause at home, on a trusted network (ADR-008): the same decision as the `ztnet` command on
 //! Linux and the Android app, checked by `spec/trusted/vectors.json`.
 
+use std::net::{IpAddr, Ipv6Addr};
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Kind {
     /// The member's on/off switch. Only the member turns it.
@@ -49,6 +51,23 @@ pub fn step(paused: &str, event: Event) -> (String, Action) {
     }
 }
 
+/// Whether routes of one family, all of one interface, lead to the internet: a default route, or
+/// routes that cover it together, such as the halves `0.0.0.0/1` and `128.0.0.0/1`.
+pub fn leads_to_internet(routes: impl IntoIterator<Item = (IpAddr, u8)>) -> bool {
+    // All of the IPv6 internet.
+    let global = IpAddr::V6(Ipv6Addr::new(0x2000, 0, 0, 0, 0, 0, 0, 0));
+    let sixteenths: u32 = routes
+        .into_iter()
+        .map(|(destination, prefix)| match prefix {
+            0 => 16,
+            3 if destination == global => 16,
+            1..=4 => 16 >> prefix,
+            _ => 0,
+        })
+        .sum();
+    sixteenths >= 16
+}
+
 #[cfg(test)]
 mod tests {
     use serde::Deserialize;
@@ -89,6 +108,23 @@ mod tests {
     #[derive(Deserialize)]
     struct Vectors {
         cases: Vec<Case>,
+    }
+
+    #[test]
+    fn counts_a_network_by_what_its_routes_cover() {
+        let leads = |routes: &[&str]| {
+            leads_to_internet(routes.iter().map(|route| {
+                let (address, prefix) = route.split_once('/').unwrap();
+                (address.parse().unwrap(), prefix.parse().unwrap())
+            }))
+        };
+        assert!(leads(&["0.0.0.0/0"]));
+        assert!(leads(&["::/0"]));
+        assert!(leads(&["0.0.0.0/1", "128.0.0.0/1"]));
+        assert!(leads(&["2000::/3"]));
+        assert!(!leads(&["0.0.0.0/1"]));
+        assert!(!leads(&["192.168.1.0/24", "10.0.0.0/8"]));
+        assert!(!leads(&[]));
     }
 
     #[test]
