@@ -23,6 +23,9 @@ import com.tailscale.ipn.util.TSLog;
  */
 public final class StartVPNWorker extends Worker {
 
+    // ZTNET trusted networks: set for the start after a pause, which is not the member's.
+    public static final String AFTER_PAUSE = "io.github.host39.ztnet.AFTER_PAUSE";
+
     public StartVPNWorker(Context appContext, WorkerParameters workerParams) {
         super(appContext, workerParams);
     }
@@ -41,7 +44,11 @@ public final class StartVPNWorker extends Worker {
         if (ableToStartVPN) {
             if (VpnService.prepare(app) == null) {
                 // We're ready and have permissions, start the VPN
-                app.startVPN();
+                if (getInputData().getBoolean(AFTER_PAUSE, false)) {
+                    app.resumeVPN(); // ZTNET trusted networks
+                } else {
+                    app.startVPN();
+                }
                 return Result.success();
             }
         }

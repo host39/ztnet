@@ -16,6 +16,7 @@ import android.net.NetworkRequest
 import android.net.wifi.WifiManager
 import android.provider.Settings
 import android.util.Base64
+import androidx.work.Data
 import androidx.work.ExistingPeriodicWorkPolicy
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequest
@@ -239,6 +240,7 @@ object TrustedNetworks {
     val request =
         OneTimeWorkRequest.Builder(StartVPNWorker::class.java)
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            .setInputData(Data.Builder().putBoolean(StartVPNWorker.AFTER_PAUSE, true).build())
             .build()
     WorkManager.getInstance(context)
         .enqueueUniqueWork(RESUME_WORK, ExistingWorkPolicy.REPLACE, request)
