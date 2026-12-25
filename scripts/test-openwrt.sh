@@ -195,6 +195,7 @@ docker exec "$run-net" sh -c "ln -sf /work/tailscaled /usr/local/bin/tailscale &
   --login-server=http://172.30.0.2:8080 --auth-key=$key --hostname=peer --accept-routes > /dev/null 2>&1" ||
   fail "the tailnet device did not join"
 grep -q 192.168.50.0/24 <<< "$(hs nodes list-routes)" || fail "the LAN route is not advertised"
+grep -q "this router has no tag" <<< "$(r 'ztnet status 2>&1')" || fail "no warning about a router without a tag"
 hs nodes approve-routes --identifier 1 --routes 192.168.50.0/24 > /dev/null
 
 # Netfilter stays with fw4: tailscaled adds no table of its own.

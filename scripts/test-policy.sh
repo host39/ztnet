@@ -5,6 +5,7 @@
 # - admins reach everything; members reach the lab services, not other people's devices;
 # - a restricted member reaches one lab service port and nothing else;
 # - tagged lab devices start no connections; untagged people's devices do not reach each other;
+# - a device behind a tagged router reaches the lab services and no person's device;
 # - only the tagged exit device's offer is approved; members and admins may use it, restricted
 #   members may not;
 # - a member using the exit reaches the internet through it and, with LAN access on, still
@@ -39,7 +40,7 @@ helper=$(realpath "$4")
   exit 2
 }
 
-devices=(admin member guest lab exit)
+devices=(admin member guest lab exit router)
 work=$(mktemp -d)
 cleanup() {
   local ns
@@ -194,7 +195,8 @@ join member "$(key member)"
 join guest "$(key guest)"
 join lab "$(key admin --tags tag:lab)"
 join exit "$(key admin --tags tag:exit)" --advertise-exit-node
-check "five devices joined: admin, member, guest, tagged lab and tagged exit"
+join router "$(key admin --tags tag:router)" --advertise-routes=192.168.88.0/24
+check "six devices joined: admin, member, guest, tagged lab, tagged exit and tagged router"
 # The policy's own tests resolve people through their devices, so they run once all have joined.
 hs policy check --file "$ROOT/spec/policy/policy.hujson" > /dev/null ||
   fail "Headscale rejects the policy or one of its tests"
@@ -284,6 +286,23 @@ join_rogue
 sleep 3
 [[ "$(offers admin)" == exit ]] || fail "an untagged device's exit offer was approved: '$(offers admin)'"
 check "an untagged device's exit offer stays unapproved"
+
+# A tagged router: what is behind it reaches the lab services and no person's device.
+ip netns add zt-behind
+run_in behind ip link set lo up
+link router behind lan1 lan1 192.168.88.1/24 192.168.88.2/24
+run_in behind ip route add default via 192.168.88.1
+run_in router sysctl -qw net.ipv4.ip_forward=1
+# The router hides its home network behind its own address, as ztnet's fw4 zone does.
+run_in router nft 'add table ip home; add chain ip home post { type nat hook postrouting priority srcnat; }; add rule ip home post oifname "ts-router" masquerade'
+for _ in $(seq 20); do
+  reaches behind "${ip[lab]}:443" && break
+  sleep 1
+done
+allowed behind "${ip[lab]}:443" "a device behind the router cannot reach a lab service"
+denied behind "${ip[member]}:9000" "a device behind the router reaches a member's device"
+denied behind "${ip[admin]}:9000" "a device behind the router reaches an admin's device"
+check "a device behind a tagged router reaches the lab services and no person's device"
 
 # LAN access while an exit node carries the internet.
 denied member 203.0.113.2:80 "member reaches the internet without the exit node"
