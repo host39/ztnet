@@ -89,12 +89,12 @@ Both platforms record blocked attempts on the device only: time, app, destinatio
 | --- | --- |
 | `socket cgroupv2 level`, verdict maps keyed on it, sets with `interval` and `timeout` flags, `log group`, the queue `bypass` flag | nft(8) from nftables 1.0.9; a ruleset with a cgroup verdict map, a cgroup set and an `ip daddr` set with timeouts loaded with `nft -f` on kernel 6.18 in a scratch table. Elements are added by cgroup path, which the kernel stores as the cgroup id, so the cgroup must exist when it is added |
 | Kernel 5.13 for `socket cgroupv2` | netfilter mailing list discussion of the 2021 patch; checked again on the build hosts in #32 |
-| tailscaled's tables, chain names, bypass mark `0x80000` and table 52 rules | `util/linuxfw`, `tsconst` and `wgengine/router/osrouter` in tailscale.com v1.106.7, the version `apps/apk/` is synced to |
+| tailscaled's tables, chain names, bypass mark `0x80000` and table 52 rules | `util/linuxfw`, `tsconst` and `wgengine/router/osrouter` in tailscale.com v1.106.8, the version `apps/apk/` is synced to |
 | tailscaled's nftables mode is selected with `TS_DEBUG_FIREWALL_MODE` and is not a permanent setting | Tailscale "Firewall mode in tailscaled" documentation; ZTNET works with either mode because it never touches tailscaled's rules |
 | `network-pre.target` ordering for firewalls | systemd's network configuration synchronization points documentation |
 | Desktop app unit names | systemd "Desktop Environments" integration document |
 | `getConnectionOwnerUid` level, callers and protocols; one VPN at a time; `isAlwaysOn`, `isLockdownEnabled`; allowed and disallowed app lists cannot be mixed; `excludeRoute` from API 33 | Android `ConnectivityManager`, `VpnService` and `VpnService.Builder` reference |
-| Tailscale's netstack and TUN hooks in the Android app | `libtailscale` in `apps/apk/` and `wgengine/netstack`, `net/tstun` in tailscale.com v1.106.7 |
+| Tailscale's netstack and TUN hooks in the Android app | `libtailscale` in `apps/apk/` and `wgengine/netstack`, `net/tstun` in tailscale.com v1.106.8 |
 
 Verified by a run in #32 (`scripts/test-firewall.sh` in CI, kernel 7.0 with cgroup v2): `socket cgroupv2` maps, both NFQUEUEs with and without `bypass`, the log group, and the table staying in force while the helper is killed. Not yet verified by a run: real desktop apps started by GNOME or KDE, Skip Exit Node against a real exit node, and anything on a phone. Each is an acceptance check in #10 or #33.
 

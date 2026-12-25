@@ -47,7 +47,7 @@ ZTNET is a simple private network for a homelab, built as a thin layer over the 
 
 ## Current Upstream Version
 
-`scripts/upstream.env` records the upstream branch and commit. Today that is `release-branch/1.106` at `cadacfb`, with `tailscale.com v1.106.7`. Run `scripts/sync-upstream.sh` for each new stable patch release, within a week, or the same day for a security bulletin that affects a feature we ship.
+`scripts/upstream.env` records the upstream branch and commit. Today that is `release-branch/1.106` at `bf0e20f`, with `tailscale.com v1.106.8`. Run `scripts/sync-upstream.sh` for each new stable patch release, within a week, or the same day for a security bulletin that affects a feature we ship.
 
 ## Our Custom Changes
 

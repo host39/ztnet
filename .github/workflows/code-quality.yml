@@ -473,7 +473,7 @@ jobs:
           GOBIN: ${{ runner.temp }}/bin
         run: |
           go install github.com/juanfont/headscale/cmd/headscale@v0.29.8
-          go install tailscale.com/cmd/tailscaled@v1.106.7
+          go install tailscale.com/cmd/tailscaled@v1.106.8
 
       - name: Install it and check it with real connections
         timeout-minutes: 15
