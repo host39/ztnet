@@ -28,6 +28,7 @@ sd-notify = "0.5.0"
 aws-lc-rs = { version = "1.16.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }
 base64 = "0.22.1"
 rustls = { workspace = true, features = ["tls12"] }
+socket2 = { version = "0.6.7", features = ["all"] }
 
 [target.'cfg(windows)'.dependencies]
 ztnet-windows = { path = "../../packages/windows" }

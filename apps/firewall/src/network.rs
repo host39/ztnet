@@ -26,6 +26,8 @@ pub struct Attached {
     pub ssid: String,
     /// The router's page, `host:port`.
     pub router: Option<String>,
+    /// The index of the interface to that network.
+    pub interface: u32,
 }
 
 /// What Windows and macOS each do their own way. Everything else about a `Device` is the same.
@@ -101,7 +103,12 @@ impl<S: System> Device for S {
     }
 
     fn here(&self) -> Result<Option<Here>, String> {
-        let Some(Attached { ssid, router }) = S::attached() else {
+        let Some(Attached {
+            ssid,
+            router,
+            interface,
+        }) = S::attached()
+        else {
             return Ok(None);
         };
         let trusted = match current::<S>(&TrustedFiles::new().read()?) {
@@ -110,7 +117,10 @@ impl<S: System> Device for S {
         };
         Ok(Some(Here {
             ssid,
-            pin: router.as_deref().map(pin).unwrap_or_default(),
+            pin: router
+                .as_deref()
+                .map(|check| pin(check, interface))
+                .unwrap_or_default(),
             check: router.unwrap_or_default(),
             trusted,
         }))
@@ -132,7 +142,7 @@ impl<S: System> Device for S {
         if ssid.chars().any(char::is_control) {
             return Err("the Wi-Fi name has characters that are not allowed".into());
         }
-        let pin = pin(&check);
+        let pin = pin(&check, attached.interface);
         if pin.is_empty() {
             return Err(format!(
                 "the router check {check} does not answer with TLS on this network"
@@ -293,7 +303,10 @@ fn tunnel_running(exit_only: bool) -> Result<bool, String> {
 
 /// The trusted network this computer is on, `-` for another one, empty without one.
 fn current<S: System>(trusted: &Trusted) -> String {
-    let Some(Attached { ssid, .. }) = S::attached() else {
+    let Some(Attached {
+        ssid, interface, ..
+    }) = S::attached()
+    else {
         return String::new();
     };
     let mut answers: Vec<(&str, String)> = Vec::new();
@@ -305,7 +318,7 @@ fn current<S: System>(trusted: &Trusted) -> String {
         let answered = match known {
             Some((_, pin)) => pin.clone(),
             None => {
-                let answer = pin(&network.check);
+                let answer = pin(&network.check, interface);
                 answers.push((&network.check, answer.clone()));
                 answer
             }

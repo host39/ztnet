@@ -3,16 +3,18 @@
 #
 # - `ztnet trusted step` makes the decisions in spec/trusted/vectors.json, which the Android
 #   code (apps/apk/libtailscale/trusted) checks too;
-# - with stand-ins for tailscale, ip, nmcli and logger and a local TLS server as the router:
+# - in network namespaces, with stand-ins for tailscale, ip, nmcli and logger and a TLS server as
+#   the router:
 #   pause on the trusted network, resume on leaving, a manual `ztnet down` that stays down,
-#   `ztnet up` at home, which waits there, a copied Wi-Fi name without the router's key, turning
+#   `ztnet up` at home, which waits there, a copied Wi-Fi name without the router's key, a tunnel
+#   route to the home router from a foreign network, turning
 #   the setting off, which connects at home, and `home exit`, which only turns the exit node off at home, and the changes kept for Activity.
 #
 #   scripts/test-trusted.sh --vectors-only   # no root needed (make test)
 #   sudo scripts/test-trusted.sh             # everything (CI)
 #
-# Needs jq and openssl; the full run needs root for the lock in /run. A stand-in curl stands for
-# tailscaled's local API.
+# Needs jq, openssl, curl and iproute2; the full run needs root for the namespaces and the lock in
+# /run. A stand-in curl answers for tailscaled's local API and passes the router check on.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -50,10 +52,29 @@ work=$(mktemp -d)
 servers=()
 cleanup() {
   for pid in "${servers[@]}"; do kill "$pid" 2> /dev/null || true; done
+  for namespace in zt-me zt-home zt-cafe; do ip netns del "$namespace" 2> /dev/null || true; done
   rm -rf -- "$work"
 }
 trap cleanup EXIT
 mkdir -p "$work/bin" "$work/state"
+
+# This machine, with Wi-Fi to home and a cable to a foreign network.
+for namespace in zt-me zt-home zt-cafe; do
+  ip netns add "$namespace"
+  ip -n "$namespace" link set lo up
+done
+link() {
+  ip link add "$1" netns zt-me type veth peer name net0 netns "$2"
+  ip -n zt-me addr add "$3.2/24" dev "$1"
+  ip -n "$2" addr add "$3.1/24" dev net0
+  ip -n zt-me link set "$1" up
+  ip -n "$2" link set net0 up
+}
+link wlan0 zt-home 10.9.0
+link eth0 zt-cafe 10.7.0
+ip -n zt-me route add default via 10.9.0.1 dev wlan0 metric 100
+ip -n zt-me route add default via 10.7.0.1 dev eth0 metric 200
+real_curl=$(command -v curl)
 
 cat > "$work/bin/tailscale" <<STUB
 #!/usr/bin/env bash
@@ -69,7 +90,7 @@ esac
 STUB
 cat > "$work/bin/ip" <<STUB
 #!/usr/bin/env bash
-[[ -s "$work/dev" ]] && echo "default via 127.0.0.1 dev \$(cat "$work/dev") proto dhcp metric 600"
+[[ -s "$work/dev" ]] && echo "default via 10.9.0.1 dev \$(cat "$work/dev") proto dhcp metric 600"
 exit 0
 STUB
 cat > "$work/bin/nmcli" <<STUB
@@ -85,6 +106,7 @@ case "\$*" in
   *localapi/v0/prefs*) printf '{"InternalExitNodePrior": "%s"}\n' "\$(cat "$work/prior")" ;;
   *set-use-exit-node-enabled?enabled=true*) echo on > "$work/exit" ;;
   *set-use-exit-node-enabled?enabled=false*) echo off > "$work/exit" ;;
+  *--write-out*) exec "$real_curl" "\$@" ;;
   *) exit 1 ;;
 esac
 STUB
@@ -95,7 +117,7 @@ serve() {
   local name=$1 port=$2
   openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 1 -subj "/CN=$name" \
     -keyout "$work/$name.key" -out "$work/$name.crt" 2> /dev/null
-  openssl s_server -quiet -www -accept "127.0.0.1:$port" -cert "$work/$name.crt" \
+  ip netns exec zt-home openssl s_server -quiet -www -accept "10.9.0.1:$port" -cert "$work/$name.crt" \
     -key "$work/$name.key" > /dev/null 2>&1 &
   servers+=($!)
 }
@@ -103,7 +125,9 @@ serve router 18443
 serve copycat 18444
 sleep 1
 
-z() { PATH="$work/bin:$PATH" ZTNET_STATE_DIR="$work/state" bash "$ztnet" "$@"; }
+z() {
+  ip netns exec zt-me env PATH="$work/bin:$PATH" ZTNET_STATE_DIR="$work/state" bash "$ztnet" "$@"
+}
 on_wifi() { echo wlan0 > "$work/dev"; echo "$1" > "$work/ssid"; }
 state() { tr '\n' ' ' < "$work/state/trusted-state"; }
 backend() { cat "$work/backend"; }
@@ -112,11 +136,11 @@ echo Running > "$work/backend"
 echo off > "$work/exit"
 echo n1 > "$work/prior"
 on_wifi Lab39
-z trusted add Home --check 127.0.0.1:18443 > /dev/null
+z trusted add Home --check 10.9.0.1:18443 > /dev/null
 check "adding the current network pauses a running tunnel" "$(backend)" Stopped
 check "and remembers the pause" "$(state)" "paused=Home "
 check "the list holds the Wi-Fi name and the pin" "$(cut -f 1,2,3 "$work/state/trusted-networks")" \
-  "Home	Lab39	127.0.0.1:18443"
+  "Home	Lab39	10.9.0.1:18443"
 
 on_wifi Cafe
 z trusted check
@@ -162,11 +186,11 @@ check "ztnet down stays down after leaving" "$(backend)" Stopped
 
 z up
 z trusted remove Home
-z trusted add Home --check 127.0.0.1:18443 > /dev/null
+z trusted add Home --check 10.9.0.1:18443 > /dev/null
 check "re-adding at a cafe changes the Wi-Fi name" "$(cut -f 2 "$work/state/trusted-networks")" Cafe
 z trusted remove Home
 on_wifi Lab39
-z trusted add Home --check 127.0.0.1:18443 > /dev/null
+z trusted add Home --check 10.9.0.1:18443 > /dev/null
 on_wifi Cafe
 z trusted check
 sed -i 's/18443/18444/' "$work/state/trusted-networks"
@@ -174,6 +198,22 @@ on_wifi Lab39
 z trusted check
 check "a copied Wi-Fi name without the router's key is not trusted" "$(backend)" Running
 sed -i 's/18444/18443/' "$work/state/trusted-networks"
+
+# A tunnel carries a route to the home router: the check still asks on the network around it.
+z trusted check
+z trusted off
+z up
+ip link add tailscale0 netns zt-me type veth peer name tun0 netns zt-home
+ip -n zt-me addr add 10.8.0.2/24 dev tailscale0
+ip -n zt-home addr add 10.8.0.1/24 dev tun0
+ip -n zt-me link set tailscale0 up
+ip -n zt-home link set tun0 up
+ip -n zt-me route add 10.9.0.1/32 via 10.8.0.1 dev tailscale0
+echo eth0 > "$work/dev"
+z trusted on
+check "a route through the tunnel does not make a foreign network home" "$(backend)" Running
+ip -n zt-me link del tailscale0
+on_wifi Lab39
 
 z trusted check
 check "the real router pauses" "$(backend)" Stopped
@@ -227,24 +267,24 @@ z trusted check
 z trusted home pause
 z trusted remove Home
 on_wifi Lab39
-z trusted add Home --any-ssid --check 127.0.0.1:18443 > /dev/null
+z trusted add Home --any-ssid --check 10.9.0.1:18443 > /dev/null
 check "a network without a Wi-Fi name pauses too" "$(backend)" Stopped
 
 names() { cut -f 1 "$work/state/trusted-networks" | tr '\n' ' '; }
-z trusted add 'Lab\t:1' --check 127.0.0.1:18443 > /dev/null
-z trusted add 'Lab\t:1' --check 127.0.0.1:18443 > /dev/null
-z trusted add 10 --check 127.0.0.1:18443 > /dev/null
-z trusted add 1e1 --check 127.0.0.1:18443 > /dev/null
+z trusted add 'Lab\t:1' --check 10.9.0.1:18443 > /dev/null
+z trusted add 'Lab\t:1' --check 10.9.0.1:18443 > /dev/null
+z trusted add 10 --check 10.9.0.1:18443 > /dev/null
+z trusted add 1e1 --check 10.9.0.1:18443 > /dev/null
 check "names are compared letter by letter" "$(names)" 'Home Lab\t:1 10 1e1 '
 for name in 'Lab\t:1' 10 1e1; do z trusted remove "$name"; done
 check "and removed the same way" "$(names)" "Home "
-if z trusted add $'Lab\nHome' --check 127.0.0.1:18443 > /dev/null 2>&1; then
+if z trusted add $'Lab\nHome' --check 10.9.0.1:18443 > /dev/null 2>&1; then
   check "a name with a line break is refused" accepted refused
 else
   check "a name with a line break is refused" refused refused
 fi
 
-if z trusted add Other --check 127.0.0.1:18999 > /dev/null 2>&1; then
+if z trusted add Other --check 10.9.0.1:18999 > /dev/null 2>&1; then
   check "a router check that does not answer is refused" accepted refused
 else
   check "a router check that does not answer is refused" refused refused
