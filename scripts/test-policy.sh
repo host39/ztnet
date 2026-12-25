@@ -217,6 +217,8 @@ for from in "${devices[@]}"; do
     grep -q "^${ip[$to]} " <<< "$(ts "$from" status)" || continue
     for _ in $(seq 10); do
       ts "$from" ping --timeout=2s -c 5 "${ip[$to]}" > /dev/null 2>&1 && continue 2
+      # A ping to a device that has only just joined fails at once.
+      sleep 1
     done
     fail "no direct path from $from to $to"
   done
