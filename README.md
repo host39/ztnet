@@ -71,7 +71,7 @@ Kept on purpose, because changing them would break compatibility or grow the pat
 - The `tailscale://navigate` deep link, which only the app's own screens and tests use.
 - Managed configuration (MDM) keys in `app_restrictions.xml`, which follow Tailscale's documented names.
 - The Go module path `github.com/tailscale/tailscale-android`, `libtailscale`, the version from `tailscale.version`, and what the client reports to the control server, which hosted Tailscale and Headscale read.
-- Licenses, copyright lines and the trademark notice.
+- Licenses, copyright lines and the branding policy.
 
 ### Member Screens (#9, #10, #52)
 
@@ -130,4 +130,4 @@ Only new files: `apps/apk/libtailscale/backup/` and `apps/apk/libtailscale/ztnet
 
 This covers ZTNET's own code, including the files under `apps/apk/` whose header says so. The Tailscale Android app in `apps/apk/`, with our small changes to its files, stays under Tailscale's [BSD 3-Clause license](apps/apk/LICENSE), and the fonts stay under the [SIL Open Font License](apps/dca/src/assets/fonts-OFL.txt).
 
-The ZTNET logo™ is a trademark of this project and is not covered by the license. See [TRADEMARKS.md](TRADEMARKS.md) before using it anywhere else.
+See [BRANDING.md](BRANDING.md) for logo and icon reuse, including in forks.
