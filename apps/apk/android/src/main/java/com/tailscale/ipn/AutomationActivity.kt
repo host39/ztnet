@@ -7,6 +7,7 @@ import android.content.Intent
 import android.net.VpnService
 import android.os.Bundle
 import com.tailscale.ipn.util.TSLog
+import io.github.host39.ztnet.Firewall
 
 /**
  * AutomationActivity is a transparent, no-UI trampoline that connects or disconnects the VPN and
@@ -26,7 +27,8 @@ class AutomationActivity : Activity() {
 
     when (intent?.action) {
       IPNReceiver.INTENT_CONNECT_VPN -> connect()
-      IPNReceiver.INTENT_DISCONNECT_VPN -> UninitializedApp.get().stopVPN()
+      // ZTNET firewall: another app's disconnect leaves the rules in force.
+      IPNReceiver.INTENT_DISCONNECT_VPN -> Firewall.disconnect(this)
       else -> TSLog.w(TAG, "unknown action: ${intent?.action}")
     }
 

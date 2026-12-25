@@ -18,6 +18,16 @@ The member's screens on Android (#9, #10) follow the design in [#17](https://git
 
 With ZTNET off, a firewall with rules keeps running: only the tunnel stops. Turning ZTNET off from the Quick Settings tile or the notification stops both, and the Firewall screen then says so.
 
+## What Other Apps Can Switch
+
+Any app on the phone, such as an automation tool, can send these intents. None of them turns the firewall off.
+
+| Intent | Effect |
+| --- | --- |
+| `com.tailscale.ipn.CONNECT_VPN` | Turns ZTNET on, also when you turned it off |
+| `com.tailscale.ipn.DISCONNECT_VPN` | Turns ZTNET off. While the firewall is on, only the tunnel stops and the rules keep holding. The Disconnect shortcut of the app's icon does the same |
+| `com.tailscale.ipn.USE_EXIT_NODE` | Changes the exit node, or turns it off |
+
 Where the design and the app differ:
 
 - Search has no Ask AI tab, because no model runs on the phone and rules and attempts are not sent anywhere. The answer about an app comes from fixed rules.

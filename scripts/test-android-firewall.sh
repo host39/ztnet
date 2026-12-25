@@ -171,6 +171,16 @@ status=$(call status)
 (( $(field .flows "$status") > 0 )) || fail "the connection did not pass the filter: $status"
 echo "ok: traffic passes the filter and the forwarder ($reply)"
 
+# What any app can send stops only the tunnel while the firewall is on (#92).
+adb shell am broadcast -a com.tailscale.ipn.DISCONNECT_VPN -n "$pkg/com.tailscale.ipn.IPNReceiver" > /dev/null
+# No -W: an activity that never shows is never reported as started.
+adb shell am start -a com.tailscale.ipn.DISCONNECT_VPN -n "$pkg/com.tailscale.ipn.AutomationActivity" > /dev/null
+sleep 10
+status=$(call status) || fail "status after DISCONNECT_VPN"
+[[ $(field .mode "$status") == firewall-only && $(field .serviceRunning "$status") == true ]] ||
+  fail "another app's DISCONNECT_VPN stopped the firewall: $status"
+echo "ok: DISCONNECT_VPN from another app leaves the firewall running"
+
 adb shell am force-stop "$pkg"
 sleep 2
 saved=$(call rules) || fail "rules after a restart"
