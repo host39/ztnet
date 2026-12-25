@@ -254,7 +254,10 @@ func (a *App) runBackend(ctx context.Context, hardwareAttestation bool) error {
 			configErrs <- b.updateTUN(cfg.rcfg, cfg.dcfg)
 		case s := <-onVPNRequested:
 			if vpnService.service != nil && vpnService.service.ID() == s.ID() {
-				// Still the same VPN instance, do nothing
+				// Still the same VPN instance. ZTNET firewall: it may have no VPN.
+				if err := b.firewallRestore(cfg.rcfg, cfg.dcfg); err != nil {
+					a.closeVpnService(err, b)
+				}
 				break
 			}
 			netns.SetAndroidProtectFunc(func(fd int) error {
