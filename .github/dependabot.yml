@@ -1,4 +1,6 @@
 # apps/apk/ is upstream's: its Go and Gradle dependencies arrive with the upstream sync.
+# No release wait before the first stable release, see docs/dependency-updates.md. Without the zeros
+# Dependabot waits three days.
 version: 2
 updates:
   - package-ecosystem: cargo
@@ -6,7 +8,7 @@ updates:
     schedule:
       interval: weekly
     cooldown:
-      default-days: 7
+      default-days: 0
     groups:
       rust-dependencies:
         patterns:
@@ -18,7 +20,7 @@ updates:
     schedule:
       interval: weekly
     cooldown:
-      default-days: 7
+      default-days: 0
     groups:
       desktop-page:
         patterns:
@@ -29,7 +31,7 @@ updates:
     schedule:
       interval: weekly
     cooldown:
-      default-days: 7
+      default-days: 0
     groups:
       desktop-shell:
         patterns:
@@ -40,4 +42,4 @@ updates:
     schedule:
       interval: monthly
     cooldown:
-      default-days: 7
+      default-days: 0
