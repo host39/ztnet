@@ -46,7 +46,7 @@ func TestDNSFollowsCNAMEs(t *testing.T) {
 
 func TestDNSSnoopUDPAndTCP(t *testing.T) {
 	now := time.Now()
-	n := newNames()
+	n := newNames(func(string) bool { return false })
 	msg := answer(t, 300)
 	n.snoop(packet{proto: protoUDP, sport: 53, payload: msg}, now)
 	if got := n.lookup(netip.MustParseAddr("2001:db8::7"), now); !reflect.DeepEqual(got, []string{"www.example.com"}) {
@@ -57,13 +57,13 @@ func TestDNSSnoopUDPAndTCP(t *testing.T) {
 	}
 	tcpMsg := binary.BigEndian.AppendUint16(nil, uint16(len(msg)))
 	tcpMsg = append(tcpMsg, msg...)
-	other := newNames()
+	other := newNames(func(string) bool { return false })
 	other.snoop(packet{proto: protoTCP, sport: 53, payload: tcpMsg}, now)
 	if got := other.lookup(netip.MustParseAddr("2001:db8::7"), now); len(got) != 1 {
 		t.Errorf("TCP: %v", got)
 	}
 	// A query, not an answer, records nothing.
-	query := newNames()
+	query := newNames(func(string) bool { return false })
 	query.snoop(packet{proto: protoUDP, sport: 40000, payload: msg}, now)
 	if len(query.addrs) != 0 {
 		t.Error("recorded a packet not from port 53")

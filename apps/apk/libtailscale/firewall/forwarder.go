@@ -32,6 +32,14 @@ const (
 	dialTimeout  = 10 * time.Second
 	udpIdle      = 2 * time.Minute
 	dnsIdle      = 20 * time.Second
+	// tcpBuffer is the most a connection holds each way for a side that does
+	// not read. The apps are on the device, so it need not be large.
+	tcpBuffer = 128 << 10
+	// A connection whose app no longer answers, as after the VPN was built
+	// again with another address, is closed after about two minutes.
+	tcpKeepaliveIdle     = time.Minute
+	tcpKeepaliveInterval = 15 * time.Second
+	tcpKeepaliveCount    = 4
 )
 
 // forwarder ends the flows the firewall lets through to the underlying
@@ -48,17 +56,25 @@ type forwarder struct {
 	outMu   sync.Mutex
 	out     *device
 	waitOut chan struct{}
+	udp     *peers
+	tcp     *peers
+	// uid names the app behind a flow, or -1.
+	uid func(flow) int
 	// redirect, when set by a test, changes where a flow is opened.
 	redirect func(netip.AddrPort) netip.AddrPort
 }
 
-func newForwarder(protect func(fd int) bool, logf func(string, ...any)) (*forwarder, error) {
+func newForwarder(protect func(fd int) bool, uid func(flow) int, logf func(string, ...any)) (*forwarder, error) {
 	s := stack.New(stack.Options{
 		NetworkProtocols:   []stack.NetworkProtocolFactory{ipv4.NewProtocol, ipv6.NewProtocol},
 		TransportProtocols: []stack.TransportProtocolFactory{tcp.NewProtocol, udp.NewProtocol},
 	})
 	sack := tcpip.TCPSACKEnabled(true)
 	s.SetTransportProtocolOption(tcp.ProtocolNumber, &sack)
+	receive := tcpip.TCPReceiveBufferSizeRangeOption{Min: tcp.MinBufferSize, Default: tcpBuffer, Max: tcpBuffer}
+	s.SetTransportProtocolOption(tcp.ProtocolNumber, &receive)
+	send := tcpip.TCPSendBufferSizeRangeOption{Min: tcp.MinBufferSize, Default: tcpBuffer, Max: tcpBuffer}
+	s.SetTransportProtocolOption(tcp.ProtocolNumber, &send)
 	link := channel.New(512, forwarderMTU, "")
 	if err := s.CreateNIC(forwarderNIC, link); err != nil {
 		return nil, errors.New(err.String())
@@ -79,6 +95,9 @@ func newForwarder(protect func(fd int) bool, logf func(string, ...any)) (*forwar
 		ctx:     ctx,
 		cancel:  cancel,
 		waitOut: make(chan struct{}),
+		udp:     newPeers(maxUDPPerApp, maxUDP),
+		tcp:     newPeers(maxTCPPerApp, maxTCP),
+		uid:     uid,
 	}
 	f.dialer = net.Dialer{
 		Timeout: dialTimeout,
@@ -93,7 +112,7 @@ func newForwarder(protect func(fd int) bool, logf func(string, ...any)) (*forwar
 			return nil
 		},
 	}
-	tcpForwarder := tcp.NewForwarder(s, 0, 1024, f.acceptTCP)
+	tcpForwarder := tcp.NewForwarder(s, tcpBuffer, 1024, f.acceptTCP)
 	s.SetTransportProtocolHandler(tcp.ProtocolNumber, tcpForwarder.HandlePacket)
 	udpForwarder := udp.NewForwarder(s, f.acceptUDP)
 	s.SetTransportProtocolHandler(udp.ProtocolNumber, udpForwarder.HandlePacket)
@@ -172,24 +191,40 @@ func addrPort(addr tcpip.Address, port uint16) netip.AddrPort {
 func (f *forwarder) acceptTCP(r *tcp.ForwarderRequest) {
 	id := r.ID()
 	dst := addrPort(id.LocalAddress, id.LocalPort)
+	// A connection over the limit is reset: closing an open one would break a
+	// download or a call that works.
+	place := f.tcp.add(f.uid(flow{protoTCP, addrPort(id.RemoteAddress, id.RemotePort), dst}), false, func() {})
+	if place == nil {
+		r.Complete(true)
+		return
+	}
 	ctx, cancel := context.WithTimeout(f.ctx, dialTimeout)
 	defer cancel()
 	server, err := f.dialer.DialContext(ctx, "tcp", f.target(dst))
 	if err != nil {
+		f.tcp.remove(place)
 		r.Complete(true)
 		return
 	}
 	var wq waiter.Queue
 	ep, tcpErr := r.CreateEndpoint(&wq)
 	if tcpErr != nil {
+		f.tcp.remove(place)
 		r.Complete(true)
 		server.Close()
 		return
 	}
 	r.Complete(false)
+	idle, interval := tcpip.KeepaliveIdleOption(tcpKeepaliveIdle), tcpip.KeepaliveIntervalOption(tcpKeepaliveInterval)
+	ep.SetSockOpt(&idle)
+	ep.SetSockOpt(&interval)
+	ep.SetSockOptInt(tcpip.KeepaliveCountOption, tcpKeepaliveCount)
 	ep.SocketOptions().SetKeepAlive(true)
 	client := gonet.NewTCPConn(&wq, ep)
-	go relayTCP(client, server.(*net.TCPConn))
+	go func() {
+		defer f.tcp.remove(place)
+		relayTCP(client, server.(*net.TCPConn))
+	}()
 }
 
 func relayTCP(client *gonet.TCPConn, server *net.TCPConn) {
@@ -230,38 +265,106 @@ func (f *forwarder) acceptUDP(r *udp.ForwarderRequest) bool {
 		return false
 	}
 	client := gonet.NewUDPConn(&wq, ep)
+	stop := make(chan struct{})
+	var once sync.Once
+	shut := func() {
+		once.Do(func() {
+			close(stop)
+			client.Close()
+			server.Close()
+		})
+	}
+	place := f.udp.add(f.uid(flow{protoUDP, addrPort(id.RemoteAddress, id.RemotePort), dst}), true, shut)
+	idle := udpIdle
+	if dst.Port() == 53 {
+		idle = dnsIdle
+	}
 	go func() {
-		idle := udpIdle
-		if dst.Port() == 53 {
-			idle = dnsIdle
-		}
-		relayUDP(client, server, idle)
+		defer f.udp.remove(place)
+		defer shut()
+		relayUDP(&wq, ep, client, server.(*net.UDPConn), idle, place.touch, stop)
 	}()
 	return true
 }
 
-// relayUDP copies datagrams both ways until neither side sent one for idle.
-func relayUDP(client *gonet.UDPConn, server net.Conn, idle time.Duration) {
-	defer client.Close()
-	defer server.Close()
+// datagrams lends the buffers the relays copy with. A relay holds one only
+// while it moves a datagram, so idle peers cost no buffer.
+var datagrams = sync.Pool{New: func() any { return new([65535]byte) }}
+
+// relayUDP copies datagrams both ways until neither side sent one for idle,
+// or until the connections are closed. It calls used for each one.
+func relayUDP(wq *waiter.Queue, ep tcpip.Endpoint, client *gonet.UDPConn, server *net.UDPConn, idle time.Duration, used func(), stop <-chan struct{}) {
 	done := make(chan struct{}, 2)
-	copyDatagrams := func(dst, src net.Conn) {
-		buf := make([]byte, 65535)
+	go func() {
+		defer func() { done <- struct{}{} }()
+		entry, readable := waiter.NewChannelEntry(waiter.ReadableEvents)
+		wq.EventRegister(&entry)
+		defer wq.EventUnregister(&entry)
+		timer := time.NewTimer(idle)
+		defer timer.Stop()
 		for {
-			src.SetReadDeadline(time.Now().Add(idle))
-			n, err := src.Read(buf)
+			if ep.Readiness(waiter.ReadableEvents) == 0 {
+				select {
+				case <-readable:
+					continue
+				case <-timer.C:
+					return
+				case <-stop:
+					return
+				}
+			}
+			buf := datagrams.Get().(*[65535]byte)
+			client.SetReadDeadline(time.Now().Add(idle))
+			n, err := client.Read(buf[:])
+			if err == nil {
+				server.SetWriteDeadline(time.Now().Add(idle))
+				_, err = server.Write(buf[:n])
+			}
+			datagrams.Put(buf)
 			if err != nil {
-				done <- struct{}{}
 				return
 			}
-			dst.SetWriteDeadline(time.Now().Add(idle))
-			if _, err := dst.Write(buf[:n]); err != nil {
-				done <- struct{}{}
-				return
-			}
+			used()
+			timer.Reset(idle)
 		}
-	}
-	go copyDatagrams(server, client)
-	go copyDatagrams(client, server)
+	}()
+	go func() {
+		defer func() { done <- struct{}{} }()
+		raw, err := server.SyscallConn()
+		if err != nil {
+			return
+		}
+		for {
+			server.SetReadDeadline(time.Now().Add(idle))
+			var buf *[65535]byte
+			var n int
+			var readErr error
+			// The buffer is taken only when a datagram is there.
+			err := raw.Read(func(fd uintptr) bool {
+				buf = datagrams.Get().(*[65535]byte)
+				n, readErr = syscall.Read(int(fd), buf[:])
+				if readErr == syscall.EAGAIN {
+					datagrams.Put(buf)
+					buf = nil
+					return false
+				}
+				return true
+			})
+			if err == nil {
+				err = readErr
+			}
+			if err == nil {
+				client.SetWriteDeadline(time.Now().Add(idle))
+				_, err = client.Write(buf[:n])
+			}
+			if buf != nil {
+				datagrams.Put(buf)
+			}
+			if err != nil {
+				return
+			}
+			used()
+		}
+	}()
 	<-done
 }
