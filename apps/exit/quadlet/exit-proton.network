@@ -1,0 +1,10 @@
+# The network of the ProtonVPN exit nodes. IPv4 only, because Proton hands out IPv4 only.
+[Unit]
+Description=Network of the ProtonVPN exit nodes
+
+[Network]
+NetworkName=exit-proton
+# Podman joins its networks by default; Docker keeps them apart.
+Options=isolate=true
+# Nothing here looks up another container, and names go straight to the server in DNS=.
+DisableDNS=true

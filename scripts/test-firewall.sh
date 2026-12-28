@@ -7,6 +7,7 @@
 # - a rule for a path applies to that program, and one for an AppImage to what runs inside it;
 # - a program outside any app's unit does not decide for the apps started after it;
 # - a DNS answer nobody asked for opens nothing;
+# - a rootless Podman container's connections follow the unit they are made in;
 # - other apps and system services are unaffected; blocked attempts reach Activity;
 # - a user outside the ztnet group cannot change rules;
 # - a change from a remote session rolls back unless confirmed, a confirmed one is saved;
@@ -16,9 +17,10 @@
 #
 #   sudo scripts/test-firewall.sh <ztnet-firewalld>
 #
-# Needs root, cgroup v2 at /sys/fs/cgroup, kernel 5.13 or later, nft, ip, nsenter, setpriv and
-# python3. Uses the namespaces zt-dev (the device) and zt-net (LAN at 10.9.0.1, internet at
-# 203.0.113.0/24, a tailnet peer at 100.64.0.1) and the cgroup /sys/fs/cgroup/ztnet-test, whose
+# Needs root, cgroup v2 at /sys/fs/cgroup, kernel 5.13 or later, nft, ip, nsenter, setpriv,
+# python3 and pasta. The helper runs with the capabilities its unit gives it. Uses the namespaces
+# zt-dev (the device) and zt-net (LAN at 10.9.0.1, internet at 203.0.113.0/24, a tailnet peer at
+# 100.64.0.1) and the cgroup /sys/fs/cgroup/ztnet-test, whose
 # units stand in for desktop apps; removes them again. `nsenter` keeps /sys/fs/cgroup, which
 # `ip netns exec` would hide.
 set -euo pipefail
@@ -48,6 +50,9 @@ helper=$work/ztnet-firewalld
 export ZTNET_FIREWALL_SOCKET=$work/firewall.sock
 daemon=''
 server=''
+# As setpriv takes them: CAP_NET_ADMIN is +net_admin.
+unit=$ROOT/apps/linux/packaging/ztnet-firewalld.service
+capabilities=-all$(sed -n 's/^CapabilityBoundingSet=//p' "$unit" | tr ' ' '\n' | sed 's/^CAP_/,+/' | tr -d '\n' | tr '[:upper:]' '[:lower:]')
 
 check() {
   echo "ok: $1"
@@ -73,7 +78,8 @@ dev() {
 }
 start_helper() {
   # Not through dev(): $! must be the helper itself, not a subshell around it.
-  nsenter --net=/run/netns/zt-dev "$helper" daemon --rules "$work/rules.json" --state "$work/state" --socket "$ZTNET_FIREWALL_SOCKET" \
+  nsenter --net=/run/netns/zt-dev setpriv --bounding-set "$capabilities" --inh-caps -all --no-new-privs \
+    "$helper" daemon --rules "$work/rules.json" --state "$work/state" --socket "$ZTNET_FIREWALL_SOCKET" \
     --confirm-seconds 4 >> "$work/daemon.log" 2>&1 &
   daemon=$!
   for _ in $(seq 50); do
@@ -83,9 +89,10 @@ start_helper() {
   die "the helper did not start"
 }
 # Runs the stand-in client as the app with this application ID, in its own unit's cgroup, with
-# the interpreter in $python and the variables in $environment.
+# the interpreter in $python, the variables in $environment and the command in $wrapper before it.
 python=$(realpath "$(command -v python3)")
 environment=()
+wrapper=()
 app() {
   local id=$1
   shift
@@ -98,7 +105,7 @@ start_in() {
   # shellcheck disable=SC2016 # expanded by the inner shell
   dev sh -c 'echo $$ > "$1/cgroup.procs" && shift && exec "$@"' sh "$unit" \
     setpriv --reuid "$APP_UID" --regid "$APP_UID" --clear-groups \
-    env PYTHONHOME="$(python3 -c 'import sys; print(sys.prefix)')" "${environment[@]}" "$python" "$NET" "$@"
+    env PYTHONHOME="$(python3 -c 'import sys; print(sys.prefix)')" "${environment[@]}" "${wrapper[@]}" "$python" "$NET" "$@"
 }
 allowed() {
   app "$@" || die "$1 could not: ${*:2}"
@@ -178,6 +185,15 @@ python=$work/tool
 refused test.late connect 203.0.113.1 8080
 python=$stock
 check "a program outside any app's unit does not decide for the apps started after it"
+
+# pasta is the process that carries a rootless container's traffic: it runs as the person, in a
+# user namespace, and makes the container's connections with sockets of its own.
+wrapper=(pasta --config-net --no-map-gw --quiet --)
+allowed test.container connect 203.0.113.1 8080
+refused test.blocked connect 203.0.113.1 8080
+allowed test.blocked connect 10.9.0.1 8080
+wrapper=()
+check "a rootless container reaches the internet, and not from a blocked unit"
 
 allowed test.limited fetch site.test 8080
 allowed test.limited connect 203.0.113.9 8080

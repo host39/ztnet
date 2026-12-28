@@ -27,7 +27,7 @@ ZTNET is a simple private network for a homelab, built as a thin layer over the 
 | `apps/dmg/` | The macOS disk image: that window with the `ztnet` command, without a firewall ([docs/macos.md](docs/macos.md)). |
 | `packages/windows/` | The calls into Windows that the service and the window need. |
 | `apps/openwrt/` | The `ztnet` OpenWrt package: upstream tailscaled slimmed with upstream's build tags, the `ztnet` command, the procd service and UCI config ([docs/openwrt.md](docs/openwrt.md)). |
-| `apps/exit/` | A lab exit node that leaves through ProtonVPN: a Compose file around proton-pack and the official Tailscale container ([docs/exit-proton.md](docs/exit-proton.md)). |
+| `apps/exit/` | A lab exit node that leaves through ProtonVPN: Quadlet files for Podman and a Compose file for Docker around proton-pack and the official Tailscale container ([docs/exit-proton.md](docs/exit-proton.md)). |
 | `spec/trusted/`, `apps/apk/libtailscale/trusted/` | Pause on trusted networks: the decision test vectors Linux and Android share, and the Android side's decision in Go ([docs/trusted-networks.md](docs/trusted-networks.md)). |
 | `spec/backup/`, `apps/apk/libtailscale/backup/` | Backup and restore on the device: the file format cases Linux and Android share, and the Android side in Go ([docs/backup.md](docs/backup.md)); the Linux side is in `apps/firewall/`. |
 | `apps/firewall/` | `ztnet-firewalld`, the per-app firewall for Linux and Windows, shipped in the `ztnet` package ([docs/firewall.md](docs/firewall.md)) and the Windows installer. On macOS it is only the `ztnet` command. |

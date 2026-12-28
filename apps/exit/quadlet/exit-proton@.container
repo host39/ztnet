@@ -1,0 +1,39 @@
+# A ProtonVPN exit node for the tailnet (ADR-007), as system services for Podman. The instance is
+# the country: exit-proton@ch. The same recipe as ../compose.yaml. Setup: docs/exit-proton.md.
+#
+# Holds the Proton session and the tunnel (proton0). Built from atb00ker/proton-pack.
+[Unit]
+Description=ProtonVPN tunnel of the exit node exit-proton-%i
+Wants=network-online.target exit-proton-tailscale@%i.service
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Container]
+ContainerName=exit-proton-%i
+Image=localhost/proton-pack
+Pull=never
+ReadOnly=true
+User=0
+Group=0
+DropCapability=all
+# DAC_OVERRIDE: the image's state directory belongs to its own user, not to root.
+AddCapability=NET_ADMIN DAC_OVERRIDE
+Sysctl=net.ipv4.conf.all.src_valid_mark=1 net.ipv4.ip_forward=1
+Network=exit-proton.network
+DNS=9.9.9.9
+Environment=ENVIRONMENT=production
+# The API stays inside this network namespace: not on the LAN, not on the tailnet.
+Environment=HOST=127.0.0.1
+Environment=PROTONPACK_SERVER=false
+Environment=PROTONPACK_TUNNEL=true
+Environment=PROTONPACK_COUNTRY=%i
+Environment=PROTONPACK_ADMIN_TOKEN_FILE=/run/secrets/admin-token
+Volume=/etc/ztnet-exit/admin-token:/run/secrets/admin-token:ro
+Volume=exit-proton-%i-protonvpn:/var/lib/proton-pack
+
+[Service]
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=multi-user.target
