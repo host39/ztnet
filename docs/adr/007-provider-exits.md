@@ -28,13 +28,13 @@ The requirements ask for an optional exit provider for internet traffic that kee
 
 | Option | What it takes | Size and complexity |
 | --- | --- | --- |
-| A. Lab exit node (chosen) | proton-pack container in tunnel mode on the lab's Docker network, upstream `tailscaled` in its network namespace advertising itself as an exit node (`tag:exit`) | No ZTNET code: a Compose file and a test. Every client on both control servers uses it like any exit node. Internet traffic crosses the lab uplink first |
+| A. Lab exit node (chosen) | proton-pack container in tunnel mode on the lab's container network, upstream `tailscaled` in its network namespace advertising itself as an exit node (`tag:exit`) | No ZTNET code: container configuration and a test. Every client on both control servers uses it like any exit node. Internet traffic crosses the lab uplink first |
 | B. Client connects to Proton directly when a "provider exit" is picked | Android: the provider WireGuard tunnel has to run inside the app's own VPN service, because Android allows one VPN app at a time, so ZTNET would patch upstream's Go engine to send `0.0.0.0/0` to a second WireGuard peer instead of an exit node. Linux: a second WireGuard interface plus policy routing that has to stay correct next to `tailscaled`'s own rules (table 52, fwmark). Each device also needs its own Proton key from proton-pack | Hundreds to low thousands of lines in upstream engine code on Android, a large patch on every sync (against ADR-001); a routing helper on Linux. Binary size grows little (WireGuard is already there), the cost is maintenance. Not chosen |
 | C. Desktop with Proton's own app or CLI (optional) | Proton's official Linux CLI (`protonvpn signin`, `protonvpn connect` with `--country` or `--city`, fastest server by default) on Debian, Ubuntu and Fedora; needs NetworkManager and gnome-keyring, not headless. ZTNET would only call it, or a local proton-pack | A few lines in `ztnet` on Linux. Coexistence with `tailscaled` is unverified: Proton's kill switch can drop `tailscaled`'s control and relay traffic, and its split tunneling (beta, Fedora and Ubuntu apps) excludes apps, not addresses. Recorded, not built |
 
 ## Decision
 
-- **ProtonVPN through a lab exit node (option A).** One proton-pack container in tunnel mode on the lab's Docker network, with upstream `tailscaled` joining its network namespace and advertising an exit node (`tag:exit`, approved by the policy from #6). A member picks it like any exit node; traffic goes to the lab device first and then out through ProtonVPN. LAN access stays on (#6) and tailnet traffic never uses the exit. Country choice means one exit node per country (for example `exit-proton-de`); proton-pack picks the fastest server and can rotate it. Works the same on hosted Tailscale and Headscale and on every client, routers included once they can use exits. The Compose file is [`apps/exit`](../../apps/exit/compose.yaml), with its [guide](../exit-proton.md) and test (#47).
+- **ProtonVPN through a lab exit node (option A).** One proton-pack container in tunnel mode on the lab's container network, with upstream `tailscaled` joining its network namespace and advertising an exit node (`tag:exit`, approved by the policy from #6). A member picks it like any exit node; traffic goes to the lab device first and then out through ProtonVPN. LAN access stays on (#6) and tailnet traffic never uses the exit. Country choice means one exit node per country (for example `exit-proton-de`); proton-pack picks the fastest server and can rotate it. Works the same on hosted Tailscale and Headscale and on every client, routers included once they can use exits. It ships as Quadlet files for Podman and a Compose file for Docker in [`apps/exit`](../../apps/exit), with its [guide](../exit-proton.md) and test (#47).
 - **No provider code in ZTNET.** Nothing changes in the Android app, the Linux package or the router package.
 - **Mullvad is out of scope for now.** The findings above stay for later: on hosted Tailscale the add-on needs no ZTNET code and the inherited Android screens already show it; the same exit node pattern works with a Mullvad WireGuard config.
 - **Client-side provider exits (option B) are not chosen.** They would be the only way to avoid the lab uplink without a control server that lists provider peers, but they patch upstream's engine on Android and routing on Linux.
@@ -78,7 +78,7 @@ Option A: change proton-pack's OpenWrt package so the tunnel serves one chosen i
 
 ### Positive
 
-- Almost no code: a Compose file and a test, reusing proton-pack.
+- Almost no code: container configuration and a test, reusing proton-pack.
 - One exit node serves every member on both control servers, with the access policy from #6 deciding who may use it.
 - Proton credentials stay in one lab container, never on phones or routers.
 

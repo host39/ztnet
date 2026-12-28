@@ -69,6 +69,16 @@ Queue 1 (domains). The helper reads each answer, takes every A and AAAA record o
 
 Activity comes from the log group and from packets the helper drops itself: time, app, destination, the domain when an answer showed it, and the reason. Repeats are folded; at most 1000 entries and 7 days, in `/var/lib/ztnet/activity.json`, on the device only.
 
+### Containers
+
+| Container | Its internet traffic |
+| --- | --- |
+| Rootful Podman or Docker, on a bridge network | Forwarded, not sent by a program of this computer, so no rule applies |
+| Rootless Podman | Sent by its network process (`pasta`), which runs as the person. The unit that process runs in decides: an app's unit when the app started the container, the terminal's when it was started there, its own service for a Quadlet container |
+| Any, on the host's network | Like a program started on the host. A rule for a path also applies to a program with that path inside the container |
+
+Containers without a rule are allowed. Rootless containers on one Podman network share one network process, so the firewall cannot tell them apart.
+
 ## Failure and Boot
 
 - **Fail closed.** The table has no `owner` flag, so it stays in the kernel when the helper exits. Known apps keep their verdicts; a new app's packets wait in queue 0, which has no `bypass`, and are dropped until the helper is back; domain entries age out, so a limited app loses sites rather than gaining them. DNS keeps working (queue 1 has `bypass`). systemd restarts the helper after a second.
@@ -78,7 +88,7 @@ Activity comes from the log group and from packets the helper drops itself: time
 - **Requirements.** The unified cgroup v2 hierarchy at `/sys/fs/cgroup` and kernel 5.13 or later. The helper refuses to start, and says why, on anything else.
 - **Uninstall.** Removing the package stops the helper and deletes `table inet ztnet`. Purging also deletes the rule document and Activity. The `ztnet` group stays, as Debian leaves system groups in place.
 
-The service runs as root with its capabilities bounded to `CAP_NET_ADMIN` (nftables, the queues and the log group) and `CAP_SYS_PTRACE` (reading which process of another user holds a socket), and with `ProtectSystem=strict`, `ProtectHome`, `NoNewPrivileges` and only `AF_UNIX` and `AF_NETLINK` sockets.
+The service runs as root with its capabilities bounded to `CAP_NET_ADMIN` (nftables, the queues and the log group), and `CAP_DAC_READ_SEARCH` and `CAP_SYS_PTRACE` (finding which process of another user holds a socket), and with `ProtectSystem=strict`, `ProtectHome`, `NoNewPrivileges` and only `AF_UNIX` and `AF_NETLINK` sockets.
 
 ## Local API
 
@@ -109,7 +119,7 @@ One JSON request per line on the socket, one JSON response per line: `{"ok":true
 | Check | Covers |
 | --- | --- |
 | `cargo test -p ztnet-firewall` | Rule validation, the shared vectors, ruleset generation, packet and DNS parsing, netlink messages, `/proc` tables, unit names, Activity |
-| `sudo scripts/test-firewall.sh <ztnet-firewalld>` | The helper in a network namespace with stand-in apps in their own cgroups, a stand-in LAN, tailnet peer, internet and DNS server: every behavior listed at the top of the script. CI runs it on `ubuntu-latest` |
+| `sudo scripts/test-firewall.sh <ztnet-firewalld>` | The helper, with the capabilities its unit gives it, in a network namespace with stand-in apps in their own cgroups, a stand-in for a rootless container, a stand-in LAN, tailnet peer, internet and DNS server: every behavior listed at the top of the script. CI runs it on `ubuntu-latest` |
 | `scripts/test-linux-package.sh <agent.deb> <ztnet-firewalld> [image]` | The package installs the helper, its unit and the group, `ztnet firewall` reaches it, and purge removes it |
 
 Not yet checked by a run: Skip Exit Node against a real exit node, real desktop apps started by GNOME or KDE, and a reboot of a real machine. They belong to the end-to-end acceptance in #10.

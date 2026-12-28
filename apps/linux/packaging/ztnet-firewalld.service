@@ -16,11 +16,12 @@ Type=notify
 ExecStart=/usr/libexec/ztnet/ztnet-firewalld daemon
 Restart=on-failure
 RestartSec=1
-# Root with only what it needs: nftables and netlink (CAP_NET_ADMIN) and reading which process
-# holds a socket and its executable (CAP_SYS_PTRACE). The group makes the control socket
+# Root with only what it needs: nftables and netlink (CAP_NET_ADMIN), and finding which process of
+# another user holds a socket: opening /proc/<pid>/fd (CAP_DAC_READ_SEARCH) and reading the links
+# in it and the executable (CAP_SYS_PTRACE). The group makes the control socket
 # reachable for the ztnet group.
 Group=ztnet
-CapabilityBoundingSet=CAP_NET_ADMIN CAP_SYS_PTRACE
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_READ_SEARCH CAP_SYS_PTRACE
 NoNewPrivileges=yes
 ConfigurationDirectory=ztnet
 ConfigurationDirectoryMode=0755

@@ -511,8 +511,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Install nftables
-        run: sudo apt-get install --yes --no-install-recommends nftables
+      - name: Install nftables and pasta
+        run: sudo apt-get install --yes --no-install-recommends nftables passt
 
       - name: Build the firewall helper
         run: cargo build --locked --release -p ztnet-firewall
@@ -670,11 +670,15 @@ jobs:
         run: sudo bash scripts/test-policy.sh "$RUNNER_TEMP/bin/tailscaled" "$RUNNER_TEMP/bin/tailscale" "$RUNNER_TEMP/bin/headscale" target/debug/ztnet-firewalld
 
   exit-proton:
-    name: ProtonVPN exit node (stand-in Proton server)
+    name: ProtonVPN exit node on ${{ matrix.engine }} (stand-in Proton server)
     needs: scope
     if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [docker, podman]
     env:
       # The proton-pack commit whose image the recipe runs; it has no published image.
       PROTON_PACK_COMMIT: 1ebcdab0c1c90e594bd7b264161e78865f29593a5e39c7799a432a98ed606028
@@ -700,7 +704,9 @@ jobs:
           cache-dependency-path: apps/apk/go.sum
 
       - name: Build the proton-pack image
-        run: docker build -f proton-pack/apps/api/Dockerfile -t proton-pack proton-pack
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: sudo "$ENGINE" build -f proton-pack/apps/api/Dockerfile -t proton-pack proton-pack
 
       - name: Build tailscaled, the tailscale CLI and Headscale
         env:
@@ -714,5 +720,15 @@ jobs:
       - name: Install WireGuard tools
         run: sudo apt-get install --yes --no-install-recommends wireguard-tools
 
+      # Podman runs on a computer without Docker, whose firewall rules drop what others forward.
+      - name: Stop Docker
+        if: matrix.engine == 'podman'
+        run: |
+          sudo systemctl stop docker.socket docker.service
+          sudo iptables -P FORWARD ACCEPT
+          podman --version
+
       - name: Exit node test
-        run: sudo bash scripts/test-exit-proton.sh "$RUNNER_TEMP/bin/tailscaled" "$RUNNER_TEMP/bin/tailscale" "$RUNNER_TEMP/bin/headscale"
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: sudo bash scripts/test-exit-proton.sh "$ENGINE" "$RUNNER_TEMP/bin/tailscaled" "$RUNNER_TEMP/bin/tailscale" "$RUNNER_TEMP/bin/headscale"

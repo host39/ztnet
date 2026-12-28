@@ -1,20 +1,24 @@
 #!/usr/bin/env bash
-# Runs the ProtonVPN exit node recipe (apps/exit, #47, ADR-007) as it ships, with a stand-in for
-# ProtonVPN, a local Headscale and two real devices, and checks that:
+# Runs the ProtonVPN exit node recipe (apps/exit, #47, ADR-007) as it ships, on Docker (the Compose
+# file) or on Podman (the Quadlet files), with a stand-in for ProtonVPN, a local Headscale and two
+# real devices, and checks that:
 #
 # - the exit is offered only while the Proton tunnel is up, and comes back with it;
 # - internet traffic and DNS of a device using the exit leave through the tunnel;
 # - tailnet and home LAN traffic do not;
-# - nothing leaves through the lab's own uplink when the tunnel is down or its interface is gone.
+# - nothing leaves through the lab's own uplink when the tunnel is down or its interface is gone;
+# - the exit comes back after proton-pack restarts, or on Podman is killed.
 #
-#   sudo scripts/test-exit-proton.sh <tailscaled> <tailscale> <headscale>
+#   sudo scripts/test-exit-proton.sh <docker|podman> <tailscaled> <tailscale> <headscale>
 #
 # KEEP=1 leaves everything running for a look after a failure.
 #
-# Needs root, Docker with Compose, a `proton-pack` image (docs/exit-proton.md), kernel WireGuard,
-# wg, ip, nft, iptables-nft, nsenter, curl and python3. The binaries are the ones scripts/test-policy.sh uses.
+# Needs root, Docker with Compose or Podman with systemd, a `proton-pack` image in it
+# (docs/exit-proton.md), kernel WireGuard, wg, ip, nft, iptables-nft, nsenter, curl and python3. The
+# binaries are the ones scripts/test-policy.sh uses. On Podman it installs the recipe in /etc, where
+# there must be none yet, and removes it again.
 #
-# The Docker network zt-lab (10.78.0.0/24) is the lab. Namespaces on it: zt-hub (Headscale), zt-lab
+# The container network zt-lab (10.78.0.0/24) is the lab. Namespaces on it: zt-hub (Headscale), zt-lab
 # (a tagged lab device), zt-member and zt-proton, which is both the Proton server and the internet
 # (203.0.113.2, and 9.9.9.9 for DNS). The host routes those two addresses there, so the lab uplink
 # reaches the internet too; each answer names the address the request came from, which tells the
@@ -22,10 +26,12 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-if [[ $# -ne 3 ]] || [[ ! -x "$1" || ! -x "$2" || ! -x "$3" ]]; then
-  echo "Usage: $0 <tailscaled> <tailscale> <headscale>" >&2
+engine=${1-}
+if [[ $# -ne 4 || ! "$engine" =~ ^(docker|podman)$ || ! -x "$2" || ! -x "$3" || ! -x "$4" ]]; then
+  echo "Usage: $0 <docker|podman> <tailscaled> <tailscale> <headscale>" >&2
   exit 2
 fi
+shift
 tailscaled=$(realpath "$1")
 tailscale=$(realpath "$2")
 headscale=$(realpath "$3")
@@ -33,6 +39,13 @@ headscale=$(realpath "$3")
   echo "Run as root" >&2
   exit 2
 }
+
+settings=/etc/ztnet-exit
+units=/etc/containers/systemd
+if [[ "$engine" == podman ]] && { [[ -e "$settings" ]] || compgen -G "$units/exit-proton*" > /dev/null; }; then
+  echo "This computer has an exit node already" >&2
+  exit 2
+fi
 
 hub=10.78.0.2
 proton=10.78.0.3
@@ -43,9 +56,69 @@ compose() {
   PROTON_COUNTRY=ch TS_LOGIN_SERVER="http://$hub:8080" \
     docker compose -f "$ROOT/apps/exit/compose.yaml" -f "$work/override.yaml" "$@"
 }
+
+# What each engine does its own way.
+docker_network() {
+  docker network create --subnet 10.78.0.0/24 --gateway 10.78.0.1 --ip-range 10.78.0.128/25 \
+    -o com.docker.network.bridge.name=zt-lab zt-lab > /dev/null
+}
+docker_start() {
+  compose up --detach --quiet-pull 2> "$work/compose.log" || {
+    cat "$work/compose.log" >&2
+    return 1
+  }
+}
+docker_container() { compose ps -q protonvpn; }
+docker_logs() { compose logs --tail 30; }
+docker_restart() { compose restart --timeout 2 --no-deps protonvpn 2> /dev/null; }
+docker_remove() {
+  compose down --volumes --timeout 2
+  docker network rm zt-lab
+}
+
+# The shipped files with the test's addresses added, installed as the guide says.
+podman_network() {
+  install -d "$units"
+  cp "$ROOT"/apps/exit/quadlet/* "$units/"
+  ln -s exit-proton@.container "$units/exit-proton@ch.container"
+  cat >> "$units/exit-proton.network" << 'UNIT'
+[Network]
+Subnet=10.78.0.0/24
+Gateway=10.78.0.1
+IPRange=10.78.0.128/25
+PodmanArgs=--interface-name=zt-lab
+UNIT
+  printf '[Container]\nEnvironment=PROTON_API_URL=http://%s\n' "$proton" >> "$units/exit-proton@.container"
+  systemctl daemon-reload
+  systemctl start exit-proton-network.service
+  # Podman makes the bridge with the first container, and the lab is needed before.
+  ip link add zt-lab type bridge
+  ip addr add 10.78.0.1/24 dev zt-lab
+  ip link set zt-lab up
+}
+podman_start() {
+  install -d -m 0700 "$settings"
+  install -m 0600 "$work/admin-token" "$work/tailscale-auth-key" "$settings/"
+  install -m 0644 "$ROOT/apps/exit/exit-node.sh" "$settings/"
+  echo "TS_LOGIN_SERVER=http://$hub:8080" > "$settings/env"
+  systemctl start exit-proton@ch.service
+}
+podman_container() { echo exit-proton-ch; }
+podman_logs() { journalctl --no-pager --lines 60 --unit 'exit-proton*'; }
+podman_restart() { podman kill exit-proton-ch > /dev/null; }
+podman_remove() {
+  systemctl stop exit-proton@ch.service exit-proton-network.service
+  rm -rf -- "$settings" "$units"/exit-proton*
+  systemctl daemon-reload
+  podman volume rm exit-proton-ch-protonvpn exit-proton-ch-tailscale
+  podman network rm exit-proton
+  ip link del zt-lab
+}
+
 cleanup() {
   local ns
-  compose down --volumes --timeout 2 > /dev/null 2>&1 || true
+  # Without errexit, so each step runs whatever the ones before it left.
+  "${engine}_remove" > /dev/null 2>&1 || true
   for ns in hub proton lab member; do
     ip netns pids "zt-$ns" 2> /dev/null | xargs -r kill 2> /dev/null || true
   done
@@ -53,15 +126,14 @@ cleanup() {
   for ns in hub proton lab member; do
     ip netns del "zt-$ns" 2> /dev/null || true
   done
-  docker network rm zt-lab > /dev/null 2>&1 || true
   rm -rf -- "$work"
 }
 trap cleanup EXIT
 [[ -z "${KEEP:-}" ]] || trap - EXIT
-in_exit() { nsenter --net="/proc/$(docker inspect -f '{{.State.Pid}}' "$(compose ps -q protonvpn)")/ns/net" "$@"; }
+in_exit() { nsenter --net="/proc/$("$engine" inspect -f '{{.State.Pid}}' "$("${engine}_container")")/ns/net" "$@"; }
 fail() {
   echo "FAIL: $*" >&2
-  compose logs --tail 30 >&2 || true
+  "${engine}_logs" >&2 || true
   tail -n 20 "$work/headscale.log" >&2 || true
   in_exit ip rule >&2 || true
   in_exit nft list ruleset >&2 || true
@@ -146,8 +218,7 @@ secrets:
     file: $work/tailscale-auth-key
 YAML
 
-docker network create --subnet 10.78.0.0/24 --gateway 10.78.0.1 --ip-range 10.78.0.128/25 \
-  -o com.docker.network.bridge.name=zt-lab zt-lab > /dev/null
+"${engine}_network"
 attach() {
   ip netns add "zt-$1"
   run_in "$1" ip link set lo up
@@ -209,10 +280,7 @@ run_in lab python3 -m http.server --bind 0.0.0.0 80 > "$work/lab.log" 2>&1 &
   openssl rand -hex 32 > "$work/admin-token"
   key admin --tags tag:exit > "$work/tailscale-auth-key"
 )
-compose up --detach --quiet-pull 2> "$work/compose.log" || {
-  cat "$work/compose.log" >&2
-  fail "the recipe did not start"
-}
+"${engine}_start" || fail "the recipe did not start"
 
 # One field of the exit node as the member sees it.
 exit_node() {
@@ -237,7 +305,7 @@ check "the exit stays off the tailnet until Proton is connected"
 # A signed-in session, as '/server login' stores it.
 echo '{"uid":"test","accessToken":"test","refreshToken":"test"}' > "$work/session.json"
 chmod 0600 "$work/session.json"
-compose cp "$work/session.json" protonvpn:/var/lib/proton-pack/session.json 2> /dev/null
+"$engine" cp "$work/session.json" "$("${engine}_container"):/var/lib/proton-pack/session.json" > /dev/null 2>&1
 until_true 60 offered || fail "the exit is not offered with the tunnel up"
 check "the exit is offered once the tunnel is up"
 
@@ -297,8 +365,8 @@ dropped=$(in_exit iptables-nft -t mangle -L FORWARD -v -x -n | awk '/proton0/ { 
 ((dropped > 0)) || fail "the guard rule dropped nothing"
 check "without the tunnel interface the guard drops the traffic"
 
-compose restart --timeout 2 --no-deps protonvpn 2> /dev/null
+"${engine}_restart"
 until_true 120 through_proton || fail "the exit does not recover when proton-pack restarts alone"
 check "the exit recovers when proton-pack restarts"
 
-echo "All ProtonVPN exit checks passed."
+echo "All ProtonVPN exit checks passed on $engine."

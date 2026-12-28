@@ -1,0 +1,42 @@
+# Upstream Tailscale in the network namespace of exit-proton@, which starts it. PartOf stops and
+# restarts it with that container, because a restarted container has a new namespace.
+[Unit]
+Description=Tailscale of the exit node exit-proton-%i
+Requires=exit-proton@%i.service
+PartOf=exit-proton@%i.service
+After=exit-proton@%i.service
+StartLimitIntervalSec=0
+
+[Container]
+ContainerName=exit-proton-%i-tailscale
+Image=docker.io/tailscale/tailscale:v1.106.6@sha256:b6f00ab1c0a8423591e587847c58ac21f64c043fc644a161a7f85791dbd94f45
+Network=container:exit-proton-%i
+DropCapability=all
+AddCapability=NET_ADMIN NET_RAW
+AddDevice=/dev/net/tun
+# Entrypoint= needs Podman 5.
+PodmanArgs=--entrypoint=/bin/sh
+Exec=/exit-node.sh
+Environment=TS_AUTHKEY=file:/run/secrets/tailscale-auth-key
+Environment=TS_AUTH_ONCE=true
+# The image defaults to the legacy iptables tables, which most hosts no longer load; without them
+# the exit forwards nothing.
+Environment=TS_DEBUG_FIREWALL_MODE=nftables
+Environment="TS_EXTRA_ARGS=--reset --login-server=${TS_LOGIN_SERVER}"
+Environment=TS_HOSTNAME=exit-proton-%i
+Environment=TS_SOCKET=/var/run/tailscale/tailscaled.sock
+Environment=TS_STATE_DIR=/var/lib/tailscale
+Environment=TS_TAILSCALED_EXTRA_ARGS=--no-logs-no-support
+Environment=TS_USERSPACE=false
+Volume=/etc/ztnet-exit/tailscale-auth-key:/run/secrets/tailscale-auth-key:ro
+Volume=/etc/ztnet-exit/exit-node.sh:/exit-node.sh:ro
+Volume=exit-proton-%i-tailscale:/var/lib/tailscale
+
+[Service]
+# TS_LOGIN_SERVER in the file replaces hosted Tailscale.
+Environment=TS_LOGIN_SERVER=https://controlplane.tailscale.com
+EnvironmentFile=-/etc/ztnet-exit/env
+Restart=always
+RestartSec=5
+# The first start downloads the image.
+TimeoutStartSec=300
