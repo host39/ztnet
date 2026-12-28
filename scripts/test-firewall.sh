@@ -188,7 +188,7 @@ check "a program outside any app's unit does not decide for the apps started aft
 
 # pasta is the process that carries a rootless container's traffic: it runs as the person, in a
 # user namespace, and makes the container's connections with sockets of its own.
-wrapper=(pasta --config-net --quiet --)
+wrapper=(pasta --config-net --no-map-gw --quiet --)
 allowed test.container connect 203.0.113.1 8080
 refused test.blocked connect 203.0.113.1 8080
 allowed test.blocked connect 10.9.0.1 8080
