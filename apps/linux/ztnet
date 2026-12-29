@@ -734,9 +734,12 @@ case "${1-}" in
     ;;
   backup) exec "$DEVICE" "$@" ;;
   restore)
-    if [[ "${2-}" == --preview ]]; then exec "$DEVICE" "$@"; fi
-    "$DEVICE" "$@"
-    trusted_check
+    # The helper only runs the trusted check for restores that may change the network.
+    if [[ -z "${ZTNET_COMMAND-}" ]]; then
+      ZTNET_COMMAND=$(realpath -- "${BASH_SOURCE[0]}")
+    fi
+    export ZTNET_COMMAND
+    ZTNET_TRUSTED_CHECK=1 exec "$DEVICE" "$@"
     ;;
   up) switch on ;;
   down) switch off ;;

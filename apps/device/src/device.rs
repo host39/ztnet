@@ -19,8 +19,6 @@ pub struct Here {
 pub enum FirewallRulesUse {
     Backup,
     Restore,
-    #[cfg(target_os = "linux")]
-    Preview(crate::rules::Rules),
 }
 
 /// What each system does its own way for the desktop app, and for backup and restore.

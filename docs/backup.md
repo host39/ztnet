@@ -31,15 +31,23 @@ What this network does not have is skipped and named: an exit node that is gone,
 | Command | Does |
 | --- | --- |
 | `sudo ztnet backup <file>` | Saves to a new file that belongs to the person who ran `sudo`; an existing file is never overwritten. `-` prints it |
-| `sudo ztnet restore --preview <file>` | Compares saved settings without applying them. With a versioned Palladium service, checks application rules at the current policy revision |
+| `sudo ztnet restore --preview <file>` | Compares settings and validates the whole saved policy with Palladium. Use `-` to read standard input |
 | `sudo ztnet restore <file>` | Shows the changes, asks, and restores |
-| `sudo ztnet restore --yes <file>` | Restores without asking; needed without a terminal, and with `-` for standard input |
+| `sudo ztnet restore --yes <file>` | Restores network settings or legacy rules without asking. Required without a terminal or with `-` for standard input |
 
 Back Up and Restore in Settings shows what will change before applying it. Desktop backups and restores include the firewall section only for a member of the Palladium group. [Desktop guide](desktop.md)
 
-With Palladium stopped or absent, the Linux backup omits `firewall` and restore skips that section. A backup without a firewall section leaves Palladium’s settings alone. For a legacy Palladium firewall change prepared over SSH, use `sudo palladium-firewalld confirm` within 60 seconds to keep it. The other settings stay. ZTNET can preview application rules on a versioned Palladium service. Applying them requires a versioned confirmation session.
+With Palladium stopped or absent, the Linux backup omits `firewall` and restore skips that section in a version 1 file. A backup without a firewall section leaves Palladium’s settings alone. For a legacy Palladium firewall change prepared over SSH, use `sudo palladium-firewalld confirm` within 60 seconds to keep it. The other settings stay.
 
-When Palladium exports confirmed container rules or version 2 application policy, Back Up writes a Linux version 2 file that preserves the complete saved policy. The file includes only container IDs and saved rules in the container policy. ZTNET currently refuses to preview or restore this file. Application policy version 1 without container rules and network-only backups still use version 1.
+### Restoring versioned Palladium rules
+
+Use `sudo ztnet restore <file>` in a terminal. The network and trusted settings must already match the backup. ZTNET refuses a combined change before importing any rules. You can still restore a network-only backup independently. Desktop restore, `--yes` and standard input cannot approve versioned rule changes.
+
+1. Review the changes, then type `yes`. Palladium can save immediately on a local console.
+2. If Palladium starts a trial, check connectivity and type `keep` in the same terminal before the displayed deadline. Press Enter to roll back. Ending the process leaves an unconfirmed trial to expire within 60 seconds.
+3. If the reply is lost, ZTNET checks the current saved rules when possible. Check Palladium before trying again. ZTNET never repeats the write automatically.
+
+Linux version 2 files preserve confirmed container rules or version 2 application policy. The current Linux daemon accepts version 1 application policy and **Allow Everything** for live, verified containers. A container name alone cannot identify its current instance. Restore checks the saved ID against live inventory, including for unchanged container rules. Remove an omitted container rule explicitly in Palladium first. Unsupported policies and missing bindings stop the import. The archive never stores live bindings or confirmation credentials.
 
 ## Windows
 
@@ -69,7 +77,7 @@ adb shell "content call --uri content://$pkg.firewall --method restore --arg '<t
 | Check | Covers |
 | --- | --- |
 | `cargo test -p ztnet-device`, `go test ./libtailscale/backup` (in `apps/apk/`) | The shared cases, what is skipped, and on Android a restore that fails halfway |
-| `sudo scripts/test-backup.sh <ztnet-firewalld> [palladium-firewalld]` (CI) | The Linux commands with stand-ins for the optional Palladium service and tailscaled: a round trip after a wipe, refused files, a restore that fails halfway, skipped settings, no key in the file, and the same through the desktop app's connection. The optional daemon also verifies confirmed mixed-policy export over its local socket |
+| `sudo scripts/test-backup.sh <ztnet-firewalld> [palladium-firewalld]` (CI) | The Linux commands with stand-ins for the optional Palladium service and tailscaled: a round trip after a wipe, refused files, a restore that fails halfway, skipped settings, no key in the file, and the same through the desktop app's connection. The actual daemon verifies confirmed mixed-policy export, rollback and same-session confirmation with the host firewall switched off. Live container bindings and changes in authorization use a stand-in |
 | `scripts/test-android-firewall.sh <apk>` (CI, emulator) | A backup restored after the app was uninstalled and installed again, and refused files |
 
-Not covered yet, for the owner on real devices: an exit node on a signed-in phone, and a desktop with its real apps.
+Traffic enforcement, changes to real container workloads and an exit node on a signed-in phone still need testing on real devices.

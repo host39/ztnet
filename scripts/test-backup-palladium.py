@@ -15,6 +15,7 @@ class Handler(socketserver.StreamRequestHandler):
                 permissions = (json.loads(grants.read_text()) if grants.exists()
                                else ["policy.read", "destinations.read", "policy.manage"])
                 result = {"version": 2, "operations": ["capabilities", "export", "validate_replace"],
+                          "policy_versions": [1],
                           "permissions": permissions, "revisions": {"rules_revision": "rules-1"}}
             case "capabilities":
                 self.wfile.write(json.dumps({"ok": False, "error":

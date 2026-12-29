@@ -19,6 +19,8 @@ use crate::control::{MAX_REQUEST, Request, Response};
 use crate::device::FirewallRulesUse;
 use crate::rules::{AppRule, Mode, Rules};
 
+pub mod restore;
+
 const SOCKET: &str = "/run/palladium/firewall.sock";
 const TIMEOUT: Option<Duration> = Some(Duration::from_secs(12));
 
@@ -111,7 +113,38 @@ fn request_at(path: &Path, request: &Request) -> Result<Option<Value>, String> {
     }
 }
 
+pub enum Source {
+    Legacy(Rules),
+    Versioned(Box<Current>),
+}
+
+pub struct Current {
+    capabilities: BackupCapabilities,
+    export: RulesExport,
+    wire: Value,
+}
+
 pub fn backup_rules(usage: FirewallRulesUse) -> Result<Option<FirewallBackup>, String> {
+    let Some(source) = discover()? else {
+        return Ok(None);
+    };
+    let current = match source {
+        Source::Legacy(rules) => return Ok(Some(FirewallBackup::Legacy(rules))),
+        Source::Versioned(current) => current,
+    };
+    if matches!(usage, FirewallRulesUse::Restore) {
+        return Err("Use the Linux terminal to restore versioned Palladium policy.".into());
+    }
+    Ok(Some(if current.export.is_legacy() {
+        FirewallBackup::Legacy(Rules {
+            apps: current.export.policy.apps,
+        })
+    } else {
+        FirewallBackup::Versioned(current.wire)
+    }))
+}
+
+pub fn discover() -> Result<Option<Source>, String> {
     let path = Path::new(SOCKET);
     let inquiry = json!({"op": "capabilities", "version": 2});
     let Some(answer) = send(path, &inquiry)? else {
@@ -127,7 +160,7 @@ pub fn backup_rules(usage: FirewallRulesUse) -> Result<Option<FirewallBackup>, S
             .ok_or_else(|| "Palladium stopped before exporting the firewall rules.".to_string())
             .and_then(|value| {
                 read_firewall_rules(value)
-                    .map(FirewallBackup::Legacy)
+                    .map(Source::Legacy)
                     .map(Some)
                     .map_err(|error| format!("cannot read the current firewall rules: {error}"))
             });
@@ -145,74 +178,23 @@ pub fn backup_rules(usage: FirewallRulesUse) -> Result<Option<FirewallBackup>, S
     {
         return Err("Palladium did not authorize rules export for this session.".into());
     }
+    let (export, wire) = read_export()?;
+    Ok(Some(Source::Versioned(Box::new(Current {
+        capabilities,
+        export,
+        wire,
+    }))))
+}
+
+fn read_export() -> Result<(RulesExport, Value), String> {
+    let path = Path::new(SOCKET);
     let answer = versioned_reply(path, &json!({"op": "export", "version": 2}), "rules export")?;
     let export: RulesExport = decode_reply(&answer, "rules export")?;
     // The typed decoder rejects duplicated and unknown fields. Keep the
     // validated wire document so the archive preserves every explicit field.
     let wire: Value = decode_reply(&answer, "rules export")?;
     export.validate(&wire)?;
-    if !export.is_legacy() {
-        return match usage {
-            FirewallRulesUse::Backup => Ok(Some(FirewallBackup::Versioned(wire))),
-            _ => Err("The current Palladium policy requires a versioned confirmation session to restore.".into()),
-        };
-    }
-    let rules = Rules {
-        apps: export.policy.apps,
-    };
-    match usage {
-        FirewallRulesUse::Backup => (),
-        FirewallRulesUse::Restore => {
-            return Err(
-                "Restoring firewall rules to this Palladium service requires a versioned confirmation session."
-                    .into(),
-            );
-        }
-        FirewallRulesUse::Preview(wanted) => validate_preview(path, &capabilities, &wanted)?,
-    }
-    Ok(Some(FirewallBackup::Legacy(rules)))
-}
-
-fn validate_preview(
-    path: &Path,
-    capabilities: &BackupCapabilities,
-    rules: &Rules,
-) -> Result<(), String> {
-    if !capabilities
-        .operations
-        .iter()
-        .any(|op| op == "validate_replace")
-        || !capabilities
-            .permissions
-            .iter()
-            .any(|grant| grant == "policy.manage")
-    {
-        return Err("Palladium did not authorize restore preview for this session.".into());
-    }
-    let revision = capabilities.revisions["rules_revision"]
-        .as_str()
-        .filter(|revision| !revision.is_empty())
-        .ok_or("Palladium returned no rules revision for restore preview.")?;
-    #[derive(Deserialize)]
-    #[serde(deny_unknown_fields)]
-    struct Validation {
-        can_activate: bool,
-    }
-
-    let validation: Validation = versioned_read(
-        path,
-        &json!({
-            "version": 2,
-            "op": "validate_replace",
-            "expected_revision": revision,
-            "backup": { "version": 1, "rules": rules },
-        }),
-        "restore preview",
-    )?;
-    if !validation.can_activate {
-        return Err("Palladium did not validate the proposed firewall rules.".into());
-    }
-    Ok(())
+    Ok((export, wire))
 }
 
 fn versioned_read<T: serde::de::DeserializeOwned>(
@@ -270,9 +252,17 @@ struct BackupCapabilities {
     permissions: Vec<String>,
     #[serde(default)]
     revisions: Value,
+    #[serde(default)]
+    device: String,
+    #[serde(default)]
+    grant_generation: String,
+    #[serde(default)]
+    policy_versions: Vec<u64>,
+    #[serde(default)]
+    cache: Value,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 pub(crate) struct RulesExport {
     version: u64,
@@ -280,7 +270,7 @@ pub(crate) struct RulesExport {
     containers: Vec<ContainerRule>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct ExportedPolicy {
     #[serde(default = "legacy_policy_version")]
@@ -288,21 +278,19 @@ struct ExportedPolicy {
     apps: Vec<AppRule>,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct ContainerRule {
     id: String,
-    #[serde(rename = "rule")]
-    _rule: ContainerPolicy,
+    rule: ContainerPolicy,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
 struct ContainerPolicy {
-    #[serde(rename = "mode")]
-    _mode: Mode,
-    #[serde(default, rename = "sites")]
-    _sites: Vec<String>,
+    mode: Mode,
+    #[serde(default)]
+    sites: Vec<String>,
 }
 
 fn legacy_policy_version() -> u64 {
