@@ -22,7 +22,7 @@ Environment=TS_AUTH_ONCE=true
 # The image defaults to the legacy iptables tables, which most hosts no longer load; without them
 # the exit forwards nothing.
 Environment=TS_DEBUG_FIREWALL_MODE=nftables
-Environment="TS_EXTRA_ARGS=--reset --login-server=${TS_LOGIN_SERVER}"
+Environment="TS_EXTRA_ARGS=--reset --accept-dns=false --login-server=${TS_LOGIN_SERVER}"
 Environment=TS_HOSTNAME=exit-proton-%i
 Environment=TS_SOCKET=/var/run/tailscale/tailscaled.sock
 Environment=TS_STATE_DIR=/var/lib/tailscale
@@ -30,6 +30,7 @@ Environment=TS_TAILSCALED_EXTRA_ARGS=--no-logs-no-support
 Environment=TS_USERSPACE=false
 Volume=/etc/ztnet-exit/tailscale-auth-key:/run/secrets/tailscale-auth-key:ro
 Volume=/etc/ztnet-exit/exit-node.sh:/exit-node.sh:ro
+Volume=/etc/ztnet-exit/tunnel-resolv.conf:/etc/resolv.conf:ro
 Volume=exit-proton-%i-tailscale:/var/lib/tailscale
 
 [Service]

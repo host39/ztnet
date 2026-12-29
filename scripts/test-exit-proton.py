@@ -5,18 +5,19 @@ Serves the three Proton API calls proton-pack makes, adds the certified key as t
 and answers every other request with the address it came from, over HTTP and over DNS, so the
 test sees which way a request left.
 
-    test-exit-proton.py <address> <wg0 public key>
+    test-exit-proton.py <address> <wg0 public key> <server certificate> <server key>
 """
 
 import base64
 import http.server
 import json
 import socket
+import ssl
 import subprocess
 import sys
 import threading
 
-ADDRESS, PUBLIC_KEY = sys.argv[1:]
+ADDRESS, PUBLIC_KEY, CERTIFICATE, PRIVATE_KEY = sys.argv[1:]
 P = 2**255 - 19
 
 
@@ -55,17 +56,41 @@ class Handler(http.server.BaseHTTPRequestHandler):
         pass
 
 
-def dns():
-    """Answers any question with one A record: the address the question came from."""
-    server = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    server.bind(("9.9.9.9", 53))
-    while True:
-        query, source = server.recvfrom(4096)
-        end = query.index(b"\0", 12) + 5
-        header = query[:2] + b"\x81\x80\0\1\0\1\0\0\0\0"
-        record = b"\xc0\x0c\0\1\0\1\0\0\0\0\0\4" + socket.inet_aton(source[0])
-        server.sendto(header + query[12:end] + record, source)
+def dns(address, control=False):
+    """The control resolver names the fixture; the tunnel resolver echoes the source."""
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as server:
+        server.bind((address, 53))
+        while True:
+            query, source = server.recvfrom(4096)
+            end = query.index(b"\0", 12) + 5
+            question = query[12:end]
+            expected = b"\x06proton\x07fixture\x04test\0\0\x01\0\x01"
+            if control and question.lower() != expected:
+                header = query[:2] + b"\x81\x83\0\1\0\0\0\0\0\0"
+                server.sendto(header + question, source)
+                continue
+            header = query[:2] + b"\x81\x80\0\1\0\1\0\0\0\0"
+            if not control:
+                labels = []
+                index = 0
+                while question[index]:
+                    size = question[index]
+                    labels.append(question[index + 1:index + 1 + size])
+                    index += size + 1
+                name = b".".join(labels).decode("ascii", "replace")
+                print(f"DNS {name} {source[0]}", flush=True)
+            answer = ADDRESS if control else source[0]
+            record = b"\xc0\x0c\0\1\0\1\0\0\0\0\0\4" + socket.inet_aton(answer)
+            server.sendto(header + question + record, source)
 
 
-threading.Thread(target=dns, daemon=True).start()
-http.server.ThreadingHTTPServer(("0.0.0.0", 80), Handler).serve_forever()
+for bind_address, control_dns in ((ADDRESS, True), ("9.9.9.9", False), ("10.2.0.1", False)):
+    threading.Thread(target=dns, args=(bind_address, control_dns), daemon=True).start()
+
+http_server = http.server.ThreadingHTTPServer(("0.0.0.0", 80), Handler)
+threading.Thread(target=http_server.serve_forever, daemon=True).start()
+with http.server.ThreadingHTTPServer((ADDRESS, 443), Handler) as https:
+    tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+    tls.load_cert_chain(CERTIFICATE, PRIVATE_KEY)
+    https.socket = tls.wrap_socket(https.socket, server_side=True)
+    https.serve_forever()

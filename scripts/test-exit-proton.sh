@@ -52,6 +52,16 @@ proton=10.78.0.3
 internet=203.0.113.2
 tunnel=10.2.0.2 # The address proton-pack gives proton0.
 work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+# The broker validates upstream TLS even in the fixture. The test CA is trusted only by the
+# broker under test and exists only for this run.
+openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj '/CN=Proton fixture CA' \
+  -keyout "$work/ca.key" -out "$work/fixture-ca.pem" 2> "$work/tls.log"
+openssl req -new -newkey rsa:2048 -nodes -subj '/CN=proton.fixture.test' \
+  -keyout "$work/server.key" -out "$work/server.csr" 2>> "$work/tls.log"
+printf '%s\n' 'subjectAltName=DNS:proton.fixture.test' 'extendedKeyUsage=serverAuth' > "$work/server.ext"
+openssl x509 -req -in "$work/server.csr" -CA "$work/fixture-ca.pem" -CAkey "$work/ca.key" \
+  -CAcreateserial -days 1 -extfile "$work/server.ext" -out "$work/server.pem" 2>> "$work/tls.log"
 compose() {
   PROTON_COUNTRY=ch TS_LOGIN_SERVER="http://$hub:8080" \
     docker compose -f "$ROOT/apps/exit/compose.yaml" -f "$work/override.yaml" "$@"
@@ -88,7 +98,13 @@ Gateway=10.78.0.1
 IPRange=10.78.0.128/25
 PodmanArgs=--interface-name=zt-lab
 UNIT
-  printf '[Container]\nEnvironment=PROTON_API_URL=http://%s\n' "$proton" >> "$units/exit-proton@.container"
+  cat >> "$units/exit-proton@.container" << UNIT
+[Container]
+Environment=PROTON_API_URL=https://proton.fixture.test
+Environment=PROTONPACK_CONTROL_DNS=$proton
+Environment=SSL_CERT_FILE=/run/fixture-ca.pem
+Volume=$work/fixture-ca.pem:/run/fixture-ca.pem:ro
+UNIT
   systemctl daemon-reload
   systemctl start exit-proton-network.service
   # Podman makes the bridge with the first container, and the lab is needed before.
@@ -99,7 +115,7 @@ UNIT
 podman_start() {
   install -d -m 0700 "$settings"
   install -m 0600 "$work/admin-token" "$work/tailscale-auth-key" "$settings/"
-  install -m 0644 "$ROOT/apps/exit/exit-node.sh" "$settings/"
+  install -m 0644 "$ROOT/apps/exit/exit-node.sh" "$ROOT/apps/exit/tunnel-resolv.conf" "$settings/"
   echo "TS_LOGIN_SERVER=http://$hub:8080" > "$settings/env"
   systemctl start exit-proton@ch.service
 }
@@ -206,7 +222,11 @@ cat > "$work/override.yaml" << YAML
 services:
   protonvpn:
     environment:
-      PROTON_API_URL: http://$proton
+      PROTON_API_URL: https://proton.fixture.test
+      PROTONPACK_CONTROL_DNS: $proton
+      SSL_CERT_FILE: /run/fixture-ca.pem
+    volumes:
+      - $work/fixture-ca.pem:/run/fixture-ca.pem:ro
 networks:
   default:
     name: zt-lab
@@ -246,11 +266,12 @@ run_in proton ip link add wg0 type wireguard
 run_in proton wg set wg0 listen-port 51820 private-key "$work/proton.key"
 run_in proton ip link set wg0 up
 run_in proton ip route add "$tunnel/32" dev wg0
-for address in "$internet" 9.9.9.9; do
+for address in "$internet" 9.9.9.9 10.2.0.1; do
   run_in proton ip addr add "$address/32" dev lo
   ip route add "$address/32" via "$proton" dev zt-lab
 done
-run_in proton python3 "$ROOT/scripts/test-exit-proton.py" "$proton" "$(wg pubkey < "$work/proton.key")" &
+run_in proton python3 "$ROOT/scripts/test-exit-proton.py" "$proton" "$(wg pubkey < "$work/proton.key")" \
+  "$work/server.pem" "$work/server.key" > "$work/proton.log" 2>&1 &
 
 run_in hub "$headscale" serve -c "$work/headscale.yaml" > "$work/headscale.log" 2>&1 &
 up() { hs users list > /dev/null 2>&1; }
@@ -321,15 +342,18 @@ check "internet traffic leaves through Proton"
 # A device using an exit asks that exit's peer API for names.
 peer_api=$(exit_node PeerAPIURL | tr -d "[]'," | cut -d' ' -f1)
 name_source() {
-  run_in member python3 - "$peer_api" << 'PYTHON'
+  run_in member python3 - "$peer_api" "$1" << 'PYTHON'
 import base64, socket, sys, urllib.request
-query = b"\0\0\1\0\0\1\0\0\0\0\0\0\7example\3com\0\0\1\0\1"
+query = b"\0\0\1\0\0\1\0\0\0\0\0\0"
+for label in sys.argv[2].encode().split(b"."):
+    query += bytes([len(label)]) + label
+query += b"\0\0\1\0\1"
 url = sys.argv[1] + "/dns-query?dns=" + base64.urlsafe_b64encode(query).decode().rstrip("=")
 opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
 print(socket.inet_ntoa(opener.open(url, timeout=5).read()[-4:]))
 PYTHON
 }
-seen=$(name_source) || fail "the exit does not answer DNS"
+seen=$(name_source healthy.fixture.test) || fail "the exit does not answer DNS"
 [[ "$seen" == "$tunnel" ]] || fail "DNS through the exit left from $seen"
 check "DNS through the exit leaves through Proton"
 
@@ -341,17 +365,28 @@ until_true 15 tailnet_direct || fail "the member does not reach a lab device dir
 [[ "$(source_at member "$proton")" == 10.78.0.11 ]] || fail "the member's home LAN traffic is not direct"
 check "tailnet and home LAN traffic do not go through Proton"
 
-uplink=$(in_exit curl --noproxy "*" -s -m 3 --interface eth0 "http://$internet/" || true)
+uplink=$(source_at lab "$internet")
 [[ "$uplink" == 10.78.0.* ]] || fail "the test cannot see a leak: the lab uplink does not reach the internet"
 # Without its peer the server ignores the exit, like a server that is gone.
 peer=$(run_in proton wg show wg0 peers)
 run_in proton wg set wg0 peer "$peer" remove
 deadline=$((SECONDS + 300))
+no_dns_uplink() {
+  local probe=$1
+  name_source "$probe.fixture.test" >/dev/null 2>&1 || true
+  if grep -F "$probe.fixture.test " "$work/proton.log" | grep -qv " $tunnel$"; then
+    fail "DNS leaked through the lab uplink: $probe"
+  fi
+}
+probe=0
 until not_offered; do
   no_internet "Proton is down"
+  no_dns_uplink "outage-$probe"
+  probe=$((probe + 1))
   ((SECONDS < deadline)) || fail "the exit is still offered with Proton down"
 done
 no_internet "the exit is gone"
+no_dns_uplink withdrawn
 tailnet_direct || fail "the tailnet stopped working with the exit gone"
 check "with Proton down nothing leaks through the lab uplink and the exit is withdrawn"
 
@@ -361,6 +396,7 @@ check "the exit comes back with Proton"
 
 in_exit ip link del proton0
 for _ in 1 2 3; do no_internet "proton0 is gone"; done
+no_dns_uplink interface-gone
 dropped=$(in_exit iptables-nft -t mangle -L FORWARD -v -x -n | awk '/proton0/ { print $1 }')
 ((dropped > 0)) || fail "the guard rule dropped nothing"
 check "without the tunnel interface the guard drops the traffic"
