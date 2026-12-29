@@ -30,6 +30,16 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
             let command = Command {
                 from_desktop: false,
             };
+            if words[0] == "restore" && words[1..].contains(&"--preview") {
+                return match words.as_slice() {
+                    ["restore", "--preview", source]
+                        if !matches!(*source, "--yes" | "--preview") =>
+                    {
+                        backup::preview(source, &command)
+                    }
+                    _ => Err("Usage: ztnet restore --preview <file|->".into()),
+                };
+            }
             let document = || backup::document(&command);
             backup::run(arguments, document, |text| {
                 let plan = Plan::new(text, &command)?;

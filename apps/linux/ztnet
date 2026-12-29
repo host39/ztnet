@@ -32,6 +32,7 @@ Usage: ztnet setup --auth-key-file <path|-> [--login-server <url>]
                    [--hub <host:port> --enroll-token-file <path|-> [--agent-package <file>]]
        ztnet backup <file|->       Save this device's configuration to a new file
        ztnet restore [--yes] <file|->   Replace the configuration with a saved one
+       ztnet restore --preview <file|-> Show and validate proposed changes
        ztnet up | down             The on/off switch
        ztnet trusted [list | add <name> [--ssid <name> | --any-ssid] [--check <host:port>]
                      | remove <name> | on | off | home <pause|exit> | here | check]
@@ -731,6 +732,7 @@ case "${1-}" in
     ;;
   backup) exec "$DEVICE" "$@" ;;
   restore)
+    if [[ "${2-}" == --preview ]]; then exec "$DEVICE" "$@"; fi
     "$DEVICE" "$@"
     trusted_check
     ;;

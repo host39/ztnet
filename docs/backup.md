@@ -31,12 +31,13 @@ What this network does not have is skipped and named: an exit node that is gone,
 | Command | Does |
 | --- | --- |
 | `sudo ztnet backup <file>` | Saves to a new file that belongs to the person who ran `sudo`; an existing file is never overwritten. `-` prints it |
+| `sudo ztnet restore --preview <file>` | Compares saved settings without applying them. With a versioned Palladium service, checks application rules at the current policy revision |
 | `sudo ztnet restore <file>` | Shows the changes, asks, and restores |
 | `sudo ztnet restore --yes <file>` | Restores without asking; needed without a terminal, and with `-` for standard input |
 
 Back Up and Restore in Settings shows what will change before applying it. Desktop backups and restores include the firewall section only for a member of the Palladium group. [Desktop guide](desktop.md)
 
-With Palladium stopped or absent, the Linux backup omits `firewall` and restore skips that section. A backup without a firewall section leaves Palladium’s settings alone. For a firewall change prepared over SSH, use `sudo palladium-firewalld confirm` within 60 seconds to keep it. The other settings stay.
+With Palladium stopped or absent, the Linux backup omits `firewall` and restore skips that section. A backup without a firewall section leaves Palladium’s settings alone. For a legacy Palladium firewall change prepared over SSH, use `sudo palladium-firewalld confirm` within 60 seconds to keep it. The other settings stay. ZTNET can preview application rules on a versioned Palladium service. Applying them requires a versioned confirmation session, which this restore command does not support.
 
 ## Windows
 
