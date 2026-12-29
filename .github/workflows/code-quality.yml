@@ -309,13 +309,20 @@ jobs:
         timeout-minutes: 25
         run: bash scripts/android-emulator.sh 29
 
+      - name: Build Headscale for the Android enrollment check
+        env:
+          CGO_ENABLED: "0"
+          GOBIN: ${{ runner.temp }}/bin
+        run: go install github.com/juanfont/headscale/cmd/headscale@v0.29.8
+
       - name: Exercise variant upgrades and the shared firewall
         timeout-minutes: 20
         run: |
           outputs="$RUNNER_TEMP/android/android/build/outputs/apk"
-          bash scripts/test-android-variants.sh "$outputs/plain/debug/android-plain-debug.apk" \
-            "$outputs/headquarter/debug/android-headquarter-debug.apk" "$outputs/full/debug/android-full-debug.apk"
           mkdir -p "$RUNNER_TEMP/screens"
+          bash scripts/test-android-variants.sh "$outputs/plain/debug/android-plain-debug.apk" \
+            "$outputs/headquarter/debug/android-headquarter-debug.apk" "$outputs/full/debug/android-full-debug.apk" \
+            "$RUNNER_TEMP/bin/headscale" "$RUNNER_TEMP/screens"
           bash scripts/test-android-firewall.sh "$outputs/full/debug/android-full-debug.apk" "$RUNNER_TEMP/screens"
 
       # Test application APKs from Palladium's Android candidate. The engine is still
