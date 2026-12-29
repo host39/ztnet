@@ -12,6 +12,7 @@ DEVICE=/usr/libexec/ztnet/ztnet-device
 RELEASES=https://github.com/host39/headquarter/releases/download
 AGENT_CONFIG=/etc/headquarter-agent/config.json
 AGENT=/usr/bin/headquarter-agent
+AGENT_LOCK=/run/ztnet-headquarter-setup.lock
 # ZTNET_STATE_DIR is for scripts/test-trusted.sh.
 STATE_DIR=${ZTNET_STATE_DIR:-/var/lib/ztnet}
 TRUSTED_LIST=$STATE_DIR/trusted-networks
@@ -173,7 +174,18 @@ setup() {
   echo "ztnet: joined the network"
   [[ -n "$hub" ]] || return 0
 
-  install_agent "$local_package"
+  setup_agent "$hub" "$token_file" "$local_package"
+}
+
+setup_agent() (
+  local hub=$1 token_file=$2 local_package=$3
+  # Hold the lock through package installation, configuration and enrollment.
+  (umask 077 && : >> "$AGENT_LOCK")
+  chmod 0600 "$AGENT_LOCK"
+  exec 8>> "$AGENT_LOCK"
+  flock 8
+
+  install_agent "$local_package" 8>&-
   if [[ -e "$AGENT_CONFIG" ]]; then
     echo "ztnet: keeping the existing $AGENT_CONFIG"
   else
@@ -181,11 +193,11 @@ setup() {
     install -m 0640 -o root -g headquarter-agent "$work/config.json" "$AGENT_CONFIG"
   fi
   local agent_status
-  agent_status=$(runuser -u headquarter-agent -- "$AGENT" status 2>/dev/null) ||
+  agent_status=$(runuser -u headquarter-agent -- "$AGENT" status 8>&- 2>/dev/null) ||
     fail "cannot read the Headquarter agent enrollment; check the agent config and state"
   case "$agent_status" in
     "Not enrolled")
-      runuser -u headquarter-agent -- "$AGENT" enroll < "$token_file"
+      runuser -u headquarter-agent -- "$AGENT" enroll 8>&- < "$token_file"
       ;;
     "Device "*)
       echo "ztnet: the Headquarter agent is already enrolled; the token was not used"
@@ -195,11 +207,11 @@ setup() {
       ;;
   esac
   if [[ -d /run/systemd/system ]]; then
-    systemctl enable --now headquarter-agent.service
+    systemctl enable --now headquarter-agent.service 8>&-
   else
     echo "ztnet: systemd is not running; start headquarter-agent by other means"
   fi
-}
+)
 
 # The decision, the same as apps/apk/libtailscale/trusted Step (spec/trusted/vectors.json).
 # current is "" without a network, "-" when it is not trusted, or the trusted network's name.

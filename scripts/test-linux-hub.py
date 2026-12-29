@@ -61,6 +61,7 @@ def main():
             with context.wrap_socket(connection, server_side=True) as tls:
                 line, body = read_request(tls)
                 if line.startswith("POST /agent/v1/enroll "):
+                    print("hub: enrollment request", file=sys.stderr, flush=True)
                     with open(output, "wb") as file:
                         file.write(body)
                     status, reply = b"200 OK", answer
