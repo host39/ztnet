@@ -268,6 +268,9 @@ JSON
   adb shell pm clear "$pkg" >/dev/null
   adb shell appops set "$pkg" ACTIVATE_VPN allow
   launch
+  tap "Self-Hosted"
+  locate "Server Address" android.widget.EditText >/dev/null ||
+    fail "Self-Hosted did not show the server address field"
   if [[ -n $screens ]]; then
     mkdir -p "$screens"
     adb exec-out screencap -p > "$screens/headscale-join.png"
