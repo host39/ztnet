@@ -17,7 +17,10 @@ import {
 } from "@app/parts";
 import type { ExitNode, Here } from "@app/state";
 import { hintsHidden, onLinux, onMac, onWindows } from "@app/system";
+import { invoke } from "@tauri-apps/api/core";
 import { useCallback, useEffect, useRef, useState } from "react";
+
+const protonPack = "https://github.com/atb00ker/proton-pack";
 
 const command = onMac
   ? "/Applications/ZTNET.app/Contents/MacOS/ztnet"
@@ -28,7 +31,7 @@ const command = onMac
 type Reach = { milliseconds: number; direct: boolean };
 
 export function ExitNodes() {
-  const { state, ask, go } = useApp();
+  const { state, ask, go, say } = useApp();
   const [filter, setFilter] = useState<"All" | "Online">("All");
   const [reach, setReach] = useState<Record<string, Reach>>({});
   const asked = useRef(false);
@@ -53,6 +56,7 @@ export function ExitNodes() {
   const skipping = wallOf(state).rules.apps.filter((rule) => accessOf(rule).skipExit).length;
   const use = (id: string) => ask({ op: "exit", id });
   const offHere = state.trusted?.exit_only && state.trusted.paused;
+  const showProton = onLinux && !hintsHidden();
   const button = (id: string, online: boolean) =>
     network?.exit === id ? (
       <Pill tone="accent">{id && offHere ? "Off Here" : "In Use"}</Pill>
@@ -98,7 +102,7 @@ export function ExitNodes() {
               <td className="note">None</td>
               <td className="end">{button("", true)}</td>
             </tr>
-            {onLinux && !hintsHidden() && (
+            {showProton && (
               <tr>
                 <td>
                   <strong>Proton</strong>
@@ -106,7 +110,7 @@ export function ExitNodes() {
                 <td>
                   <Pill tone="quiet">Unavailable</Pill>
                 </td>
-                <td className="note">Proton Integration</td>
+                <td />
                 <td />
                 <td className="end">
                   <Button disabled>Use</Button>
@@ -145,6 +149,26 @@ export function ExitNodes() {
               })}
           </tbody>
         </table>
+        {showProton && (
+          <div className="row">
+            <p className="note">
+              Proton selection will need the official Proton VPN CLI or{" "}
+              <a
+                className="link"
+                href={protonPack}
+                onClick={(event) => {
+                  event.preventDefault();
+                  invoke("open_sign_in", { address: protonPack }).catch((error) =>
+                    say(String(error))
+                  );
+                }}
+              >
+                Proton Pack
+              </a>
+              .
+            </p>
+          </div>
+        )}
         {exits.length === 0 && (
           <p className="empty">Your administrator offers this device no exit nodes</p>
         )}
