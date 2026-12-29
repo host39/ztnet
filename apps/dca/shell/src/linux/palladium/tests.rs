@@ -13,22 +13,43 @@ fn run(op: &str, replies: Vec<Value>) -> Result<Value, Value> {
 }
 
 fn exchange(query: Value, replies: Vec<Value>) -> Result<Value, Value> {
-    let mut replies = replies.into_iter();
+    let frames = replies
+        .into_iter()
+        .enumerate()
+        .map(|(index, reply)| {
+            if index == 1 {
+                (query.clone(), reply)
+            } else {
+                discovery(reply)
+            }
+        })
+        .collect();
+    conversation(&Client::default(), query, frames)
+}
+
+fn conversation(
+    client: &Client,
+    query: Value,
+    frames: Vec<(Value, Value)>,
+) -> Result<Value, Value> {
+    frames_on_wire(frames, |connect| client.read(query, connect))
+}
+
+fn frames_on_wire<T>(
+    frames: Vec<(Value, Value)>,
+    run: impl FnOnce(&mut dyn FnMut() -> io::Result<UnixStream>) -> T,
+) -> T {
+    let mut replies = frames.into_iter();
     let mut servers = Vec::new();
-    let result = read(query.clone(), || {
-        let reply = replies.next().expect("unexpected request");
+    let result = run(&mut || {
+        let (expected, reply) = replies.next().expect("unexpected request");
         let (client, mut server) = UnixStream::pair()?;
         writeln!(server, "{reply}")?;
-        servers.push(server);
+        servers.push((expected, server));
         Ok(client)
     });
     assert_eq!(replies.len(), 0);
-    for (index, mut server) in servers.into_iter().enumerate() {
-        let expected = if index == 1 {
-            query.clone()
-        } else {
-            json!({"version": 2, "op": "capabilities"})
-        };
+    for (expected, mut server) in servers {
         let mut request = String::new();
         server.read_to_string(&mut request).unwrap();
         assert!(request.ends_with('\n'));
@@ -120,7 +141,7 @@ fn never_falls_back() {
         run("rules", vec![legacy]).unwrap_err()["code"],
         "invalid_response"
     );
-    let offline = read(json!({"op":"rules","version":2}), || {
+    let offline = Client::default().read(json!({"op":"rules","version":2}), || {
         Err::<UnixStream, _>(io::ErrorKind::ConnectionRefused.into())
     });
     assert_eq!(offline.unwrap_err()["code"], "unavailable");
@@ -137,7 +158,9 @@ fn rejects_other_requests() {
         json!({"version": 2, "op": "status", "session": "local-admin"}),
         json!({"version": 3, "op": "status"}),
     ] {
-        let error = read::<UnixStream>(request, || panic!("unexpected connection")).unwrap_err();
+        let error = Client::default()
+            .read::<UnixStream>(request, || panic!("unexpected connection"))
+            .unwrap_err();
         assert_eq!(error["code"], "invalid_request");
     }
 }
@@ -208,41 +231,169 @@ fn rejects_stale_metadata() {
     assert_eq!(error["code"], "stale_read");
 }
 
+// Wire fixtures from atb00ker/palladium#152, 42e5af846b20.
 fn activity(name: &str) -> (Value, Value) {
     let mut examples: Value = serde_json::from_str(include_str!("activity.json")).unwrap();
     let example = &mut examples[name];
     (example["request"].take(), example["response"].take())
 }
 
+fn public(mut wire: Value) -> Value {
+    wire.as_object_mut().unwrap().remove("session");
+    wire
+}
+
+fn discovery(reply: Value) -> (Value, Value) {
+    (json!({"version":2,"op":"capabilities"}), reply)
+}
+
+fn opening() -> (Value, Value) {
+    (
+        json!({"version":2,"op":"open_session"}),
+        json!({"ok":true,"result":{"session":"traffic-session-1"}}),
+    )
+}
+
+fn closing() -> (Value, Value) {
+    (
+        json!({"version":2,"op":"close_session","session":"traffic-session-1"}),
+        json!({"ok":true,"result":{"closed":true}}),
+    )
+}
+
 fn activity_access() -> Value {
     fixture("check_activity_versions_without_policy_or_status_grants")
 }
 
+fn linux_access() -> Value {
+    let mut access = activity_access();
+    access["result"]["operations"] =
+        json!(["capabilities", "open_session", "close_session", "activity"]);
+    access["result"]["revisions"]
+        .as_object_mut()
+        .unwrap()
+        .remove("activity_sequence");
+    access
+}
+
+fn first(client: &Client, access: &Value, mut wire: (Value, Value)) -> Value {
+    wire.1["result"]["changes_cursor"] = Value::Null;
+    let query = public(wire.0.clone());
+    let expected = wire.1["result"].clone();
+    let result = conversation(
+        client,
+        query,
+        vec![
+            discovery(access.clone()),
+            opening(),
+            wire,
+            discovery(access.clone()),
+        ],
+    )
+    .unwrap();
+    assert_eq!(result, expected);
+    result
+}
+
 #[test]
-fn reads_activity_pages() {
-    for name in [
-        "historical_activity",
-        "older_page",
-        "folded_activity_and_expiry",
-    ] {
-        let (query, reply) = activity(name);
-        let mut current = activity_access();
-        current["result"]["revisions"]["activity_sequence"] = json!("16");
-        let result = exchange(query, vec![activity_access(), reply.clone(), current]).unwrap();
+fn reads_linux_pages() {
+    let client = Client::default();
+    let access = linux_access();
+    let first_page = first(&client, &access, activity("historical_activity"));
+    assert!(first_page["changes_cursor"].is_null());
+    let (wire, mut reply) = activity("older_page");
+    reply["result"]["changes_cursor"] = Value::Null;
+    let query = public(wire.clone());
+    let result = conversation(
+        &client,
+        query.clone(),
+        vec![
+            discovery(access.clone()),
+            (wire, reply.clone()),
+            discovery(access.clone()),
+            closing(),
+        ],
+    )
+    .unwrap();
+    assert_eq!(result, reply["result"]);
+    let error = conversation(&client, query, vec![discovery(access)]).unwrap_err();
+    assert_eq!(error["code"], "cursor_reset");
+}
+
+#[test]
+fn reads_linux_events() {
+    for authorized in [true, false] {
+        let mut access = linux_access();
+        if !authorized {
+            access["result"]["permissions"] = json!(["activity.read"]);
+        }
+        let wire = json!({"version":2,"op":"activity","session":"traffic-session-1","filter":{"search":"test"}});
+        let mut reply = json!({"ok":true,"result":{
+            "generation":"activity-1","changes_cursor":null,"older_cursor":null,
+            "entries":[
+                {"id":"1","kind":"allowed","target":{"kind":"application","id":"test.browser"},"domain":"example.test","destination":"192.0.2.1","first":1,"last":2,"count":2},
+                {"id":"2","kind":"change","change":"firewall_on","first":1,"last":1,"count":1}
+            ]
+        }});
+        let result = conversation(
+            &Client::default(),
+            public(wire.clone()),
+            vec![
+                discovery(access.clone()),
+                opening(),
+                (wire, reply.clone()),
+                discovery(access),
+                closing(),
+            ],
+        )
+        .unwrap();
+        if !authorized {
+            for field in ["domain", "destination"] {
+                reply["result"]["entries"][0]
+                    .as_object_mut()
+                    .unwrap()
+                    .remove(field);
+            }
+        }
         assert_eq!(result, reply["result"]);
     }
 }
 
 #[test]
-fn redacts_activity() {
+fn reads_activity_changes() {
+    let client = Client::default();
     let mut access = activity_access();
     access["result"]["permissions"] = json!(["activity.read"]);
-    for (name, field) in [
-        ("historical_activity", "entries"),
-        ("folded_activity_and_expiry", "upserts"),
+    for name in [
+        "historical_activity",
+        "older_page",
+        "folded_activity_and_expiry",
+        "reset_after_clear",
     ] {
-        let (query, mut reply) = activity(name);
-        let result = exchange(query, vec![access.clone(), reply.clone(), access.clone()]).unwrap();
+        let (wire, mut reply) = activity(name);
+        let mut frames = vec![discovery(access.clone())];
+        if name == "historical_activity" {
+            frames.push(opening());
+        }
+        frames.push((wire.clone(), reply.clone()));
+        if name == "reset_after_clear" {
+            frames.push(discovery(access.clone()));
+            frames.push(closing());
+            assert_eq!(
+                conversation(&client, public(wire), frames).unwrap_err(),
+                reply["error"]
+            );
+            break;
+        }
+        let mut current = access.clone();
+        current["result"]["revisions"]["activity_sequence"] = json!("16");
+        frames.push(discovery(current));
+        let result = conversation(&client, public(wire), frames).unwrap();
+        let field = if name == "folded_activity_and_expiry" {
+            "upserts"
+        } else {
+            "entries"
+        };
         reply["result"][field][0]
             .as_object_mut()
             .unwrap()
@@ -252,8 +403,98 @@ fn redacts_activity() {
 }
 
 #[test]
+fn rejects_excess_upserts() {
+    let client = Client::default();
+    let access = activity_access();
+    let (wire, mut reply) = activity("historical_activity");
+    reply["result"]["older_cursor"] = Value::Null;
+    conversation(
+        &client,
+        public(wire.clone()),
+        vec![
+            discovery(access.clone()),
+            opening(),
+            (wire, reply),
+            discovery(access.clone()),
+        ],
+    )
+    .unwrap();
+    let (mut wire, mut reply) = activity("folded_activity_and_expiry");
+    wire["limit"] = json!(1);
+    let records = reply["result"]["upserts"].as_array_mut().unwrap();
+    let mut additional = records[0].clone();
+    additional["id"] = json!("event-over-limit");
+    records.push(additional);
+    let frames = vec![
+        discovery(access.clone()),
+        (wire.clone(), reply),
+        discovery(access),
+        closing(),
+    ];
+    let error = conversation(&client, public(wire), frames).unwrap_err();
+    assert_eq!(error["code"], "invalid_response");
+}
+
+#[test]
+fn replaces_expired_pages() {
+    let client = Client::default();
+    let access = linux_access();
+    first(&client, &access, activity("historical_activity"));
+    let (mut wire, mut reply) = activity("historical_activity");
+    wire["limit"] = json!(256);
+    reply["result"]["changes_cursor"] = Value::Null;
+    let frames = vec![
+        discovery(access.clone()),
+        closing(),
+        opening(),
+        (wire.clone(), reply),
+        discovery(access.clone()),
+    ];
+    conversation(&client, public(wire), frames).unwrap();
+
+    let wire = activity("older_page").0;
+    let reset = activity("reset_after_clear").1;
+    let mut denied = closing();
+    denied.1 = fixture("deny_viewer_activity");
+    let frames = vec![
+        discovery(access.clone()),
+        (wire.clone(), reset.clone()),
+        discovery(access.clone()),
+        denied,
+    ];
+    let error = conversation(&client, public(wire.clone()), frames).unwrap_err();
+    assert_eq!(error, reset["error"]);
+    let error = conversation(&client, public(wire), vec![discovery(access)]).unwrap_err();
+    assert_eq!(error["code"], "cursor_reset");
+}
+
+#[test]
+fn requires_session_support() {
+    let query = public(activity("historical_activity").0);
+    for missing in ["open_session", "close_session"] {
+        let mut access = linux_access();
+        access["result"]["operations"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|entry| entry != missing);
+        let error = exchange(query.clone(), vec![access]).unwrap_err();
+        assert_eq!(error["code"], "unsupported");
+    }
+    let mut empty = opening();
+    empty.1["result"]["session"] = json!("");
+    let error = conversation(
+        &Client::default(),
+        query,
+        vec![discovery(linux_access()), empty],
+    )
+    .unwrap_err();
+    assert_eq!(error["code"], "invalid_response");
+}
+
+#[test]
 fn checks_activity_grants() {
-    let (query, reply) = activity("older_page");
+    let (wire, reply) = activity("historical_activity");
+    let query = public(wire.clone());
     let mut viewer = fixture("capabilities");
     viewer["result"]["permissions"] = json!(["status.read", "policy.read", "destinations.read"]);
     assert_eq!(
@@ -265,49 +506,167 @@ fn checks_activity_grants() {
         "/permissions/1",
         "/grant_generation",
         "/device",
+        "/revisions/activity_generation",
     ] {
         let mut changed = activity_access();
         *changed["result"].pointer_mut(pointer).unwrap() = json!("changed");
-        let error = exchange(
-            query.clone(),
-            vec![activity_access(), reply.clone(), changed],
-        )
-        .unwrap_err();
-        assert_eq!(error["code"], "stale_read");
+        let mut frames = vec![
+            discovery(activity_access()),
+            opening(),
+            (wire.clone(), reply.clone()),
+            discovery(changed),
+        ];
+        if pointer.starts_with("/revisions") {
+            frames.push(closing());
+        }
+        let error = conversation(&Client::default(), query.clone(), frames).unwrap_err();
+        assert_eq!(
+            error["code"],
+            if pointer.starts_with("/revisions") {
+                "cursor_reset"
+            } else {
+                "stale_read"
+            }
+        );
     }
 }
 
 #[test]
-fn stops_on_cursor_reset() {
-    let (query, reset) = activity("reset_after_clear");
-    let error = exchange(query, vec![activity_access(), reset.clone()]).unwrap_err();
-    assert_eq!(error, reset["error"]);
+fn stops_stale_pages() {
+    for field in [
+        "before",
+        "filter",
+        "permissions",
+        "device",
+        "grant_generation",
+    ] {
+        let client = Client::default();
+        let mut access = linux_access();
+        first(&client, &access, activity("historical_activity"));
+        let mut query = public(activity("older_page").0);
+        match field {
+            "before" => query["before"] = json!("unrecognized"),
+            "filter" => query["filter"]["kind"] = json!("allowed"),
+            "permissions" => access["result"]["permissions"] = json!([]),
+            _ => access["result"][field] = json!("changed"),
+        }
+        let mut frames = vec![discovery(access)];
+        if matches!(field, "before" | "filter") {
+            frames.push(closing());
+        }
+        let error = conversation(&client, query, frames).unwrap_err();
+        assert_eq!(
+            error["code"],
+            match field {
+                "before" | "filter" => "cursor_reset",
+                "permissions" => "permission_denied",
+                _ => "stale_read",
+            }
+        );
+    }
+}
 
-    let (query, mut reply) = activity("folded_activity_and_expiry");
-    let mut cleared = activity_access();
-    cleared["result"]["revisions"]["activity_generation"] = json!("activity-2");
-    let error = exchange(
-        query.clone(),
-        vec![activity_access(), reply.clone(), cleared],
-    )
+#[test]
+fn closes_abandoned_pages() {
+    let client = Client::default();
+    let access = linux_access();
+    first(&client, &access, activity("historical_activity"));
+    client
+        .history
+        .release::<UnixStream>(false, || panic!("premature close"));
+    frames_on_wire(vec![discovery(access), closing()], |connect| {
+        client.history.release(true, connect)
+    });
+    client
+        .history
+        .release::<UnixStream>(true, || panic!("duplicate close"));
+}
+
+#[test]
+fn reloads_after_restart() {
+    for pointer in ["/cache/generation", "/grant_generation", "/device"] {
+        let client = Client::default();
+        let mut access = linux_access();
+        first(&client, &access, activity("historical_activity"));
+        *access["result"].pointer_mut(pointer).unwrap() = json!("next-epoch");
+        let (mut wire, mut reply) = activity("historical_activity");
+        let mut new_session = opening();
+        new_session.1["result"]["session"] = json!("new-session");
+        wire["session"] = json!("new-session");
+        reply["result"]["changes_cursor"] = Value::Null;
+        let frames = vec![
+            discovery(access.clone()),
+            new_session,
+            (wire.clone(), reply.clone()),
+            discovery(access),
+        ];
+        assert_eq!(
+            conversation(&client, public(wire), frames).unwrap(),
+            reply["result"]
+        );
+    }
+}
+
+#[test]
+fn forgets_changed_device() {
+    let client = Client::default();
+    let access = linux_access();
+    first(&client, &access, activity("historical_activity"));
+    let mut changed = access.clone();
+    changed["result"]["device"] = json!("another-device");
+    let query = public(activity("older_page").0);
+    let error = conversation(&client, query.clone(), vec![discovery(changed.clone())]).unwrap_err();
+    assert_eq!(error["code"], "stale_read");
+    let error = conversation(&client, query, vec![discovery(access.clone())]).unwrap_err();
+    assert_eq!(error["code"], "cursor_reset");
+    first(&client, &access, activity("historical_activity"));
+    frames_on_wire(vec![discovery(changed)], |connect| {
+        client.history.release(true, connect)
+    });
+}
+
+#[test]
+fn cancels_inflight_page() {
+    let client = Client::default();
+    let access = linux_access();
+    let wire = activity("historical_activity");
+    let query = public(wire.0.clone());
+    let frames = vec![
+        discovery(access.clone()),
+        opening(),
+        wire,
+        discovery(access),
+        closing(),
+    ];
+    let error = frames_on_wire(frames, |connect| {
+        client.read(query.clone(), || {
+            client
+                .history
+                .release::<UnixStream>(true, || panic!("read still in progress"));
+            connect()
+        })
+    })
     .unwrap_err();
-    assert_eq!(error["code"], "cursor_reset");
-    reply["result"]["generation"] = json!("stale");
-    let error = exchange(query, vec![activity_access(), reply, activity_access()]).unwrap_err();
-    assert_eq!(error["code"], "cursor_reset");
+    assert_eq!(error["code"], "stale_read");
+    assert_eq!(
+        conversation(&client, query, vec![]).unwrap_err()["code"],
+        "stale_read"
+    );
 }
 
 #[test]
 fn rejects_bad_queries() {
     for request in [
         json!({"version": 2, "op": "activity", "limit": 0}),
-        json!({"version": 2, "op": "activity", "limit": 65536}),
+        json!({"version": 2, "op": "activity", "limit": 257}),
         json!({"version": 2, "op": "activity_changes", "limit": 65536, "cursor":"cursor"}),
         json!({"version": 2, "op": "activity", "limit": 1, "before": ""}),
         json!({"version": 2, "op": "activity", "limit": 1, "actor": "admin"}),
         json!({"version": 2, "op": "activity", "limit": 1, "filter": {"kind":"blocked","caller":"root"}}),
         json!({"version": 2, "op": "activity_changes", "limit": 1}),
         json!({"version": 2, "op": "activity_changes", "limit": 1, "cursor":""}),
+        activity("historical_activity").0,
+        activity("folded_activity_and_expiry").0,
     ] {
         let error = exchange(request, vec![]).unwrap_err();
         assert_eq!(error["code"], "invalid_request");
@@ -315,48 +674,39 @@ fn rejects_bad_queries() {
 }
 
 #[test]
-fn accepts_activity_limit_boundary() {
-    for request in [
-        json!({"version": 2, "op": "activity", "limit": u16::MAX}),
-        json!({"version": 2, "op": "activity_changes", "limit": u16::MAX, "cursor":"cursor"}),
-    ] {
-        let parsed: Request<Operation> = serde_json::from_value(request.clone()).unwrap();
-        assert_eq!(serde_json::to_value(parsed).unwrap(), request);
-    }
-}
-
-#[test]
-fn refuses_too_many_activity_upserts() {
-    let (mut query, mut changes) = activity("folded_activity_and_expiry");
-    query["limit"] = json!(1);
-    let records = changes["result"]["upserts"].as_array_mut().unwrap();
-    let mut additional = records[0].clone();
-    additional["id"] = json!("event-over-limit");
-    records.push(additional);
-    let error = exchange(query, vec![activity_access(), changes, activity_access()]).unwrap_err();
-    assert_eq!(error["code"], "invalid_response");
-}
-
-#[test]
 fn rejects_mixed_pages() {
-    let (page, mut history) = activity("historical_activity");
-    let (updates, changes) = activity("folded_activity_and_expiry");
-    let mut unfiltered = history.clone();
-    unfiltered["result"]["entries"][0]["kind"] = json!("allowed");
-    history["result"]
-        .as_object_mut()
-        .unwrap()
-        .remove("older_cursor");
-    for (query, reply) in [
-        (page.clone(), changes),
-        (updates, activity("older_page").1),
-        (page.clone(), unfiltered),
+    let (wire, reply) = activity("historical_activity");
+    for field in [
+        "older_cursor",
+        "changes_cursor",
+        "kind",
+        "reason",
+        "count",
+        "changes",
     ] {
-        let error = exchange(query, vec![activity_access(), reply, activity_access()]).unwrap_err();
+        let mut invalid = reply.clone();
+        let entry = &mut invalid["result"]["entries"][0];
+        match field {
+            "kind" => entry["kind"] = json!("allowed"),
+            "reason" => {
+                entry.as_object_mut().unwrap().remove("reason");
+            }
+            "count" => entry["count"] = json!(0),
+            "changes" => invalid = activity("folded_activity_and_expiry").1,
+            _ => {
+                invalid["result"].as_object_mut().unwrap().remove(field);
+            }
+        }
+        let mut frames = vec![
+            discovery(activity_access()),
+            opening(),
+            (wire.clone(), invalid),
+        ];
+        frames.push(discovery(activity_access()));
+        frames.push(closing());
+        let error = conversation(&Client::default(), public(wire.clone()), frames).unwrap_err();
         assert_eq!(error["code"], "invalid_response");
     }
-    let error = exchange(page, vec![activity_access(), history]).unwrap_err();
-    assert_eq!(error["code"], "invalid_response");
 }
 
 // Palladium #152 (46bc135139ea) projects capabilities to the authenticated caller.
@@ -387,8 +737,8 @@ fn respects_operations() {
     );
     for query in [
         json!({"version":2, "op":"workloads"}),
-        activity("historical_activity").0,
-        activity("folded_activity_and_expiry").0,
+        public(activity("historical_activity").0),
+        public(activity("folded_activity_and_expiry").0),
     ] {
         let error = exchange(query, vec![access.clone()]).unwrap_err();
         assert_eq!(error["code"], "unsupported");

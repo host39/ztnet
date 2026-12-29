@@ -1,6 +1,7 @@
 {
   "historical_activity": {
     "request": {
+      "session": "traffic-session-1",
       "version": 2,
       "op": "activity",
       "filter": {
@@ -35,6 +36,7 @@
   },
   "folded_activity_and_expiry": {
     "request": {
+      "session": "traffic-session-1",
       "version": 2,
       "op": "activity_changes",
       "cursor": "changes-14",
@@ -60,7 +62,9 @@
             "count": 3
           }
         ],
-        "deleted": ["event-1"],
+        "deleted": [
+          "event-1"
+        ],
         "changes_cursor": "changes-16",
         "has_more": false
       }
@@ -68,6 +72,7 @@
   },
   "reset_after_clear": {
     "request": {
+      "session": "traffic-session-1",
       "version": 2,
       "op": "activity_changes",
       "cursor": "changes-16",
@@ -83,6 +88,7 @@
   },
   "older_page": {
     "request": {
+      "session": "traffic-session-1",
       "version": 2,
       "op": "activity",
       "filter": {
