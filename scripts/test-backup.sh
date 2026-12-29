@@ -153,8 +153,8 @@ wipe
 "$helper" restore --yes "$work/written" > /dev/null
 head -c 400 "$work/backup" > "$work/damaged"
 holds "a damaged file is refused" "$(refused --yes "$work/damaged")" "cannot be restored"
-jq '.version = 2' "$work/backup" > "$work/newer"
-holds "an unknown version is refused" "$(refused --yes "$work/newer")" "unknown format version 2"
+jq '.version = 3' "$work/backup" > "$work/newer"
+holds "an unknown version is refused" "$(refused --yes "$work/newer")" "unknown format version 3"
 jq '.platform = "android"' "$work/backup" > "$work/android"
 holds "another platform's file is refused" "$(refused --yes "$work/android")" "made on"
 jq '.firewall.apps[0].sites = ["not a site"]' "$work/backup" > "$work/bad-rule"
@@ -181,6 +181,7 @@ mv "$work/saved-firewall.json" "$work/firewall.json"
 before_rules=$(rules)
 jq '{version: 2, policy: ., containers: []}' "$work/firewall.json" > "$work/export.json"
 "$helper" backup "$work/legacy-projection" > /dev/null
+same "legacy policy still uses archive version 1" "$(jq -r '.version' "$work/legacy-projection")" 1
 same "the rules export preserves a legacy policy" "$(jq -cS '.firewall' "$work/legacy-projection")" \
   "$before_rules"
 holds "versioned restore waits for session-bound validation and confirmation" \
@@ -226,14 +227,64 @@ jq '.firewall' "$work/preview-with-rule" > "$work/preview-expected.json"
 holds "versioned preview validates the exact proposed application rule" \
   "$("$helper" restore --preview "$work/preview-with-rule")" "org.example.New: no rule ->"
 same "preview with an added rule changes nothing" "$(everything)" "$before"
-for policy in '.policy.version = 2' '.containers = [{"id":"container:example","rule":{"mode":"block"}}]'; do
-  jq "{version: 2, policy: ., containers: []} | $policy" "$work/firewall.json" > "$work/export.json"
-  if out=$("$helper" backup "$work/lossy-export" 2>&1); then die "a lossy backup was accepted"; fi
-  holds "the newer policy cannot become a legacy backup" "$out" "cannot preserve the current Palladium policy"
-  [[ ! -e "$work/lossy-export" ]] || die "the incomplete backup was written"
+container_id=$(printf '%064d' 1)
+for shape in mixed policy-v2 container-sites; do
+  jq --arg id "$container_id" --arg shape "$shape" '
+    {version: 2, policy: ., containers: []} |
+    if $shape == "policy-v2" then
+      .policy.version = 2
+    elif $shape == "container-sites" then
+      .policy.version = 1 |
+      .containers = [{id: "opaque-example", rule: {mode: "except", sites: ["public.example", "fd00::/8"]}}]
+    else
+      .containers = [{id: $id, rule: {mode: "allow", sites: []}}]
+    end' "$work/firewall.json" > "$work/export.json"
+  archive="$work/$shape-backup"
+  "$helper" backup "$archive" > /dev/null
+  same "$shape policy uses archive version 2" "$(jq -r '.version' "$archive")" 2
+  same "$shape archive preserves the exact Palladium policy" \
+    "$(jq -cS '.firewall' "$archive")" "$(jq -cS . "$work/export.json")"
+  for mode in --yes --preview; do
+    holds "valid $shape archive is explicitly refused by restore $mode" \
+      "$(refused "$mode" "$archive")" "restoring it requires a versioned confirmation session"
+  done
   holds "the newer live policy cannot be replaced from a legacy backup" \
-    "$(refused --yes "$work/backup")" "cannot preserve the current Palladium policy"
+    "$(refused --yes "$work/backup")" "requires a versioned confirmation session"
 done
+same "desktop backup uses the same versioned archive as the Linux command" \
+  "$(desktop backup | jq -r . | jq -cS 'del(.created)')" \
+  "$(jq -cS 'del(.created)' "$work/container-sites-backup")"
+jq 'del(.firewall.policy.apps)' "$work/mixed-backup" > "$work/malformed-versioned"
+holds "damaged version 2 archive is distinguished from a valid blocked restore" \
+  "$(refused --yes "$work/malformed-versioned")" "missing field \`apps\`"
+jq '.version = 1' "$work/mixed-backup" > "$work/malformed-versioned"
+holds "renumbering a mixed archive cannot turn it into a legacy policy" \
+  "$(refused --yes "$work/malformed-versioned")" "no list of firewall rules"
+
+for invalid in '.activity = []' '.policy.apps[0].networks.runtime = "podman"' \
+  '.containers[0].incarnation = "transient"' '.containers[0].rule.token = "secret"' \
+  '.containers += .containers' '.containers[0].rule.mode = "unknown"' \
+  '.containers[0].rule = ["allow", []]' \
+  '.containers[0].id = ""' '.policy.version = 3'; do
+  jq ".firewall | $invalid" "$work/mixed-backup" > "$work/export.json"
+  if out=$("$helper" backup "$work/bad-versioned-export" 2>&1); then
+    die "malformed export accepted: $invalid"
+  fi
+  [[ ! -e "$work/bad-versioned-export" ]] || die "the malformed policy left a backup file"
+  echo "ok: refused malformed or unsupported versioned export ($invalid)"
+done
+# The service reply fits its frame limit, but pretty-printing the complete
+# archive would exceed what restore can read.
+jq -c '.firewall | .containers = [
+  range(7000) | {id: (("0" * 64 + tostring)[-64:]), rule: {mode: "allow", sites: []}}
+]' "$work/mixed-backup" > "$work/export.json"
+if out=$("$helper" backup "$work/oversized-versioned-backup" 2>&1); then
+  die "an oversized versioned archive was written"
+fi
+holds "an oversized versioned archive reports the archive limit" "$out" "exceeds the 1 MiB archive size limit"
+[[ ! -e "$work/oversized-versioned-backup" ]] || die "the oversized archive left a backup file"
+
+jq '.firewall' "$work/mixed-backup" > "$work/export.json"
 jq '.network.accept_dns = true' "$work/without-firewall" > "$work/restore-network"
 "$helper" restore --yes "$work/restore-network" > /dev/null
 same "the newer policy does not stop a network-only restore" "$(jq -r '.prefs.CorpDNS' "$work/tailscaled.json")" true
@@ -309,21 +360,23 @@ if [[ -n $daemon ]]; then
   jq '.firewall | .apps |= map(del(.networks, .skip_exit)) |
     .apps[0].sites += ["10.0.0.0/8", "fd00::/8"]' "$work/backup" > "$work/live-rules.json"
   jq '{on: false, rules: .}' "$work/live-rules.json" > "$work/palladium-state/rules.json"
-  unshare --net "$daemon" daemon --socket "$firewall" --state "$work/palladium-state" \
-    --rules "$work/palladium-state/rules.json" --grants "$work/palladium-grants.json" \
-    > "$work/palladium.log" 2>&1 &
-  daemon_pid=$!
-  pids+=("$daemon_pid")
-  for _ in $(seq 100); do
-    if [[ -S $firewall ]] &&
-      PALLADIUM_FIREWALL_SOCKET="$firewall" "$daemon" status >/dev/null 2>&1; then
-      break
-    fi
-    kill -0 "$daemon_pid" 2>/dev/null || die "the live Palladium daemon stopped"
-    sleep 0.1
-  done
-  PALLADIUM_FIREWALL_SOCKET="$firewall" "$daemon" status >/dev/null 2>&1 ||
+  start_live_palladium() {
+    unshare --net "$daemon" daemon --socket "$firewall" --state "$work/palladium-state" \
+      --rules "$work/palladium-state/rules.json" --grants "$work/palladium-grants.json" \
+      > "$work/palladium.log" 2>&1 &
+    daemon_pid=$!
+    pids+=("$daemon_pid")
+    for _ in $(seq 100); do
+      if [[ -S $firewall ]] &&
+        PALLADIUM_FIREWALL_SOCKET="$firewall" "$daemon" status >/dev/null 2>&1; then
+        return
+      fi
+      kill -0 "$daemon_pid" 2>/dev/null || die "the live Palladium daemon stopped"
+      sleep 0.1
+    done
     die "the live Palladium daemon did not become ready"
+  }
+  start_live_palladium
   "$helper" backup "$work/live-backup" > /dev/null
   same "live daemon export preserves the saved rules without its web server" \
     "$(jq -cS '.firewall' "$work/live-backup")" "$(jq -cS . "$work/live-rules.json")"
@@ -345,6 +398,26 @@ if [[ -n $daemon ]]; then
   same "network-only restore changes local DNS" "$(jq -r '.prefs.CorpDNS' "$work/tailscaled.json")" false
   same "network-only restore leaves the live daemon policy alone" \
     "$("$helper" backup - | jq -cS '.firewall')" "$(jq -cS . "$work/live-rules.json")"
+  # Seed confirmed policy on disk. No inventory watcher or binding is needed for export.
+  kill "$daemon_pid"
+  wait "$daemon_pid" || true
+  unset 'pids[-1]'
+  rm -f "$firewall"
+  jq --arg id "$container_id" '.containers = {($id): {mode: "allow", sites: []}}' \
+    "$work/palladium-state/rules.json" > "$work/live-container-rules.json"
+  mv "$work/live-container-rules.json" "$work/palladium-state/rules.json"
+  start_live_palladium
+  "$helper" backup "$work/live-mixed-backup" > /dev/null
+  same "live daemon with saved container and app rules uses archive version 2" \
+    "$(jq -r '.version' "$work/live-mixed-backup")" 2
+  expected=$(jq -cS '{version: 2, policy: .rules, containers: (.containers | to_entries |
+    map({id: .key, rule: .value}))}' "$work/palladium-state/rules.json")
+  same "live daemon backup preserves the complete confirmed mixed policy" \
+    "$(jq -cS .firewall "$work/live-mixed-backup")" "$expected"
+  holds "a live mixed archive requires versioned restore" \
+    "$(refused --yes "$work/live-mixed-backup")" "restoring it requires a versioned confirmation session"
+  same "refusing a live mixed archive leaves the daemon policy alone" \
+    "$("$helper" backup - | jq -cS .firewall)" "$expected"
 fi
 
 echo "all passed"

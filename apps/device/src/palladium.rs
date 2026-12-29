@@ -1,5 +1,6 @@
 //! Connection to the optional Palladium service on Linux. The socket enforces its own group.
 
+use std::collections::HashSet;
 use std::ffi::CString;
 use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
@@ -13,9 +14,10 @@ use nix::unistd::{Group, Uid, User, getgrouplist};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
+use crate::backup::{FirewallBackup, read_firewall_rules};
 use crate::control::{MAX_REQUEST, Request, Response};
 use crate::device::FirewallRulesUse;
-use crate::rules::{AppRule, Rules};
+use crate::rules::{AppRule, Mode, Rules};
 
 const SOCKET: &str = "/run/palladium/firewall.sock";
 const TIMEOUT: Option<Duration> = Some(Duration::from_secs(12));
@@ -109,21 +111,26 @@ fn request_at(path: &Path, request: &Request) -> Result<Option<Value>, String> {
     }
 }
 
-pub fn backup_rules(usage: FirewallRulesUse) -> Result<Option<Value>, String> {
+pub fn backup_rules(usage: FirewallRulesUse) -> Result<Option<FirewallBackup>, String> {
     let path = Path::new(SOCKET);
     let inquiry = json!({"op": "capabilities", "version": 2});
     let Some(answer) = send(path, &inquiry)? else {
         return Ok(None);
     };
-    let reply: BackupReply = serde_json::from_slice(&answer)
+    let reply: BackupReply<BackupCapabilities> = serde_json::from_slice(&answer)
         .map_err(|_| "Palladium returned an invalid capabilities reply.")?;
     if let (false, None, Some(BackupError::Legacy(message))) =
         (&reply.ok, &reply.result, &reply.error)
         && message.starts_with("unreadable request: unknown variant `capabilities`, expected ")
     {
         return request_at(path, &Request::Rules)?
-            .map(Some)
-            .ok_or_else(|| "Palladium stopped before exporting the firewall rules.".into());
+            .ok_or_else(|| "Palladium stopped before exporting the firewall rules.".to_string())
+            .and_then(|value| {
+                read_firewall_rules(value)
+                    .map(FirewallBackup::Legacy)
+                    .map(Some)
+                    .map_err(|error| format!("cannot read the current firewall rules: {error}"))
+            });
     }
 
     let capabilities: BackupCapabilities = reply.read("capabilities")?;
@@ -138,9 +145,21 @@ pub fn backup_rules(usage: FirewallRulesUse) -> Result<Option<Value>, String> {
     {
         return Err("Palladium did not authorize rules export for this session.".into());
     }
-    let export: RulesExport =
-        versioned_read(path, &json!({"op": "export", "version": 2}), "rules export")?;
-    let rules = export.into_legacy_rules()?;
+    let answer = versioned_reply(path, &json!({"op": "export", "version": 2}), "rules export")?;
+    let export: RulesExport = decode_reply(&answer, "rules export")?;
+    // The typed decoder rejects duplicated and unknown fields. Keep the
+    // validated wire document so the archive preserves every explicit field.
+    let wire: Value = decode_reply(&answer, "rules export")?;
+    export.validate(&wire)?;
+    if !export.is_legacy() {
+        return match usage {
+            FirewallRulesUse::Backup => Ok(Some(FirewallBackup::Versioned(wire))),
+            _ => Err("The current Palladium policy requires a versioned confirmation session to restore.".into()),
+        };
+    }
+    let rules = Rules {
+        apps: export.policy.apps,
+    };
     match usage {
         FirewallRulesUse::Backup => (),
         FirewallRulesUse::Restore => {
@@ -151,9 +170,7 @@ pub fn backup_rules(usage: FirewallRulesUse) -> Result<Option<Value>, String> {
         }
         FirewallRulesUse::Preview(wanted) => validate_preview(path, &capabilities, &wanted)?,
     }
-    serde_json::to_value(rules)
-        .map(Some)
-        .map_err(|error| error.to_string())
+    Ok(Some(FirewallBackup::Legacy(rules)))
 }
 
 fn validate_preview(
@@ -203,18 +220,27 @@ fn versioned_read<T: serde::de::DeserializeOwned>(
     request: &Value,
     operation: &str,
 ) -> Result<T, String> {
-    let answer = send(path, request)?
-        .ok_or_else(|| format!("Palladium stopped before completing {operation}."))?;
-    let reply: BackupReply = serde_json::from_slice(&answer)
-        .map_err(|_| format!("Palladium returned an invalid {operation} reply."))?;
+    decode_reply(&versioned_reply(path, request, operation)?, operation)
+}
+
+fn versioned_reply(path: &Path, request: &Value, operation: &str) -> Result<Vec<u8>, String> {
+    send(path, request)?.ok_or_else(|| format!("Palladium stopped before completing {operation}."))
+}
+
+fn decode_reply<T: serde::de::DeserializeOwned>(
+    answer: &[u8],
+    operation: &str,
+) -> Result<T, String> {
+    let reply: BackupReply<T> = serde_json::from_slice(answer)
+        .map_err(|_| format!("Palladium returned invalid {operation} data."))?;
     reply.read(operation)
 }
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct BackupReply {
+struct BackupReply<T> {
     ok: bool,
-    result: Option<Value>,
+    result: Option<T>,
     error: Option<BackupError>,
 }
 
@@ -225,11 +251,10 @@ enum BackupError {
     Versioned { code: String, message: String },
 }
 
-impl BackupReply {
-    fn read<T: serde::de::DeserializeOwned>(self, operation: &str) -> Result<T, String> {
+impl<T> BackupReply<T> {
+    fn read(self, operation: &str) -> Result<T, String> {
         match (self.ok, self.result, self.error) {
-            (true, Some(result), None) => serde_json::from_value(result)
-                .map_err(|_| format!("Palladium returned invalid {operation} data.")),
+            (true, Some(result), None) => Ok(result),
             (false, None, Some(BackupError::Versioned { code, message })) => {
                 Err(format!("Palladium refused {operation} ({code}): {message}"))
             }
@@ -249,10 +274,10 @@ struct BackupCapabilities {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct RulesExport {
+pub(crate) struct RulesExport {
     version: u64,
     policy: ExportedPolicy,
-    containers: Vec<Value>,
+    containers: Vec<ContainerRule>,
 }
 
 #[derive(Deserialize)]
@@ -263,24 +288,70 @@ struct ExportedPolicy {
     apps: Vec<AppRule>,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ContainerRule {
+    id: String,
+    #[serde(rename = "rule")]
+    _rule: ContainerPolicy,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct ContainerPolicy {
+    #[serde(rename = "mode")]
+    _mode: Mode,
+    #[serde(default, rename = "sites")]
+    _sites: Vec<String>,
+}
+
 fn legacy_policy_version() -> u64 {
     1
 }
 
 impl RulesExport {
-    fn into_legacy_rules(self) -> Result<Rules, String> {
-        if self.version != 2
-            || self.policy.version != legacy_policy_version()
-            || !self.containers.is_empty()
+    pub(crate) fn is_legacy(&self) -> bool {
+        self.policy.version == legacy_policy_version() && self.containers.is_empty()
+    }
+
+    pub(crate) fn validate(&self, wire: &Value) -> Result<(), String> {
+        // Serde also accepts positional arrays for structs. The wire format
+        // defines objects, including inside the lists.
+        if !wire.is_object()
+            || !wire["policy"].is_object()
+            || !wire["policy"]["apps"].as_array().is_some_and(|apps| {
+                apps.iter().all(|app| {
+                    app.is_object() && (app["networks"].is_null() || app["networks"].is_object())
+                })
+            })
+            || !wire["containers"].as_array().is_some_and(|rows| {
+                rows.iter()
+                    .all(|row| row.is_object() && row["rule"].is_object())
+            })
         {
-            return Err(
-                "This version of ZTNET cannot preserve the current Palladium policy in a backup."
-                    .into(),
-            );
+            return Err("invalid rules export data".into());
         }
-        Ok(Rules {
-            apps: self.policy.apps,
-        })
+        if self.version != 2 || !matches!(self.policy.version, 1 | 2) {
+            return Err("unsupported Palladium rules export version".into());
+        }
+
+        // Palladium owns the semantics of the versioned export. Apply the
+        // local validator only when projecting to the legacy format.
+        if self.is_legacy() {
+            Rules {
+                apps: self.policy.apps.clone(),
+            }
+            .validate()
+            .map_err(|error| error.to_string())?;
+        }
+
+        let mut ids = HashSet::new();
+        for row in &self.containers {
+            if row.id.is_empty() || row.id.chars().any(char::is_control) || !ids.insert(&row.id) {
+                return Err("invalid or unsupported saved Palladium container rule".into());
+            }
+        }
+        Ok(())
     }
 }
 

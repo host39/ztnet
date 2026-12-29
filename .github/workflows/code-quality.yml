@@ -668,7 +668,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: atb00ker/palladium
-          ref: 906858f049be5b533de00694ba97c1e64e9a24ace1d6e059e8f8ea8ba627a8c5
+          ref: d180733ac82e5f2035f7369d920d57a83e8d20d4eb68c19b606a0cb0f22a6efd
           path: .dependency/palladium-backup
           persist-credentials: false
 

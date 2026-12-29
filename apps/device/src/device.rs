@@ -1,6 +1,6 @@
 use serde_json::Value;
 
-use crate::backup::Home;
+use crate::backup::{FirewallBackup, Home, read_firewall_rules};
 use crate::control::Request;
 
 /// The network this device is on.
@@ -33,8 +33,17 @@ pub trait Device {
     }
 
     /// Reads the complete saved policy for backup or restore preview.
-    fn backup_firewall_rules(&self, _usage: FirewallRulesUse) -> Result<Option<Value>, String> {
-        self.optional_firewall(Request::Rules)
+    fn backup_firewall_rules(
+        &self,
+        _usage: FirewallRulesUse,
+    ) -> Result<Option<FirewallBackup>, String> {
+        self.optional_firewall(Request::Rules)?
+            .map(|value| {
+                read_firewall_rules(value)
+                    .map(FirewallBackup::Legacy)
+                    .map_err(|error| format!("cannot read the current firewall rules: {error}"))
+            })
+            .transpose()
     }
 
     /// Talks to tailscaled as the person who asked, where it matters who that is.
