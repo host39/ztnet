@@ -60,11 +60,21 @@ fun TrustedScreen(state: MemberState, nav: Navigator, actions: MemberActions, no
             ) {
               Words("At Home", Look.label)
               Segments(
-                  listOf("Pause ZTNET", "Only Turn Exit Off"),
+                  listOf("Pause Tunnel", "Exit Node Off"),
                   if (trusted.exitOnly) 1 else 0,
                   enabled = trusted.enabled,
               ) {
                 actions.setExitOnlyAtHome(it == 1)
+              }
+              Words(
+                  "Exit Node Off keeps the private network tunnel connected.",
+                  Look.note,
+              )
+              if (state.firewall.supported) {
+                Words(
+                    "When enabled, the local firewall stays on while the tunnel pauses.",
+                    Look.note,
+                )
               }
             }
           },

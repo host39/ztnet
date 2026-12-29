@@ -26,7 +26,9 @@ export function pauseNote(trusted: Trusted): string {
       ? `The exit node is off until you leave ${trusted.paused}. Turn this off to use it here`
       : `Paused until you leave ${trusted.paused}. Turn this off to connect here`;
   }
-  return trusted.exit_only ? `Turns the exit node off on ${names}` : `Pauses on ${names}`;
+  return trusted.exit_only
+    ? `Turns the exit node off on ${names}`
+    : `Pauses the private network tunnel on ${names}`;
 }
 
 /** The server without its scheme; hosted Tailscale by its name. */

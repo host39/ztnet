@@ -55,7 +55,9 @@ leaving; with it off, it stays connected there too. `trusted add`
 trusts the current network: its Wi-Fi name (unless --any-ssid) and the router check, the
 TLS key of an HTTPS server on it (the gateway's port 443 unless --check). `on` and `off`
 turn Pause At Home on or off. `home exit` keeps the network on at home and only
-turns the exit node off there, and on again elsewhere; `home pause` pauses it all (default).
+turns the exit node off there, and on again elsewhere. `home pause` pauses the
+private network tunnel (default). The optional Palladium firewall and
+Headquarter agent run independently of Pause At Home.
 USAGE
 }
 

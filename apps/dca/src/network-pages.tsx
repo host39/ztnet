@@ -208,7 +208,7 @@ export function TrustedNetworks() {
         </Row>
         <Row
           title="At Home"
-          note="Pause everything, or stay connected and only stop using the exit node"
+          note="Pause the private network tunnel, or keep it connected and stop using the exit node"
         >
           <Segments
             label="At Home"
@@ -222,6 +222,12 @@ export function TrustedNetworks() {
             onChange={(value) => ask({ op: "at_home", exit_only: value === "exit" })}
           />
         </Row>
+        {onLinux && (
+          <Row
+            title="Optional Services"
+            note="If installed, the Palladium firewall and Headquarter agent run independently of Pause At Home"
+          />
+        )}
       </Card>
       <Card>
         <table>
