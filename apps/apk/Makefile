@@ -62,6 +62,10 @@ ARM64_SO_PATH := jni/arm64-v8a/libgojni.so
 
 # Compute an absolute path for the unstripped AAR.
 ABS_UNSTRIPPED_AAR := $(shell pwd)/$(UNSTRIPPED_AAR)
+AAR_WORK_DIR ?= .
+GOJNI_UNSTRIPPED := $(AAR_WORK_DIR)/libgojni.so.unstripped
+GOJNI_DEBUG := $(AAR_WORK_DIR)/libgojni.so.debug
+GOJNI_STRIPPED := $(AAR_WORK_DIR)/libgojni.so.stripped
 
 # Android SDK & Tools settings.
 ifeq ($(shell uname),Linux)
@@ -158,8 +162,8 @@ apk: $(DEBUG_APK)
 tailscale-debug: $(DEBUG_APK)
 
 $(DEBUG_APK): libtailscale debug-symbols version gradle-dependencies build-unstripped-aar
-	(cd android && ./gradlew test assembleDebug)
-	install -C android/build/outputs/apk/debug/android-debug.apk $@
+	(cd android && ./gradlew testFullDebugUnitTest assembleFullDebug -PVERSION_CODE_BASE=$(VERSION_CODE_BASE))
+	install -C android/build/outputs/apk/full/debug/android-full-debug.apk $@
 
 # Builds the release AAB and signs it (phone/tablet/chromeOS variant)
 .PHONY: release
@@ -177,20 +181,20 @@ gradle-dependencies: $(shell find android -type f -not -path "android/build/*" -
 
 $(RELEASE_AAB): version gradle-dependencies
 	@echo "Building release AAB"
-	(cd android && ./gradlew test bundleRelease -PVERSION_CODE_BASE=$(VERSION_CODE_BASE))
-	install -C ./android/build/outputs/bundle/release/android-release.aab $@
+	(cd android && ./gradlew testFullReleaseUnitTest bundleFullRelease -PVERSION_CODE_BASE=$(VERSION_CODE_BASE))
+	install -C ./android/build/outputs/bundle/fullRelease/android-full-release.aab $@
 
 # PLATFORM=tv signals to Gradle that we should build for AndroidTV. Gradle
 # reserves the last digit of VERSION_CODE_BASE for the platform, so phone/tablet
 # builds use ...0 and TV builds use ...1.
 $(RELEASE_TV_AAB): version gradle-dependencies
 	@echo "Building TV release AAB"
-	(cd android && ./gradlew test bundleRelease -PVERSION_CODE_BASE=$(VERSION_CODE_BASE) -PPLATFORM=tv)
-	install -C ./android/build/outputs/bundle/release/android-release.aab $@
+	(cd android && ./gradlew testFullReleaseUnitTest bundleFullRelease -PVERSION_CODE_BASE=$(VERSION_CODE_BASE) -PPLATFORM=tv)
+	install -C ./android/build/outputs/bundle/fullRelease/android-full-release.aab $@
 
 tailscale-test.apk: version gradle-dependencies
-	(cd android && ./gradlew assembleDebugAndroidTest)
-	install -C ./android/build/outputs/apk/androidTest/debug/android-debug-androidTest.apk $@
+	(cd android && ./gradlew assembleFullDebugAndroidTest)
+	install -C ./android/build/outputs/apk/androidTest/full/debug/android-full-debug-androidTest.apk $@
 
 # Command that (re)generates tailscale.version from the current git HEAD and
 # go.mod state. VERSION_LONG's trailing -g<hash> is this repo's HEAD, so this
@@ -240,11 +244,12 @@ build-unstripped-aar: tailscale.version $(GOBIN)/gomobile
 
 $(UNSTRIPPED_AAR): build-unstripped-aar
 
-libgojni.so.unstripped: $(UNSTRIPPED_AAR)
+$(GOJNI_UNSTRIPPED): $(UNSTRIPPED_AAR)
+	mkdir -p "$(@D)"
 	@echo "Extracting libgojni.so from unstripped AAR..."
-	@if unzip -p $(ABS_UNSTRIPPED_AAR) jni/arm64-v8a/libgojni.so > libgojni.so.unstripped; then \
+	@if unzip -p $(ABS_UNSTRIPPED_AAR) jni/arm64-v8a/libgojni.so > $(GOJNI_UNSTRIPPED); then \
 	    echo "Found arm64-v8a libgojni.so"; \
-	elif unzip -p $(ABS_UNSTRIPPED_AAR) jni/armeabi-v7a/libgojni.so > libgojni.so.unstripped; then \
+	elif unzip -p $(ABS_UNSTRIPPED_AAR) jni/armeabi-v7a/libgojni.so > $(GOJNI_UNSTRIPPED); then \
 	    echo "Found armeabi-v7a libgojni.so"; \
 	else \
 	    echo "Neither jni/arm64-v8a/libgojni.so nor jni/armeabi-v7a/libgojni.so was found."; \
@@ -252,28 +257,35 @@ libgojni.so.unstripped: $(UNSTRIPPED_AAR)
 	    unzip -l $(ABS_UNSTRIPPED_AAR); exit 1; \
 	fi
 
-libgojni.so.debug: libgojni.so.unstripped
+$(GOJNI_DEBUG): $(GOJNI_UNSTRIPPED)
 	@echo "Extracting debug symbols from libgojni.so..."
-	$(STRIP_TOOL) --only-keep-debug libgojni.so.unstripped libgojni.so.debug
+	$(STRIP_TOOL) --only-keep-debug $(GOJNI_UNSTRIPPED) $(GOJNI_DEBUG)
 
-libgojni.so.stripped: libgojni.so.unstripped
+$(GOJNI_STRIPPED): $(GOJNI_UNSTRIPPED)
 	@echo "Stripping debug symbols from libgojni.so..."
-	$(STRIP_TOOL) --strip-debug libgojni.so.unstripped libgojni.so.stripped
+	$(STRIP_TOOL) --strip-debug $(GOJNI_UNSTRIPPED) $(GOJNI_STRIPPED)
 
-$(LIBTAILSCALE_AAR): libgojni.so.stripped $(UNSTRIPPED_AAR)
+$(LIBTAILSCALE_AAR): $(GOJNI_STRIPPED) $(UNSTRIPPED_AAR)
 	@echo "Repackaging AAR with stripped libgojni.so..."
-	rm -rf temp_aar
-	mkdir temp_aar
-	unzip $(ABS_UNSTRIPPED_AAR) -d temp_aar
-	cp libgojni.so.stripped temp_aar/$(ARM64_SO_PATH)
-	(cd temp_aar && zip -r ../$(LIBTAILSCALE_AAR) .)
-	rm -rf temp_aar
+	rm -rf $(AAR_WORK_DIR)/temp_aar
+	mkdir $(AAR_WORK_DIR)/temp_aar
+	unzip $(ABS_UNSTRIPPED_AAR) -d $(AAR_WORK_DIR)/temp_aar
+	cp $(GOJNI_STRIPPED) $(AAR_WORK_DIR)/temp_aar/$(ARM64_SO_PATH)
+	(cd $(AAR_WORK_DIR)/temp_aar && zip -r "$(abspath $(LIBTAILSCALE_AAR))" .)
+	rm -rf $(AAR_WORK_DIR)/temp_aar
 
 .PHONY: libtailscale
 libtailscale: $(LIBTAILSCALE_AAR) ## Build the stripped libtailscale AAR
 
+.PHONY: libtailscale-network
+libtailscale-network: ## Build the Go library without the firewall
+	$(MAKE) libtailscale LIBTAILSCALE_AAR=android/libs/libtailscale-network.aar \
+		UNSTRIPPED_AAR=android/libs/libtailscale-network_unstripped.aar \
+		AAR_WORK_DIR=android/build/network-aar \
+		GOMOBILE_BUILD_TAGS="$(GOMOBILE_BUILD_TAGS) ztnet_nofirewall"
+
 .PHONY: debug-symbols
-debug-symbols: libgojni.so.debug
+debug-symbols: $(GOJNI_DEBUG)
 
 # ------------------------------------------------------------------------------
 # Utility Targets
@@ -374,11 +386,11 @@ checkandroidsdk: ## Check that Android SDK is installed
 
 .PHONY: test
 test: gradle-dependencies ## Run the Android tests
-	(cd android && ./gradlew test)
+	(cd android && ./gradlew testFullDebugUnitTest)
 
 .PHONY: release-lint
 release-lint: gradle-dependencies ## Run release lint checks
-	(cd android && ./gradlew --no-daemon lintVitalRelease)
+	(cd android && ./gradlew --no-daemon lintVitalFullRelease)
 
 .PHONY: fmt
 fmt: gradle-dependencies ## Format the Android code

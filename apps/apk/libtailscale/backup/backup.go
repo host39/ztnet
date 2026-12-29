@@ -20,7 +20,6 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/tailscale/tailscale-android/libtailscale/firewall"
 	"github.com/tailscale/tailscale-android/libtailscale/trusted"
 	"tailscale.com/ipn"
 	"tailscale.com/ipn/ipnstate"
@@ -36,13 +35,14 @@ const (
 
 // Document is the backup file.
 type Document struct {
-	Format   string         `json:"format"`
-	Version  int            `json:"version"`
-	Platform string         `json:"platform"`
-	Created  string         `json:"created"`
-	Firewall firewall.Rules `json:"firewall"`
-	Trusted  trusted.Config `json:"trusted"`
-	Network  Network        `json:"network"`
+	Format              string         `json:"format"`
+	Version             int            `json:"version"`
+	Platform            string         `json:"platform"`
+	Created             string         `json:"created"`
+	Firewall            firewallRules  `json:"firewall"`
+	FirewallUnavailable bool           `json:"firewall_unavailable,omitempty"`
+	Trusted             trusted.Config `json:"trusted"`
+	Network             Network        `json:"network"`
 }
 
 // Network is the part of Tailscale's settings the member chooses.
@@ -102,7 +102,10 @@ func Parse(data []byte) (Document, error) {
 	if strings.ContainsFunc(d.Created, unicode.IsControl) {
 		return Document{}, errors.New("its date is not allowed")
 	}
-	if _, err := d.Firewall.Validate(); err != nil {
+	if d.FirewallUnavailable && len(d.Firewall.Apps) != 0 {
+		return Document{}, errors.New("the backup marks the firewall as unavailable but contains firewall rules")
+	}
+	if err := validateFirewallRules(d.Firewall); err != nil {
 		return Document{}, err
 	}
 	if err := d.Trusted.Validate(); err != nil {
@@ -125,16 +128,9 @@ func (n Network) validate() error {
 
 // Create returns the device's configuration.
 func Create(device Device, now time.Time) (Document, error) {
-	text, err := device.Rules()
+	rules, err := readFirewallRules(device)
 	if err != nil {
 		return Document{}, err
-	}
-	rules, _, err := firewall.ParseRules([]byte(text))
-	if err != nil {
-		return Document{}, err
-	}
-	if rules.Apps == nil {
-		rules.Apps = []firewall.AppRule{}
 	}
 	list, err := device.Trusted()
 	if err != nil {
@@ -147,13 +143,14 @@ func Create(device Device, now time.Time) (Document, error) {
 		list.Home = trusted.HomePause
 	}
 	return Document{
-		Format:   format,
-		Version:  version,
-		Platform: platform,
-		Created:  now.UTC().Format("2006-01-02 15:04:05 UTC"),
-		Firewall: rules,
-		Trusted:  list,
-		Network:  network(device.Prefs(), device.Status(), list.ExitOnly() && device.Paused()),
+		Format:              format,
+		Version:             version,
+		Platform:            platform,
+		Created:             now.UTC().Format("2006-01-02 15:04:05 UTC"),
+		Firewall:            rules,
+		FirewallUnavailable: !hasFirewall,
+		Trusted:             list,
+		Network:             network(device.Prefs(), device.Status(), list.ExitOnly() && device.Paused()),
 	}, nil
 }
 
@@ -207,6 +204,12 @@ func Plan(device Device, data []byte, now time.Time) (Preview, *ipn.MaskedPrefs,
 		return Preview{}, nil, errors.New("the backup changes what is paused right now; restore it after leaving the trusted network, or after turning Pause At Home off")
 	}
 	change, skipped := change(device.Status(), wanted.Network, current.Network)
+	if wanted.FirewallUnavailable && hasFirewall {
+		wanted.Firewall = current.Firewall
+		skipped = append(skipped, "firewall rules: the backup was made without a firewall")
+	} else {
+		wanted.Firewall, skipped = supportedFirewallRules(current.Firewall, wanted.Firewall, skipped)
+	}
 	return Preview{Current: current, Backup: wanted, Skipped: skipped}, change, nil
 }
 

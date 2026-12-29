@@ -29,6 +29,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import com.tailscale.ipn.BuildConfig
 import java.time.Instant
 import java.time.ZoneId
 
@@ -69,7 +70,7 @@ fun HomeScreen(
     StatusCard(state, nav, actions, now)
     if (state.joined && state.trusted.networks.isNotEmpty()) PauseCard(state, actions)
     if (state.joined) TrafficCard(state, nav, actions)
-    FirewallCard(state, nav)
+    if (BuildConfig.HAS_FIREWALL) FirewallCard(state, nav)
   }
 }
 

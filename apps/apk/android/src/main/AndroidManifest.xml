@@ -179,13 +179,6 @@
             android:name="io.github.host39.ztnet.TrustedNetworkReceiver"
             android:exported="false" />
 
-        <!-- ZTNET control path for adb: tests and support (#33). -->
-        <provider
-            android:name="io.github.host39.ztnet.FirewallProvider"
-            android:authorities="${applicationId}.firewall"
-            android:exported="true"
-            android:permission="android.permission.DUMP" />
-
         <meta-data
             android:name="android.content.APP_RESTRICTIONS"
             android:resource="@xml/app_restrictions" />
