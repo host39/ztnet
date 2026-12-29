@@ -1,6 +1,6 @@
 # Requirements Traceability
 
-Maps each requirement in [requirements.md](requirements.md) to the issue that delivers it, behavior already in the repository, or a deliberate defer or out-of-scope decision. [idea.md](idea.md) and [requirements.md](requirements.md) are copied unchanged from issue #2; decisions made since then are noted here, not edited into them.
+Maps each requirement in [requirements.md](requirements.md) to the issue that delivers it, behavior already in the repository, or a deliberate defer or out-of-scope decision. [requirements.md](requirements.md) is copied unchanged from issue #2; decisions made since then are noted here, not edited into it. The product idea, which started from the same issue, is [IDEA.md](../IDEA.md).
 
 ## Decisions That Narrow the Requirements
 

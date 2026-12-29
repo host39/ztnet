@@ -42,7 +42,8 @@ ZTNET is a simple private network for a homelab, built as a thin layer over the 
 | `docs/brand/` | The ZTNET brand kit: logo, icons, social images and colours. |
 | `docs/template.md` | Which shared template conventions apply here. |
 | `hooks/`, `scripts/delete-merged-branch` | Push guard and safe local branch cleanup. |
-| `docs/product/` | Product idea, requirements and how each requirement maps to an issue. |
+| `docs/IDEA.md`, `docs/ARCHITECTURE.md` | What ZTNET should be and how it is built. |
+| `docs/product/` | The first requirements and how each one maps to an issue. |
 | `README.md` | This file. The source of truth for what we have changed and why. |
 
 ## Current Upstream Version
