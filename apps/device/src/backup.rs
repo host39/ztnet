@@ -554,6 +554,20 @@ fn read_source(source: &str) -> Result<String, String> {
         .map_err(|error| format!("{source}: {error}"))
 }
 
+#[cfg(target_os = "linux")]
+pub fn preview(source: &str, device: &impl Device) -> Result<(), String> {
+    let text = read_source(source)?;
+    let wanted =
+        parse(&text).map_err(|error| format!("{source}: it cannot be restored: {error}"))?;
+    let usage = wanted
+        .firewall
+        .clone()
+        .map_or(FirewallRulesUse::Restore, FirewallRulesUse::Preview);
+    let plan = Plan::prepare(wanted, device, usage)?;
+    show_preview(&plan.preview, "The saved settings match the backup.");
+    Ok(())
+}
+
 /// What restoring a backup changes on this device, checked but not done yet.
 pub struct Plan {
     wanted: Backup,
@@ -574,10 +588,18 @@ pub struct Preview {
 impl Plan {
     pub fn new(text: &str, device: &impl Device) -> Result<Self, String> {
         let wanted = parse(text).map_err(|error| format!("it cannot be restored: {error}"))?;
+        Self::prepare(wanted, device, FirewallRulesUse::Restore)
+    }
+
+    fn prepare(
+        wanted: Backup,
+        device: &impl Device,
+        usage: FirewallRulesUse,
+    ) -> Result<Self, String> {
         let files = TrustedFiles::new();
         let tailscaled = Tailscaled::read()?;
         let firewall = if wanted.firewall.is_some() {
-            firewall_rules(device, FirewallRulesUse::Restore)?
+            firewall_rules(device, usage)?
         } else {
             None
         };
@@ -658,16 +680,8 @@ fn restore(
     preview: &Preview,
     apply: impl FnOnce() -> Result<Option<u64>, String>,
 ) -> Result<(), String> {
-    for skip in &preview.skipped {
-        say(&format!("Skipped: {skip}"));
-    }
-    if preview.changes.is_empty() {
-        say("This device already matches the backup.");
+    if !show_preview(preview, "This device already matches the backup.") {
         return Ok(());
-    }
-    say(&format!("From the backup of {}:", preview.created));
-    for line in &preview.changes {
-        say(&format!("  {line}"));
     }
     if !yes && !confirmed(source)? {
         return Err("nothing was changed".into());
@@ -685,6 +699,21 @@ fn restore(
         ));
     }
     Ok(())
+}
+
+fn show_preview(preview: &Preview, unchanged: &str) -> bool {
+    for skip in &preview.skipped {
+        say(&format!("Skipped: {skip}"));
+    }
+    if preview.changes.is_empty() {
+        say(unchanged);
+        return false;
+    }
+    say(&format!("From the backup of {}:", preview.created));
+    for line in &preview.changes {
+        say(&format!("  {line}"));
+    }
+    true
 }
 
 fn confirmed(source: &str) -> Result<bool, String> {

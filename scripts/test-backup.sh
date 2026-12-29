@@ -185,6 +185,47 @@ same "the rules export preserves a legacy policy" "$(jq -cS '.firewall' "$work/l
   "$before_rules"
 holds "versioned restore waits for session-bound validation and confirmation" \
   "$(refused --yes "$work/backup")" "requires a versioned confirmation session"
+jq '.firewall.apps = []' "$work/backup" > "$work/preview-restore"
+jq '.firewall' "$work/preview-restore" > "$work/preview-expected.json"
+before=$(everything)
+ln -s "$helper" "$work/device"
+sed "s|^DEVICE=.*|DEVICE=$work/device|" "$ROOT/apps/linux/ztnet" > "$work/ztnet"
+out=$(ZTNET_LOCK="$work/nonexistent/lock" bash "$work/ztnet" restore --preview "$work/preview-restore")
+holds "versioned preview through ztnet lists what would be removed" "$out" " -> no rule"
+same "versioned preview leaves policy and network settings alone" "$(everything)" "$before"
+cp "$work/preview-restore" "$work/--preview"
+for invalid in '--preview' '--yes --preview' '--preview --yes'; do
+  read -ra args <<< "$invalid"
+  if out=$(cd "$work" && "$helper" restore "${args[@]}" 2>&1); then die "invalid preview syntax was accepted"; fi
+  holds "invalid preview syntax is refused" "$out" "Usage: ztnet restore --preview"
+done
+same "invalid preview syntax leaves configuration alone" "$(everything)" "$before"
+printf '%s\n' '{"ok":false,"error":{"code":"stale_revision","message":"Policy changed"}}' > "$work/preview-response.json"
+holds "versioned preview reports stale rules without trying to apply" \
+  "$(refused --preview "$work/preview-restore")" "stale_revision"
+printf '%s\n' '{"ok":false,"error":{"code":"permission_denied","message":"Grant was revoked"}}' > "$work/preview-response.json"
+holds "versioned preview reports revoked grants" \
+  "$(refused --preview "$work/preview-restore")" "permission_denied"
+printf '%s\n' '{"ok":true,"result":{"can_activate":false}}' > "$work/preview-response.json"
+holds "versioned preview requires a positive validation" \
+  "$(refused --preview "$work/preview-restore")" "did not validate"
+printf '%s\n' '{"ok":true,"result":{"can_activate":true,"error":"contradiction"}}' > "$work/preview-response.json"
+holds "versioned preview refuses a contradictory validation result" \
+  "$(refused --preview "$work/preview-restore")" "invalid restore preview data"
+printf '%s\n' '{"ok":true,"result":{"can_activate":true},"error":{"code":"permission_denied","message":"Denied"}}' > "$work/preview-response.json"
+holds "versioned preview refuses a mixed success and error reply" \
+  "$(refused --preview "$work/preview-restore")" "invalid restore preview reply"
+rm "$work/preview-response.json"
+printf '["policy.read","destinations.read"]' > "$work/grants.json"
+holds "versioned preview requires policy management permission" \
+  "$(refused --preview "$work/preview-restore")" "did not authorize restore preview"
+rm "$work/grants.json"
+jq '.firewall.apps = [{app: "org.example.New", mode: "limit", sites: ["192.0.2.0/24", "fd00::/8"]}]' \
+  "$work/backup" > "$work/preview-with-rule"
+jq '.firewall' "$work/preview-with-rule" > "$work/preview-expected.json"
+holds "versioned preview validates the exact proposed application rule" \
+  "$("$helper" restore --preview "$work/preview-with-rule")" "org.example.New: no rule ->"
+same "preview with an added rule changes nothing" "$(everything)" "$before"
 for policy in '.policy.version = 2' '.containers = [{"id":"container:example","rule":{"mode":"block"}}]'; do
   jq "{version: 2, policy: ., containers: []} | $policy" "$work/firewall.json" > "$work/export.json"
   if out=$("$helper" backup "$work/lossy-export" 2>&1); then die "a lossy backup was accepted"; fi
@@ -287,6 +328,14 @@ if [[ -n $daemon ]]; then
   same "live daemon export preserves the saved rules without its web server" \
     "$(jq -cS '.firewall' "$work/live-backup")" "$(jq -cS . "$work/live-rules.json")"
   jq '.firewall.apps = [] | .network.accept_dns = false' "$work/backup" > "$work/live-restore"
+  out=$("$helper" restore --preview "$work/live-restore")
+  holds "the live daemon validates an application policy preview" "$out" " -> no rule"
+  out=$(jq '.firewall.apps = [{app: "org.example.New", mode: "limit", sites: ["192.0.2.0/24", "fd00::/8"]}]' \
+    "$work/live-restore" | "$helper" restore --preview -)
+  holds "the live daemon validates a nonempty application policy" "$out" "org.example.New: no rule ->"
+  same "live preview leaves local DNS alone" "$(jq -r '.prefs.CorpDNS' "$work/tailscaled.json")" true
+  same "live preview leaves the daemon policy alone" \
+    "$("$helper" backup - | jq -cS '.firewall')" "$(jq -cS . "$work/live-rules.json")"
   if out=$("$helper" restore --yes "$work/live-restore" 2>&1); then die "versioned restore was accepted"; fi
   holds "the live versioned daemon requires the versioned restore path" "$out" "versioned confirmation session"
   same "a refused versioned restore leaves local DNS alone" "$(jq -r '.prefs.CorpDNS' "$work/tailscaled.json")" true

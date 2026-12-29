@@ -138,22 +138,76 @@ pub fn backup_rules(usage: FirewallRulesUse) -> Result<Option<Value>, String> {
     {
         return Err("Palladium did not authorize rules export for this session.".into());
     }
-    let export = json!({"op": "export", "version": 2});
-    let answer =
-        send(path, &export)?.ok_or("Palladium stopped before exporting the firewall rules.")?;
-    let reply: BackupReply = serde_json::from_slice(&answer)
-        .map_err(|_| "Palladium returned an invalid rules export reply.")?;
-    let export: RulesExport = reply.read("rules export")?;
+    let export: RulesExport =
+        versioned_read(path, &json!({"op": "export", "version": 2}), "rules export")?;
     let rules = export.into_legacy_rules()?;
-    if matches!(usage, FirewallRulesUse::Restore) {
-        return Err(
-            "Restoring firewall rules to this Palladium service requires a versioned confirmation session."
-                .into(),
-        );
+    match usage {
+        FirewallRulesUse::Backup => (),
+        FirewallRulesUse::Restore => {
+            return Err(
+                "Restoring firewall rules to this Palladium service requires a versioned confirmation session."
+                    .into(),
+            );
+        }
+        FirewallRulesUse::Preview(wanted) => validate_preview(path, &capabilities, &wanted)?,
     }
     serde_json::to_value(rules)
         .map(Some)
         .map_err(|error| error.to_string())
+}
+
+fn validate_preview(
+    path: &Path,
+    capabilities: &BackupCapabilities,
+    rules: &Rules,
+) -> Result<(), String> {
+    if !capabilities
+        .operations
+        .iter()
+        .any(|op| op == "validate_replace")
+        || !capabilities
+            .permissions
+            .iter()
+            .any(|grant| grant == "policy.manage")
+    {
+        return Err("Palladium did not authorize restore preview for this session.".into());
+    }
+    let revision = capabilities.revisions["rules_revision"]
+        .as_str()
+        .filter(|revision| !revision.is_empty())
+        .ok_or("Palladium returned no rules revision for restore preview.")?;
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Validation {
+        can_activate: bool,
+    }
+
+    let validation: Validation = versioned_read(
+        path,
+        &json!({
+            "version": 2,
+            "op": "validate_replace",
+            "expected_revision": revision,
+            "backup": { "version": 1, "rules": rules },
+        }),
+        "restore preview",
+    )?;
+    if !validation.can_activate {
+        return Err("Palladium did not validate the proposed firewall rules.".into());
+    }
+    Ok(())
+}
+
+fn versioned_read<T: serde::de::DeserializeOwned>(
+    path: &Path,
+    request: &Value,
+    operation: &str,
+) -> Result<T, String> {
+    let answer = send(path, request)?
+        .ok_or_else(|| format!("Palladium stopped before completing {operation}."))?;
+    let reply: BackupReply = serde_json::from_slice(&answer)
+        .map_err(|_| format!("Palladium returned an invalid {operation} reply."))?;
+    reply.read(operation)
 }
 
 #[derive(Deserialize)]
@@ -189,6 +243,8 @@ struct BackupCapabilities {
     version: u64,
     operations: Vec<String>,
     permissions: Vec<String>,
+    #[serde(default)]
+    revisions: Value,
 }
 
 #[derive(Deserialize)]

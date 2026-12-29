@@ -13,9 +13,9 @@ class Handler(socketserver.StreamRequestHandler):
             case "capabilities" if candidate.exists() and request["version"] == 2:
                 grants = rules.with_name("grants.json")
                 permissions = (json.loads(grants.read_text()) if grants.exists()
-                               else ["policy.read", "destinations.read"])
-                result = {"version": 2, "operations": ["capabilities", "export"],
-                          "permissions": permissions}
+                               else ["policy.read", "destinations.read", "policy.manage"])
+                result = {"version": 2, "operations": ["capabilities", "export", "validate_replace"],
+                          "permissions": permissions, "revisions": {"rules_revision": "rules-1"}}
             case "capabilities":
                 self.wfile.write(json.dumps({"ok": False, "error":
                     "unreadable request: unknown variant `capabilities`, expected "
@@ -24,6 +24,19 @@ class Handler(socketserver.StreamRequestHandler):
                 return
             case "export" if candidate.exists() and request["version"] == 2:
                 result = json.loads(candidate.read_text())
+            case "validate_replace" if candidate.exists() and request["version"] == 2:
+                if set(request) != {"version", "op", "backup", "expected_revision"}:
+                    raise ValueError(f"unexpected preview fields: {sorted(request)}")
+                proposed = json.loads(rules.with_name("preview-expected.json").read_text())
+                if request["backup"] != {"version": 1, "rules": proposed}:
+                    raise ValueError("unexpected proposed rules")
+                if request["expected_revision"] != "rules-1":
+                    raise ValueError("preview did not use the advertised revision")
+                response = rules.with_name("preview-response.json")
+                if response.exists():
+                    self.reply(json.loads(response.read_text()))
+                    return
+                result = {"can_activate": True}
             case "status":
                 result = {"on": False, "enforcing": False, "apps": 0, "cgroups": 0}
             case "rules":
@@ -34,7 +47,10 @@ class Handler(socketserver.StreamRequestHandler):
             case _:
                 self.wfile.write(b'{"ok":false,"error":"unexpected Palladium request"}\n')
                 return
-        self.wfile.write(json.dumps({"ok": True, "result": result}).encode() + b"\n")
+        self.reply({"ok": True, "result": result})
+
+    def reply(self, answer):
+        self.wfile.write(json.dumps(answer).encode() + b"\n")
 
 
 rules = Path(sys.argv[2])
