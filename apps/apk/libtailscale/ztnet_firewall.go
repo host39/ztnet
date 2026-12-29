@@ -22,6 +22,7 @@ import (
 
 	"github.com/atb00ker/palladium/packages/firewall-android"
 	"github.com/tailscale/tailscale-android/libtailscale/ifaceparse"
+	rangescalc "github.com/tailscale/tailscale-android/libtailscale/ranges_calc"
 	"github.com/tailscale/wireguard-go/tun"
 	"tailscale.com/net/dns"
 	"tailscale.com/wgengine/router"
@@ -373,33 +374,6 @@ func (b *backend) underlyingPrefixes() []netip.Prefix {
 	return out
 }
 
-// firewallAddRoutes gives the VPN the default routes while the firewall is
-// on, so every app passes the filter. IPv6 is routed also while the network
-// has none, because it can get some without the VPN being built again.
-func (b *backend) firewallAddRoutes(builder VPNServiceBuilder, rcfg *router.Config) error {
-	if !FirewallEnabled() {
-		return nil
-	}
-	has4, has6 := false, false
-	for _, route := range rcfg.Routes {
-		if route.Bits() == 0 {
-			has4 = has4 || route.Addr().Is4()
-			has6 = has6 || route.Addr().Is6()
-		}
-	}
-	if !has4 {
-		if err := builder.AddRoute("0.0.0.0", 0); err != nil {
-			return err
-		}
-	}
-	if !has6 {
-		if err := builder.AddRoute("::", 0); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
 // firewallWrap puts the filter in front of Tailscale's TUN device while the
 // firewall is on, and ends firewall-only mode.
 func (b *backend) firewallWrap(dev tun.Device, rcfg *router.Config, _ *dns.OSConfig) tun.Device {
@@ -507,10 +481,8 @@ func (b *backend) establishFirewallOnly(fw *firewall.Firewall, servers []netip.A
 			return err
 		}
 	}
-	if err := builder.AddRoute("0.0.0.0", 0); err != nil {
-		return err
-	}
-	if err := builder.AddRoute("::", 0); err != nil {
+	vpn := rangescalc.VPN{Capture: rangescalc.AllTraffic}
+	if err := vpn.Apply(builder, b.logger.Logf); err != nil {
 		return err
 	}
 	parcelFD, err := builder.Establish()

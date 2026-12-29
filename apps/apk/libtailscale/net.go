@@ -123,71 +123,15 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) (err error)
 		b.logger.Logf("updateTUN: set nameservers")
 	}
 
-	// Decide whether to use ExcludeRoute (API 33+) or compute included prefixes
-	// and pass them to AddRoute (older APIs).
-	useExclude := false
-	if sdk, err := b.appCtx.GetSDKInt(); err == nil && sdk >= 33 {
-		useExclude = true
+	// ZTNET: the pinned firewall still uses the tunnel's local exclusions.
+	vpn := rangescalc.VPN{Routes: rcfg.Routes, LocalRoutes: rcfg.LocalRoutes}
+	if sdk, err := b.appCtx.GetSDKInt(); err == nil {
+		vpn.SDK = sdk
 	}
-
-	if useExclude {
-		// For API 33+, use ExcludeRoute for LocalRoutes and AddRoute for Routes.
-		for _, route := range rcfg.Routes {
-			// Normalize route address; Builder.addRoute does not accept non-zero masked bits.
-			route = route.Masked()
-			if err := builder.AddRoute(route.Addr().String(), int32(route.Bits())); err != nil {
-				return err
-			}
-		}
-
-		for _, route := range rcfg.LocalRoutes {
-			addr := route.Addr()
-			if addr.IsLoopback() {
-				continue // Skip the loopback addresses since VpnService throws an exception for those (both IPv4 and IPv6) - see https://android.googlesource.com/platform/frameworks/base/+/c741553/core/java/android/net/VpnService.java#303
-			}
-			route = route.Masked()
-			if err := builder.ExcludeRoute(route.Addr().String(), int32(route.Bits())); err != nil {
-				return err
-			}
-		}
-
-		b.logger.Logf("updateTUN: added %d routes (exclude-mode), localRoutes=%d", len(rcfg.Routes), len(rcfg.LocalRoutes))
-	} else {
-		// Older APIs: compute allowed-minus-disallowed prefixes and AddRoute them.
-		prefixesV4, prefixesV6, err := rangescalc.Calculate(rcfg.Routes, rcfg.LocalRoutes)
-		if err != nil {
-			b.logger.Logf("updateTUN: route calculation error: %v", err)
-			return err
-		}
-
-		for _, route := range prefixesV4 {
-			route = route.Masked()
-			if err := builder.AddRoute(route.Addr().String(), int32(route.Bits())); err != nil {
-				return err
-			}
-		}
-		for _, route := range prefixesV6 {
-			route = route.Masked()
-			if err := builder.AddRoute(route.Addr().String(), int32(route.Bits())); err != nil {
-				return err
-			}
-		}
-
-		b.logger.Logf(
-			"updateTUN: added routes: v4=%d v6=%d total=%d (input routes=%d, localRoutes=%d)",
-			len(prefixesV4),
-			len(prefixesV6),
-			len(prefixesV4)+len(prefixesV6),
-			len(rcfg.Routes),
-			len(rcfg.LocalRoutes),
-		)
-		b.logger.Logf("updateTUN: input routes: %v", rcfg.Routes)
-		b.logger.Logf("updateTUN: input local routes: %v", rcfg.LocalRoutes)
-		b.logger.Logf("updateTUN: effective routes v4: %v", prefixesV4)
-		b.logger.Logf("updateTUN: effective routes v6: %v", prefixesV6)
+	if FirewallEnabled() {
+		vpn.Capture = rangescalc.LegacyFirewall
 	}
-
-	if err := b.firewallAddRoutes(builder, rcfg); err != nil { // ZTNET firewall
+	if err := vpn.Apply(builder, b.logger.Logf); err != nil {
 		return err
 	}
 
