@@ -62,9 +62,7 @@
             "count": 3
           }
         ],
-        "deleted": [
-          "event-1"
-        ],
+        "deleted": ["event-1"],
         "changes_cursor": "changes-16",
         "has_more": false
       }
