@@ -1,0 +1,118 @@
+{
+  "historical_activity": {
+    "request": {
+      "version": 2,
+      "op": "activity",
+      "filter": {
+        "kind": "blocked"
+      },
+      "limit": 1
+    },
+    "response": {
+      "ok": true,
+      "result": {
+        "generation": "activity-1",
+        "entries": [
+          {
+            "id": "event-2",
+            "kind": "blocked",
+            "target": {
+              "kind": "container",
+              "id": "c1"
+            },
+            "incarnation": "instance-17",
+            "destination": "192.168.10.5",
+            "reason": "sites",
+            "first": 1799582400,
+            "last": 1799582410,
+            "count": 2
+          }
+        ],
+        "older_cursor": "older-2",
+        "changes_cursor": "changes-14"
+      }
+    }
+  },
+  "folded_activity_and_expiry": {
+    "request": {
+      "version": 2,
+      "op": "activity_changes",
+      "cursor": "changes-14",
+      "limit": 50
+    },
+    "response": {
+      "ok": true,
+      "result": {
+        "generation": "activity-1",
+        "upserts": [
+          {
+            "id": "event-2",
+            "kind": "blocked",
+            "target": {
+              "kind": "container",
+              "id": "c1"
+            },
+            "incarnation": "instance-17",
+            "destination": "192.168.10.5",
+            "reason": "sites",
+            "first": 1799582400,
+            "last": 1799582460,
+            "count": 3
+          }
+        ],
+        "deleted": ["event-1"],
+        "changes_cursor": "changes-16",
+        "has_more": false
+      }
+    }
+  },
+  "reset_after_clear": {
+    "request": {
+      "version": 2,
+      "op": "activity_changes",
+      "cursor": "changes-16",
+      "limit": 50
+    },
+    "response": {
+      "ok": false,
+      "error": {
+        "code": "cursor_reset",
+        "message": "Activity changed. Reload the authorized history."
+      }
+    }
+  },
+  "older_page": {
+    "request": {
+      "version": 2,
+      "op": "activity",
+      "filter": {
+        "kind": "blocked"
+      },
+      "before": "older-2",
+      "limit": 1
+    },
+    "response": {
+      "ok": true,
+      "result": {
+        "generation": "activity-1",
+        "entries": [
+          {
+            "id": "event-1",
+            "kind": "blocked",
+            "target": {
+              "kind": "application",
+              "id": "example-browser"
+            },
+            "destination": "203.0.113.25",
+            "reason": "app",
+            "first": 1799500000,
+            "last": 1799500000,
+            "count": 1
+          }
+        ],
+        "older_cursor": null,
+        "changes_cursor": "changes-14"
+      }
+    }
+  }
+}

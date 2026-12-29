@@ -1,0 +1,411 @@
+//! Explicit reads against the proposed Palladium v2 socket. Unversioned callers remain on v1.
+
+mod activity;
+
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::num::NonZeroU16;
+
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
+
+#[cfg(test)]
+mod tests;
+
+/// The socket limit includes the trailing newline.
+const MAX_LINE_BYTES: u64 = 1 << 20;
+
+#[derive(Deserialize, Serialize)]
+struct Request<Op> {
+    version: u8,
+    #[serde(flatten)]
+    op: Op,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+enum Operation {
+    Capabilities {},
+    Status {},
+    Rules {},
+    Workloads {},
+    Activity {
+        #[serde(skip_serializing_if = "Option::is_none")]
+        filter: Option<activity::Filter>,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        before: Option<activity::Cursor>,
+        limit: NonZeroU16,
+    },
+    ActivityChanges {
+        cursor: activity::Cursor,
+        limit: NonZeroU16,
+    },
+}
+
+#[derive(Deserialize)]
+struct Reply<T> {
+    ok: bool,
+    result: Option<T>,
+    error: Option<Failure>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Failure {
+    code: String,
+    message: String,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Capabilities {
+    version: u8,
+    device: String,
+    grant_generation: String,
+    permissions: Vec<String>,
+    #[serde(
+        default,
+        deserialize_with = "operations",
+        skip_serializing_if = "Option::is_none"
+    )]
+    operations: Option<Vec<String>>,
+    revisions: Revisions,
+    cache: Cache,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    workload_kinds: Option<Vec<Kind>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    policy_versions: Option<Vec<u8>>,
+}
+
+#[derive(Deserialize, Serialize, PartialEq)]
+struct Cache {
+    enabled: bool,
+    generation: String,
+    status_ttl_seconds: u64,
+    rules_ttl_seconds: u64,
+    activity_ttl_seconds: u64,
+    max_memory_mb: u64,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Revisions {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rules_revision: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status_revision: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    activity_generation: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    activity_sequence: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Snapshot<T> {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rules_revision: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status_revision: Option<String>,
+    #[serde(flatten)]
+    data: T,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Status {
+    on: bool,
+    enforcing: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pending: Option<Pending>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    activity_generation: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    activity_sequence: Option<String>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Pending {
+    revision: String,
+    deadline: String,
+    effective: bool,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Target {
+    kind: Kind,
+    id: String,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Kind {
+    Application,
+    Container,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Inventory {
+    workloads: Vec<Workload>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Workload {
+    target: Target,
+    display_name: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    runtime: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    owner_uid: Option<u32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    incarnation: Option<String>,
+    coverage: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+}
+
+impl Workload {
+    fn valid(&self) -> bool {
+        if self.target.id.trim().is_empty() {
+            return false;
+        }
+        match self.target.kind {
+            Kind::Application => true,
+            Kind::Container => {
+                self.runtime
+                    .as_ref()
+                    .is_some_and(|name| !name.trim().is_empty())
+                    && self.owner_uid.is_some()
+                    && (self.coverage == "offline"
+                        || self
+                            .incarnation
+                            .as_ref()
+                            .is_some_and(|id| !id.trim().is_empty()))
+            }
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct Policy {
+    rules: Vec<Rule>,
+}
+
+#[derive(Deserialize, Serialize)]
+struct Rule {
+    target: Target,
+    saved_mode: Mode,
+    effective_mode: Option<Mode>,
+    coverage: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sites: Option<Vec<String>>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum Mode {
+    Allow,
+    Limit,
+    Except,
+    Block,
+}
+
+fn invalid() -> Value {
+    json!({"code": "invalid_response", "message": "Palladium returned an invalid response."})
+}
+
+fn stale() -> Value {
+    json!({"code": "stale_read", "message": "Access or firewall state changed. Refresh the view."})
+}
+
+fn unavailable(error: io::Error) -> Value {
+    match error.kind() {
+        io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => {
+            json!({"code": "unavailable", "message": "Palladium is not running."})
+        }
+        io::ErrorKind::PermissionDenied => {
+            json!({"code": "permission_denied", "message": "Palladium access denied."})
+        }
+        _ => json!({"code": "connection_error", "message": "Cannot reach Palladium."}),
+    }
+}
+
+fn ask<T: DeserializeOwned>(mut stream: impl Read + Write, op: &Operation) -> Result<T, Value> {
+    let mut line = serde_json::to_vec(&Request { version: 2, op }).map_err(|_| invalid())?;
+    line.push(b'\n');
+    if line.len() as u64 > MAX_LINE_BYTES {
+        return Err(
+            json!({"code": "invalid_request", "message": "The firewall request is too large."}),
+        );
+    }
+    stream.write_all(&line).map_err(unavailable)?;
+    receive(stream)
+}
+
+fn receive<T: DeserializeOwned>(stream: impl Read) -> Result<T, Value> {
+    let mut line = Vec::new();
+    BufReader::new(stream.take(MAX_LINE_BYTES + 1))
+        .read_until(b'\n', &mut line)
+        .map_err(unavailable)?;
+    if line.last() != Some(&b'\n') || line.len() as u64 > MAX_LINE_BYTES {
+        return Err(invalid());
+    }
+    let reply: Reply<T> = serde_json::from_slice(&line).map_err(|_| invalid())?;
+    match (reply.ok, reply.result, reply.error) {
+        (true, Some(result), None) => Ok(result),
+        (false, None, Some(error)) => Err(json!(error)),
+        _ => Err(invalid()),
+    }
+}
+
+// Early proposal fixtures omit this list. An explicit malformed list must not enable more reads.
+fn operations<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Vec<String>>, D::Error> {
+    Vec::deserialize(input).map(Some)
+}
+
+impl Capabilities {
+    fn authorize(&self, op: &Operation) -> Result<(), Value> {
+        let (name, grant) = match op {
+            Operation::Capabilities {} => return Ok(()),
+            Operation::Status {} => ("status", "status.read"),
+            Operation::Rules {} => ("rules", "policy.read"),
+            Operation::Workloads {} => ("workloads", "policy.read"),
+            Operation::Activity { .. } => ("activity", "activity.read"),
+            Operation::ActivityChanges { .. } => ("activity_changes", "activity.read"),
+        };
+        if !self.has(grant) {
+            return Err(
+                json!({"code": "permission_denied", "message": "Palladium access denied."}),
+            );
+        }
+        if self
+            .operations
+            .as_ref()
+            .is_some_and(|supported| !supported.iter().any(|entry| entry == name))
+        {
+            return Err(
+                json!({"code":"unsupported","message":"This operation is unavailable on the current service."}),
+            );
+        }
+        Ok(())
+    }
+
+    fn has(&self, permission: &str) -> bool {
+        self.permissions.iter().any(|grant| grant == permission)
+    }
+
+    fn fetch(stream: impl Read + Write) -> Result<Self, Value> {
+        let mut access: Self = ask(stream, &Operation::Capabilities {})?;
+        if access.version != 2 || access.device.is_empty() || access.grant_generation.is_empty() {
+            return Err(invalid());
+        }
+        if !access.has("activity.read") {
+            access.revisions.activity_generation = None;
+            access.revisions.activity_sequence = None;
+        }
+        if !access.has("status.read") {
+            access.revisions.status_revision = None;
+        }
+        if !access.has("policy.read") {
+            access.revisions.rules_revision = None;
+            access.policy_versions = None;
+            access.workload_kinds = None;
+        }
+        Ok(access)
+    }
+
+    fn same_access(&self, current: &Self) -> bool {
+        current.device == self.device
+            && current.grant_generation == self.grant_generation
+            && current.permissions == self.permissions
+            && current.operations == self.operations
+            && current.cache == self.cache
+    }
+
+    fn deliver<T: Serialize>(
+        &self,
+        mut snapshot: Snapshot<T>,
+        current: Self,
+    ) -> Result<Value, Value> {
+        if !self.same_access(&current) || !self.matches(&snapshot) || !current.matches(&snapshot) {
+            return Err(stale());
+        }
+        // Some daemons send both markers on every snapshot, even for single-grant callers.
+        snapshot.rules_revision = current.revisions.rules_revision;
+        snapshot.status_revision = current.revisions.status_revision;
+        Ok(json!(snapshot))
+    }
+
+    fn matches<T>(&self, snapshot: &Snapshot<T>) -> bool {
+        let fresh = |grant, marker: &Option<String>, received: &Option<String>| {
+            !self.has(grant)
+                || (marker.as_ref().is_some_and(|value| !value.is_empty()) && marker == received)
+        };
+        fresh(
+            "policy.read",
+            &self.revisions.rules_revision,
+            &snapshot.rules_revision,
+        ) && fresh(
+            "status.read",
+            &self.revisions.status_revision,
+            &snapshot.status_revision,
+        )
+    }
+}
+
+pub(crate) fn read<Stream: Read + Write>(
+    request: Value,
+    mut connect: impl FnMut() -> io::Result<Stream>,
+) -> Result<Value, Value> {
+    let Ok(Request { version: 2, op }) = serde_json::from_value(request) else {
+        return Err(json!({"code": "invalid_request", "message": "Unsupported firewall read."}));
+    };
+    let mut open = || connect().map_err(unavailable);
+    let access = Capabilities::fetch(open()?)?;
+    access.authorize(&op)?;
+    match op {
+        Operation::Capabilities {} => Ok(json!(access)),
+        Operation::Status {} => {
+            let mut status: Snapshot<Status> = ask(open()?, &op)?;
+            if !access.has("activity.read") {
+                status.data.activity_generation = None;
+                status.data.activity_sequence = None;
+            }
+            let current = Capabilities::fetch(open()?)?;
+            if (status.data.activity_generation.is_some()
+                || status.data.activity_sequence.is_some())
+                && (status.data.activity_generation != current.revisions.activity_generation
+                    || status.data.activity_sequence != current.revisions.activity_sequence)
+            {
+                return Err(stale());
+            }
+            access.deliver(status, current)
+        }
+        Operation::Rules {} => {
+            let mut policy: Snapshot<Policy> = ask(open()?, &op)?;
+            if policy
+                .data
+                .rules
+                .iter()
+                .any(|rule| rule.target.id.trim().is_empty())
+            {
+                return Err(invalid());
+            }
+            if !access.has("destinations.read") {
+                for rule in &mut policy.data.rules {
+                    rule.sites = None;
+                }
+            }
+            access.deliver(policy, Capabilities::fetch(open()?)?)
+        }
+        Operation::Workloads {} => {
+            let inventory: Snapshot<Inventory> = ask(open()?, &op)?;
+            if !inventory.data.workloads.iter().all(Workload::valid) {
+                return Err(invalid());
+            }
+            access.deliver(inventory, Capabilities::fetch(open()?)?)
+        }
+        Operation::Activity { .. } | Operation::ActivityChanges { .. } => {
+            activity::read(&op, &access, open)
+        }
+    }
+}
