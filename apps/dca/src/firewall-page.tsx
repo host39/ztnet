@@ -349,7 +349,7 @@ function RulePanel({ app, onClose }: { app: App; onClose: () => void }) {
         <Row
           title="Route"
           note={
-            access.skipExit ? "Uses the normal connection, not the exit" : "Follows the exit node"
+            access.skipExit ? "Bypasses an active Tailscale exit node" : "Follows the exit node"
           }
         >
           <Segments
@@ -371,7 +371,10 @@ function RulePanel({ app, onClose }: { app: App; onClose: () => void }) {
       </div>
       {attempts.length === 0 && <p className="empty">None</p>}
       {attempts.slice(0, 20).map((attempt) => (
-        <div key={`${attempt.destination} ${attempt.reason}`} className="row">
+        <div
+          key={`${attempt.destination} ${attempt.domain ?? ""} ${attempt.reason}`}
+          className="row"
+        >
           <div className="grow">
             <div className="mono">{targetOf(attempt)}</div>
             <div className="note">
