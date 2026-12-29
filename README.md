@@ -112,10 +112,10 @@ build and its Go dependency graph in both configurations.
 
 | File under `apps/apk/` | Change | Reason |
 | --- | --- | --- |
-| `libtailscale/net.go` | `updateTUN` adds the default routes while the firewall is on, wraps the new TUN device in the filter, and starts firewall-only mode, before it closes the old VPN, when Tailscale has no tunnel; `CloseTUNs` also closes firewall-only mode | Every app's traffic has to pass the filter, and the firewall works without a tailnet |
+| `libtailscale/net.go` | `updateTUN` adds the default routes while the firewall is on, wraps the new TUN device in the filter, and starts firewall-only mode, before it closes the old VPN, when Tailscale has no tunnel; `CloseTUNs` also closes firewall-only mode. VPN activation is reported after registering the TUN device | Every app's traffic has to pass the filter, and the firewall works without a tailnet |
 | `libtailscale/backend.go` | The backend loop starts firewall-only mode when the VPN service arrives without a tunnel, or arrives again with no VPN open, and rebuilds the VPN when the firewall turns on or off; a failed build is tried again, a VPN with the tunnel that cannot be built leaves the firewall alone running, and a network change updates the filter | The same life cycle as Tailscale's own tunnel |
 | `go.mod` | `golang.org/x/net` and `gvisor.dev/gvisor` move from indirect to direct requirements, at the versions Tailscale already uses | The filter parses DNS answers and runs the forwarder's network stack |
-| `android/src/main/java/com/tailscale/ipn/IPNService.kt` | Loads the firewall in `onCreate`, keeps the service for the Always-on and lockdown status, and while the firewall is on keeps only ZTNET out of the VPN | Apps outside the VPN would be outside the firewall; the split tunnelling list means Skip Exit Node instead |
+| `android/src/main/java/com/tailscale/ipn/IPNService.kt` | Loads the firewall in `onCreate`, keeps the service for the Always-on and lockdown status, and while the firewall is on keeps only ZTNET out of the VPN. Reports when Android revokes VPN access | Apps outside the VPN would be outside the firewall; the split tunnelling list means Skip Exit Node instead |
 | `android/src/full/AndroidManifest.xml` | Declares the firewall's control provider, guarded by the `DUMP` permission | A control path for tests and support in Full |
 
 ### LAN Access Through an Exit Node (#6)

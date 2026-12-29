@@ -56,6 +56,8 @@ interface MemberActions {
 
   fun openMoreSettings()
 
+  fun setHideHints(hide: Boolean)
+
   fun setTheme(theme: ThemeChoice)
 
   fun setAccent(accent: Int)

@@ -211,8 +211,6 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) (err error)
 		}
 		return fmt.Errorf("VpnService.Builder.establish: %v", err)
 	}
-	log.Printf("Setting vpn activity status to true")
-	vpnService.service.UpdateVpnStatus(true)
 	b.logger.Logf("updateTUN: established VPN")
 
 	if parcelFD == nil {
@@ -240,6 +238,7 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) (err error)
 
 	b.devices.add(b.firewallWrap(tunDev, rcfg, dcfg)) // ZTNET firewall
 	b.logger.Logf("updateTUN: added TUN device")
+	vpnService.service.UpdateVpnStatus(true) // ZTNET: only clear the revoke notice for a usable TUN.
 
 	if b.devices.Up() {
 		b.logger.Logf("tunnel brought up")

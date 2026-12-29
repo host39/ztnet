@@ -43,15 +43,27 @@ fun MemberUi(
     extras: @Composable () -> Unit = {},
 ) {
   Box(Modifier.fillMaxSize().background(Look.colors.background)) {
-    Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-      when (state.phase) {
-        Phase.Loading ->
-            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-              Mark(Modifier.size(64.dp))
-            }
-        Phase.Join -> JoinScreen(state, actions, onBack = null)
-        Phase.Waiting -> WaitingScreen(state, actions, now)
-        Phase.Ready -> Ready(state, nav, actions, now, extras)
+    Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
+      if (state.firewall.revoked) {
+        Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+          Notice(
+              "VPN Access Was Revoked. Another VPN May Have Taken Over.",
+              Tone.Warning,
+              "VPN Settings",
+              actions::openVpnSettings,
+          )
+        }
+      }
+      Box(Modifier.weight(1f)) {
+        when (state.phase) {
+          Phase.Loading ->
+              Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Mark(Modifier.size(64.dp))
+              }
+          Phase.Join -> JoinScreen(state, actions, onBack = null)
+          Phase.Waiting -> WaitingScreen(state, actions, now)
+          Phase.Ready -> Ready(state, nav, actions, now, extras)
+        }
       }
     }
     if (state.phase == Phase.Ready) nav.over?.let { OverPage(it, state, nav, actions) }

@@ -19,6 +19,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.App
 import com.tailscale.ipn.BuildConfig
+import com.tailscale.ipn.IPNService
 import com.tailscale.ipn.UninitializedApp
 import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.mdm.ShowHide
@@ -103,6 +104,7 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
       val firewallOnly: Boolean = false,
       val theme: ThemeChoice = ThemeChoice.System,
       val accent: Int = 0,
+      val hideHints: Boolean = false,
   )
 
   val nav = Navigator()
@@ -126,6 +128,7 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
                   ThemeChoice.entries.find { it.name == saved.getString(THEME, null) }
                       ?: ThemeChoice.System,
               accent = saved.getInt(ACCENT, 0),
+              hideHints = saved.getBoolean(HIDE_HINTS, false),
           )
       )
 
@@ -152,6 +155,7 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
               main.showExpiry,
               main.healthIcon,
               main.isVpnActive,
+              IPNService.vpnPermissionRevoked,
               MDMSettings.forceEnabled.flow,
               MDMSettings.exitNodeID.flow,
               MDMSettings.exitNodesPicker.flow,
@@ -270,10 +274,11 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
             dnsSuffix = name.substringAfter('.', ""),
             trusted = local.trusted,
             nameInBackground = local.nameInBackground,
-            firewall = local.firewall,
+            firewall = local.firewall.copy(revoked = IPNService.vpnPermissionRevoked.value),
             changes = ConnectionLog.changes.value,
             theme = local.theme,
             accent = local.accent,
+            hideHints = local.hideHints,
         )
   }
 
@@ -542,6 +547,11 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
             }
           }
 
+  fun setHideHints(hide: Boolean) {
+    saved.edit { putBoolean(HIDE_HINTS, hide) }
+    local.update { it.copy(hideHints = hide) }
+  }
+
   fun setTheme(theme: ThemeChoice) {
     saved.edit { putString(THEME, theme.name) }
     local.update { it.copy(theme = theme) }
@@ -607,6 +617,7 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
   }
 
   private companion object {
+    const val HIDE_HINTS = "hide-hints"
     const val TAG = "MemberViewModel"
     const val HOSTED = "https://controlplane.tailscale.com"
     const val JOIN_TIMEOUT_MS = 30_000L
