@@ -24,7 +24,7 @@ This page holds engineering choices about how ZTNET is built today. A part marke
 | The home router's HTTPS server | Proof that a network is a trusted home network |
 | [Headquarter](https://github.com/host39/headquarter) | Optional device agent, installed as its own process by `ztnet setup --hub` on Linux and OpenWrt. No release of the agent is pinned yet, so that step stops with a message |
 | [Proton Pack](https://github.com/atb00ker/proton-pack) | The lab's Proton exit node and the OpenWrt tunnel. ZTNET's apps hold no provider code |
-| [Palladium](https://github.com/atb00ker/palladium) | Nothing today. Planned: it owns the firewall on Linux and Android ([#130](https://github.com/host39/ztnet/issues/130), [#132](https://github.com/host39/ztnet/issues/132)) |
+| [Palladium](https://github.com/atb00ker/palladium) | Nothing today. Planned: it owns the firewall on Linux, Android and Windows ([#140](https://github.com/host39/ztnet/issues/140), [#130](https://github.com/host39/ztnet/issues/130), [#132](https://github.com/host39/ztnet/issues/132)) |
 | AI client | Reads the network through `ztnet-mcp` |
 
 ## Domain Model
@@ -59,10 +59,11 @@ There is no domain package. The records are small, and shared test vectors under
 
 Planned changes to this map:
 
-- The Linux build of `apps/firewall` loses nftables, the rules and Activity and gets a name for what is left. The `ztnet` package loses the `nftables` dependency. The Windows firewall stays ([#130](https://github.com/host39/ztnet/issues/130), after palladium [#102](https://github.com/atb00ker/palladium/issues/102)). Its long-term home is [open](IDEA.md#open-questions).
+- The Linux build of `apps/firewall` loses nftables, the rules and Activity and gets a name for what is left. The `ztnet` package loses the `nftables` dependency. The Windows firewall stays until [#140](https://github.com/host39/ztnet/issues/140) removes it ([#130](https://github.com/host39/ztnet/issues/130), after palladium [#102](https://github.com/atb00ker/palladium/issues/102)).
 - The desktop window replaces its Firewall page on Linux with pages for Headquarter and the firewall that use Palladium's service when it is there, one Proton entry and Hide Hints ([#131](https://github.com/host39/ztnet/issues/131)).
+- On Windows the service and the window lose the firewall. ZTNET keeps the network service, removes its own filters on update or uninstall and shows Palladium's rules when it is installed ([#140](https://github.com/host39/ztnet/issues/140), after palladium [#113](https://github.com/atb00ker/palladium/issues/113)). macOS keeps having no firewall.
 - Android is built in three variants with one app identity: ZTNET, ZTNET with Headquarter and ZTNET Full. Only Full holds a firewall, taken from a pinned commit of Palladium ([#132](https://github.com/host39/ztnet/issues/132)). The two larger ones include Headquarter's agent as a library ([#133](https://github.com/host39/ztnet/issues/133)).
-- Proton appears as one exit choice, through code in ZTNET that controls Proton's command line ([#136](https://github.com/host39/ztnet/issues/136)) or through Proton Pack on Linux ([#137](https://github.com/host39/ztnet/issues/137)), and on Android through a WireGuard tunnel inside ZTNET Full without patching Tailscale's engine ([#138](https://github.com/host39/ztnet/issues/138)). The Android part waits for an [open question](IDEA.md#open-questions).
+- Proton appears as one exit choice, through code in ZTNET that controls Proton's command line ([#136](https://github.com/host39/ztnet/issues/136)) or through Proton Pack on Linux ([#137](https://github.com/host39/ztnet/issues/137)), and on Android in ZTNET Full ([#138](https://github.com/host39/ztnet/issues/138)). Research there picks the phone's route first. The default until then is the Proton Pack container at home as the exit node, and a direct WireGuard tunnel inside the app, without patching Tailscale's engine, is allowed.
 
 ## Data
 
@@ -113,12 +114,12 @@ The records hold the reasons and rejected options. The date is the one the recor
 | [009](adr/009-windows-app-and-firewall.md) | Windows Filtering Platform from user space | No driver signing needed | Callout driver, Windows Firewall rules, own DNS proxy | Not dated |
 | [010](adr/010-macos-app.md) | macOS without firewall, service or root | No developer account | Launch daemon, pf | 2026-12-23 |
 
-[#129](https://github.com/host39/ztnet/issues/129) plans a record for the core and three optional agents, and changes to 003, 004 and 007. Until then those records describe the code as above.
+[#129](https://github.com/host39/ztnet/issues/129) plans a record for the core and three optional agents, and changes to 003, 004, 007 and the firewall part of 009. Until then those records describe the code as above.
 
 ## Risks
 
 - Proton's command line beside Tailscale is untested, and so is Proton Pack with a real account ([#135](https://github.com/host39/ztnet/issues/135)).
 - Real phones, desktop apps under GNOME or KDE and real routers are not all verified; each guide names its limits.
 - An upstream release can conflict with ZTNET's hooks and wait for a person ([#95](https://github.com/host39/ztnet/issues/95)).
-- The move of the firewall spans two repositories and depends on [open questions](IDEA.md#open-questions).
+- The move of the firewall spans two repositories, so their order of work matters.
 - Headscale administration through MCP waits for a stable Headscale 0.30.
