@@ -111,7 +111,10 @@ impl Device for Command {
         palladium::request(&request)
     }
 
-    fn backup_firewall_rules(&self, usage: FirewallRulesUse) -> Result<Option<Value>, String> {
+    fn backup_firewall_rules(
+        &self,
+        usage: FirewallRulesUse,
+    ) -> Result<Option<backup::FirewallBackup>, String> {
         if self.from_desktop && !palladium::desktop_may_use() {
             return Ok(None);
         }

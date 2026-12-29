@@ -21,6 +21,8 @@ use crate::tailscaled::local_api;
 
 const FORMAT: &str = "ztnet-backup";
 const VERSION: u64 = 1;
+#[cfg(target_os = "linux")]
+const VERSIONED_FIREWALL_BACKUP: u64 = 2;
 const MAX_SIZE: u64 = 1 << 20;
 /// What an empty control server address means to tailscaled.
 const HOSTED: &str = "https://controlplane.tailscale.com";
@@ -38,15 +40,23 @@ ask. After a reinstall sign in first (`ztnet setup`), then restore.";
 /// The backup file; Android reads and writes the same format for its own platform.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Backup {
+struct Backup<F = Rules> {
     format: String,
     version: u64,
     platform: String,
     created: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    firewall: Option<Rules>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    firewall: Option<F>,
     trusted: Trusted,
     network: Network,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum FirewallBackup {
+    Legacy(Rules),
+    #[cfg(target_os = "linux")]
+    Versioned(Value),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,6 +101,10 @@ fn parse(text: &str) -> Result<Backup, String> {
     if value["format"] != FORMAT {
         return Err("not a ZTNET backup".into());
     }
+    #[cfg(target_os = "linux")]
+    if value["version"] == VERSIONED_FIREWALL_BACKUP {
+        return refuse_versioned_restore(text, &value);
+    }
     if value["version"] != VERSION {
         return Err(format!("unknown format version {}", value["version"]));
     }
@@ -100,16 +114,41 @@ fn parse(text: &str) -> Result<Backup, String> {
     if !cfg!(target_os = "linux") || value.get("firewall").is_some() {
         require_firewall_apps(&value["firewall"])?;
     }
-    let backup: Backup = serde_json::from_value(value).map_err(|error| error.to_string())?;
+    let backup: Backup = serde_json::from_str(text).map_err(|error| error.to_string())?;
     if let Some(rules) = &backup.firewall {
         rules.validate().map_err(|error| error.to_string())?;
     }
-    if backup.created.chars().any(char::is_control) {
-        return Err("its date is not allowed".into());
-    }
-    backup.trusted.validate()?;
-    backup.network.validate()?;
+    backup.validate_settings()?;
     Ok(backup)
+}
+
+impl<F> Backup<F> {
+    fn validate_settings(&self) -> Result<(), String> {
+        if self.created.chars().any(char::is_control) {
+            return Err("its date is not allowed".into());
+        }
+        self.trusted.validate()?;
+        self.network.validate()
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn refuse_versioned_restore(text: &str, value: &Value) -> Result<Backup, String> {
+    if value["platform"] != PLATFORM {
+        return Err(format!("made on {}, not {PLATFORM}", value["platform"]));
+    }
+    let backup: Backup<crate::palladium::RulesExport> =
+        serde_json::from_str(text).map_err(|error| error.to_string())?;
+    let firewall = backup
+        .firewall
+        .as_ref()
+        .ok_or("it has no versioned firewall policy")?;
+    firewall.validate(&value["firewall"])?;
+    if firewall.is_legacy() {
+        return Err("format version 2 requires versioned firewall policy".into());
+    }
+    backup.validate_settings()?;
+    Err("this backup contains versioned Palladium policy and restoring it requires a versioned confirmation session unavailable in this version of ZTNET".into())
 }
 
 fn require_firewall_apps(rules: &Value) -> Result<(), String> {
@@ -436,16 +475,17 @@ fn private(path: &Path) -> io::Result<File> {
 }
 
 fn firewall_rules(device: &impl Device, usage: FirewallRulesUse) -> Result<Option<Rules>, String> {
-    device
-        .backup_firewall_rules(usage)?
-        .map(|rules| {
-            read_firewall_rules(rules)
-                .map_err(|error| format!("cannot read the current firewall rules: {error}"))
-        })
-        .transpose()
+    match device.backup_firewall_rules(usage)? {
+        None => Ok(None),
+        Some(FirewallBackup::Legacy(rules)) => Ok(Some(rules)),
+        #[cfg(target_os = "linux")]
+        Some(FirewallBackup::Versioned(_)) => Err(
+            "Restoring firewall rules to this Palladium service requires a versioned confirmation session.".into(),
+        ),
+    }
 }
 
-fn read_firewall_rules(value: Value) -> Result<Rules, String> {
+pub(crate) fn read_firewall_rules(value: Value) -> Result<Rules, String> {
     require_firewall_apps(&value)?;
     let rules: Rules = serde_json::from_value(value).map_err(|error| error.to_string())?;
     rules.validate().map_err(|error| error.to_string())?;
@@ -475,11 +515,11 @@ fn replace_firewall(rules: &Rules, device: &impl Device) -> Result<Option<u64>, 
     Ok(changed.pending)
 }
 
-fn current(
+fn current<F>(
     files: &TrustedFiles,
     tailscaled: &Tailscaled,
-    firewall: Option<Rules>,
-) -> Result<Backup, String> {
+    firewall: Option<F>,
+) -> Result<Backup<F>, String> {
     let trusted = files.read()?;
     let exit_paused = trusted.home == Home::Exit && !files.paused()?.is_empty();
     let seconds = SystemTime::now()
@@ -521,12 +561,27 @@ pub fn document(device: &impl Device) -> Result<String, String> {
     let backup = current(
         &TrustedFiles::new(),
         &Tailscaled::read()?,
-        firewall_rules(device, FirewallRulesUse::Backup)?,
+        device.backup_firewall_rules(FirewallRulesUse::Backup)?,
     )?;
+    #[cfg(target_os = "linux")]
+    let backup = if matches!(backup.firewall, Some(FirewallBackup::Versioned(_))) {
+        Backup {
+            version: VERSIONED_FIREWALL_BACKUP,
+            ..backup
+        }
+    } else {
+        backup
+    };
     if backup.firewall.is_some() {
         refuse_lost(device)?;
     }
-    serde_json::to_string_pretty(&backup).map_err(|error| error.to_string())
+    let text = serde_json::to_string_pretty(&backup).map_err(|error| error.to_string())?;
+    #[cfg(target_os = "linux")]
+    if backup.version == VERSIONED_FIREWALL_BACKUP && text.len() as u64 >= MAX_SIZE {
+        // The file writer includes a trailing newline.
+        return Err("the versioned backup exceeds the 1 MiB archive size limit".into());
+    }
+    Ok(text)
 }
 
 fn save(target: &str, text: &str) -> Result<(), String> {
