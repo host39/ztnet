@@ -7,9 +7,10 @@
 # - an agent package that does not match the pin is refused;
 # - concurrent setup with --hub installs, configures and enrolls the agent once against a
 #   stand-in hub, while network-only setup bypasses the agent lock;
-# - the device policy offers `logs.journal` and `net.tailnet`.
+# - the device policy offers `logs.journal` and `net.tailnet`;
+# - an optional second fixture package upgrades the agent without changing its enrollment or Palladium access.
 #
-#   scripts/test-linux-package.sh <headquarter-agent.deb> <ztnet-firewalld> [image]
+#   scripts/test-linux-package.sh <headquarter-agent.deb> <ztnet-firewalld> [image] [upgrade-fixture.deb]
 #
 # The helper is a build for this machine's architecture. The image defaults to debian:trixie.
 # Needs Docker. The container reads the agent's version and SHA-256 into a test pin and builds the
@@ -22,21 +23,29 @@ if [[ "${1-}" != --inside ]]; then
   agent=${1-}
   helper=${2-}
   image=${3:-debian:trixie}
-  [[ -f "$agent" && -f "$helper" ]] || {
-    echo "Usage: $0 <headquarter-agent.deb> <ztnet-firewalld> [image]" >&2
+  upgrade=${4-}
+  [[ -f "$agent" && -f "$helper" && ( -z $upgrade || -f $upgrade ) ]] || {
+    echo "Usage: $0 <headquarter-agent.deb> <ztnet-firewalld> [image] [upgrade-fixture.deb]" >&2
     exit 2
   }
   agent=$(realpath "$agent")
   helper=$(realpath "$helper")
+  upgrade_mount=()
+  if [[ -n $upgrade ]]; then
+    upgrade_mount=(-v "$(realpath "$upgrade"):/agent-upgrade.deb:ro")
+    upgrade=/agent-upgrade.deb
+  fi
   # Host networking and the proxy variables, so apt works behind a proxy too.
   exec docker run --rm --network host \
     -e http_proxy="${http_proxy:-${HTTP_PROXY-}}" -e https_proxy="${https_proxy:-${HTTPS_PROXY-}}" \
-    -v "$ROOT:/src:ro" -v "$agent:/agent.deb:ro" -v "$helper:/ztnet-firewalld:ro" "$image" \
-    bash /src/scripts/test-linux-package.sh --inside /agent.deb /ztnet-firewalld
+    -v "$ROOT:/src:ro" -v "$agent:/agent.deb:ro" -v "$helper:/ztnet-firewalld:ro" \
+    "${upgrade_mount[@]}" "$image" \
+    bash /src/scripts/test-linux-package.sh --inside /agent.deb /ztnet-firewalld "$upgrade"
 fi
 
 agent=$2
 helper=$3
+upgrade=${4-}
 export DEBIAN_FRONTEND=noninteractive
 work=$(mktemp -d)
 cd "$work"
@@ -286,6 +295,44 @@ mv "$custom_state/saved-state.json" "$custom_state/state.json"
 [[ "$(runuser -u headquarter-agent -- headquarter-agent status)" == "$expected_status" ]] ||
   die "setup altered the key after a status failure"
 check "a broken enrollment is reported without trying to reenroll"
+
+if [[ -n $upgrade ]]; then
+  upgrade_version=$(dpkg-deb --field "$upgrade" Version)
+  [[ $(dpkg-deb --field "$upgrade" Architecture) == "$arch" ]] ||
+    die "the upgrade fixture is not for $arch"
+  dpkg --compare-versions "$upgrade_version" gt "$version" ||
+    die "the second fixture is not newer than the first"
+  printf 'version=%s\nsha256_%s=%s\n' "$upgrade_version" "$arch" "$(sha256sum "$upgrade" | cut -d' ' -f1)" \
+    > "$installed_pin"
+
+  # Simulate the access files of a machine with Palladium installed. Never grant
+  # extra group membership when installing or upgrading an ordinary agent.
+  groupadd --system palladium
+  mkdir -m 0750 /etc/palladium
+  grants=/etc/palladium/firewall-grants.json
+  printf '{"version":1,"principals":[]}\n' > "$grants"
+  config_before=$(sha256sum "$agent_config")
+  config_mode_before=$(stat -c '%a %U %G' "$agent_config")
+  state_before=$(sha256sum "$custom_state/state.json")
+  grants_before=$(sha256sum "$grants")
+  ztnet setup --auth-key-file auth-key --hub "127.0.0.1:$port" --enroll-token-file unused-token \
+    --agent-package "$upgrade" > upgraded
+  grep -q "already enrolled" upgraded || die "the upgrade did not reuse the existing enrollment"
+  [[ "$(dpkg-query --show --showformat='${Version}' headquarter-agent)" == "$upgrade_version" ]] ||
+    die "the agent package was not upgraded"
+  [[ "$(runuser -u headquarter-agent -- headquarter-agent status)" == "$expected_status" ]] ||
+    die "the upgrade changed the enrollment"
+  [[ "$(sha256sum "$agent_config")" == "$config_before" ]] || die "the upgrade changed the agent configuration"
+  [[ "$(stat -c '%a %U %G' "$agent_config")" == "$config_mode_before" ]] ||
+    die "the upgrade changed agent configuration permissions"
+  [[ "$(sha256sum "$custom_state/state.json")" == "$state_before" ]] || die "the upgrade rewrote enrollment state"
+  [[ "$(sha256sum "$grants")" == "$grants_before" ]] || die "the upgrade changed Palladium grants"
+  if id -nG headquarter-agent | tr ' ' '\n' | grep -Fxq palladium; then
+    die "the upgrade added the agent to the Palladium group"
+  fi
+  [[ "$(grep -cFx "hub: enrollment request" hub.log)" == 1 ]] || die "the upgrade attempted to enroll again"
+  check "the newer fixture replaces the package and preserves enrollment, configuration and Palladium access"
+fi
 
 
 apt-get purge -qq --yes ztnet >/dev/null

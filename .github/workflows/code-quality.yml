@@ -420,12 +420,15 @@ jobs:
         run: |
           cargo build --locked --release -p headquarter-agent
           bash scripts/agent-deb.sh 0.0.0 "$TARGET" target/release/headquarter-agent ../agent
+          bash scripts/agent-deb.sh 0.0.1 "$TARGET" target/release/headquarter-agent ../agent
 
       - name: Package check
         env:
           IMAGE: ${{ matrix.image }}
           ARCH: ${{ matrix.arch }}
-        run: bash scripts/test-linux-package.sh "agent/headquarter-agent_0.0.0_$ARCH.deb" "target/$TARGET/release/ztnet-firewalld" "$IMAGE"
+        run: |
+          bash scripts/test-linux-package.sh "agent/headquarter-agent_0.0.0_$ARCH.deb" \
+            "target/$TARGET/release/ztnet-firewalld" "$IMAGE" "agent/headquarter-agent_0.0.1_$ARCH.deb"
 
   desktop:
     name: Linux desktop app
