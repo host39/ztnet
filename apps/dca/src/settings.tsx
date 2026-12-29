@@ -1,3 +1,4 @@
+import { ContainerPanel } from "@app/containers";
 import { useApp } from "@app/context";
 import { ActivityPage, FirewallPage } from "@app/firewall-page";
 import { Mark } from "@app/icons";
@@ -215,10 +216,16 @@ export function Settings() {
 }
 
 function OptionalServices() {
-  const { state, app, say } = useApp();
+  const { state, app, openRule, say } = useApp();
   const [hidden, setHidden] = useState(hintsHidden);
-  const [open, setOpen] = useState<OptionalPanel>(null);
+  const [panel, setPanel] = useState<OptionalPanel>(null);
+  const setOpen = (next: OptionalPanel) => {
+    if (app) openRule("");
+    setPanel(next);
+  };
   const available = state.firewall !== null;
+  // Search can open an application rule while another integration panel is visible.
+  const open = available && app ? "rules" : panel;
   const installed = available || state.palladium_installed;
   const guide = (address: string) => {
     invoke("open_sign_in", { address }).catch((error) => say(String(error)));
@@ -250,7 +257,8 @@ function OptionalServices() {
           />
         </Row>
       </Card>
-      {available && (open === "rules" || (app && open === null)) && <FirewallPage embedded />}
+      {installed && open === "containers" && <ContainerPanel key={String(available)} />}
+      {available && open === "rules" && <FirewallPage embedded />}
       {available && open === "activity" && (
         <>
           {state.firewall?.activity_error && (
@@ -263,7 +271,7 @@ function OptionalServices() {
   );
 }
 
-type OptionalPanel = "rules" | "activity" | null;
+type OptionalPanel = "rules" | "activity" | "containers" | null;
 
 function OptionalFirewall({
   panel: open,
@@ -283,13 +291,18 @@ function OptionalFirewall({
         ? "On"
         : "Not Enforced"
     : installed
-      ? "Unavailable"
+      ? "App Controls Unavailable"
       : "Not Installed";
   const guide = (address: string) => {
     invoke("open_sign_in", { address }).catch((error) => say(String(error)));
   };
   return (
     <Row title="Firewall" note={`Palladium · ${firewallStatus}`}>
+      {installed && (
+        <Button onClick={() => setOpen(open === "containers" ? null : "containers")}>
+          Containers
+        </Button>
+      )}
       {available ? (
         <>
           <Button onClick={() => setOpen(open === "rules" ? null : "rules")}>Rules</Button>
@@ -297,7 +310,7 @@ function OptionalFirewall({
         </>
       ) : (
         <>
-          {installed && state.firewall_error && (
+          {installed && open !== "containers" && state.firewall_error && (
             <details>
               <summary>Details</summary>
               <span className="note">{state.firewall_error}</span>

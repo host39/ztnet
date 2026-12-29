@@ -1094,3 +1094,194 @@ fn hides_unrelated_markers() {
         }
     }
 }
+
+fn container_view(
+    access: Value,
+    inventory: Value,
+    policy: Value,
+    current: Value,
+) -> Result<Value, Value> {
+    let mut frames = vec![
+        discovery(access.clone()),
+        (json!({"version":2,"op":"workloads"}), inventory),
+        (json!({"version":2,"op":"rules"}), policy),
+    ];
+    if access["result"]["permissions"]
+        .as_array()
+        .unwrap()
+        .contains(&json!("status.read"))
+    {
+        frames.push((
+            json!({"version":2,"op":"status"}),
+            fixture("status_without_activity_grant"),
+        ));
+    }
+    frames.push(discovery(current));
+    conversation(
+        &Client::default(),
+        json!({"version":2,"op":"containers"}),
+        frames,
+    )
+}
+
+#[test]
+fn joins_container_policy_by_typed_id_only() {
+    let access = container_access();
+    let mut inventory = container_read("workloads");
+    let rows = inventory["result"]["workloads"].as_array_mut().unwrap();
+    let mut second = rows[0].clone();
+    second["owner_uid"] = json!(1000);
+    second["target"]["id"] = json!("c2");
+    rows.push(second);
+    rows.push(json!({"target":{"kind":"application","id":"c1"},"display_name":"private"}));
+    let mut policy = container_read("rules");
+    policy["result"]["rules"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!({
+            "target":{"kind":"application","id":"c2"},"coverage":"inactive",
+            "saved_mode":"limit","effective_mode":null,"sites":["private.example"]
+        }));
+    let view = container_view(
+        access.clone(),
+        inventory.clone(),
+        policy.clone(),
+        access.clone(),
+    )
+    .unwrap();
+    assert_eq!(view["inventory_available"], true);
+    assert_eq!(
+        view["status"]["on"],
+        fixture("status_without_activity_grant")["result"]["on"]
+    );
+    assert_eq!(view["containers"].as_array().unwrap().len(), 2);
+    for (index, uid) in [0, 1000].into_iter().enumerate() {
+        let row = &view["containers"][index];
+        assert_eq!(row["workload"]["name"], "worker");
+        assert_eq!(row["workload"]["owner_uid"], uid);
+        assert!(row["saved_mode"].is_null());
+        assert_eq!(row["pending"], index == 0);
+    }
+    for hidden in ["watcher", "private", "revision", "activity", "sites"] {
+        assert!(!view.to_string().contains(hidden));
+    }
+    inventory["result"]["workloads"][1]["target"]["id"] = json!("c1");
+    assert_eq!(
+        container_view(access.clone(), inventory, policy, access).unwrap_err()["code"],
+        "invalid_response"
+    );
+}
+
+#[test]
+fn shows_offline_rules_without_status_or_inventory() {
+    let mut access = container_access();
+    access["result"]["permissions"] = json!(["policy.read"]);
+    access["result"]["revisions"]["inventory_revision"] = Value::Null;
+    let mut inventory = container_read("workloads");
+    inventory["result"]["inventory_revision"] = Value::Null;
+    inventory["result"]["workloads"] = json!([]);
+    let mut policy = container_read("rules");
+    policy["result"]["inventory_revision"] = Value::Null;
+    policy["result"]["rules"][0] = json!({"target":{"kind":"container","id":"c1"},
+        "saved_mode":"allow","effective_mode":null,"coverage":"offline"});
+    let view = container_view(
+        access.clone(),
+        inventory.clone(),
+        policy.clone(),
+        access.clone(),
+    )
+    .unwrap();
+    assert_eq!(
+        view,
+        json!({"inventory_available":false,"status":null,"containers":[
+            {"id":"c1","workload":null,"saved_mode":"allow","pending":false,"coverage":"offline"}
+        ]})
+    );
+    let mut changed = access.clone();
+    changed["result"]["revisions"]["status_revision"] = json!("status-8");
+    assert_eq!(
+        container_view(access, inventory, policy, changed).unwrap_err()["code"],
+        "stale_read"
+    );
+}
+
+#[test]
+fn discards_mixed_container_views() {
+    let access = container_access();
+    let inventory = container_read("workloads");
+    let policy = container_read("rules");
+    let mut denied = access.clone();
+    denied["result"]["permissions"] = json!(["status.read"]);
+    assert_eq!(
+        run("containers", vec![denied.clone()]).unwrap_err()["code"],
+        "permission_denied"
+    );
+    assert_eq!(
+        run("containers", vec![fixture("capabilities")]).unwrap_err()["code"],
+        "unsupported"
+    );
+    let mut restarted = access.clone();
+    restarted["result"]["revisions"]["inventory_revision"] = json!("new");
+    let mut mixed = policy.clone();
+    mixed["result"]["rules_revision"] = json!("new");
+    for (reply, current) in [
+        (policy.clone(), denied),
+        (policy, restarted),
+        (mixed, access.clone()),
+    ] {
+        assert_eq!(
+            container_view(access.clone(), inventory.clone(), reply, current).unwrap_err()["code"],
+            "stale_read"
+        );
+    }
+}
+
+#[test]
+fn requires_policy_discovery_stamps() {
+    let mut access = container_access();
+    access["result"]["permissions"] = json!(["policy.read"]);
+    let mut missing = access.clone();
+    missing["result"]["revisions"]["status_revision"] = Value::Null;
+    // 906858f049be omits this marker for policy-only discovery. We cannot
+    // safely bracket a combined read, even if both policy replies agree.
+    for memory in [0, 64] {
+        missing["result"]["cache"]["max_memory_mb"] = json!(memory);
+        assert_eq!(
+            run("containers", vec![missing.clone()]).unwrap_err()["code"],
+            "unsupported"
+        );
+    }
+    let mut inventory = container_read("workloads");
+    let mut policy = container_read("rules");
+    missing["result"]["cache"] = access["result"]["cache"].clone();
+    assert_eq!(
+        container_view(access.clone(), inventory.clone(), policy.clone(), missing).unwrap_err()["code"],
+        "stale_read"
+    );
+    for marker in [Value::Null, json!(" "), json!("different")] {
+        inventory["result"]["status_revision"] = marker.clone();
+        assert_eq!(
+            container_view(
+                access.clone(),
+                inventory.clone(),
+                policy.clone(),
+                access.clone()
+            )
+            .unwrap_err()["code"],
+            "stale_read"
+        );
+    }
+    for value in [&mut access, &mut inventory, &mut policy] {
+        let data = &mut value["result"];
+        let fields = if data.get("revisions").is_some() {
+            &mut data["revisions"]
+        } else {
+            data
+        };
+        fields["status_revision"] = json!(" ");
+    }
+    assert_eq!(
+        container_view(access.clone(), inventory, policy, access).unwrap_err()["code"],
+        "stale_read"
+    );
+}
