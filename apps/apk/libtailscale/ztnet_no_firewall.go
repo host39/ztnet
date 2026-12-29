@@ -36,9 +36,6 @@ func (b *backend) startFirewallOnly()      { b.devices.Shutdown() }
 func (b *backend) firewallCloseTUNs()      { b.CloseTUNs() }
 func (b *backend) firewallFallback() bool  { return false }
 func (b *backend) firewallNetworkChanged() {}
-func (b *backend) firewallAddRoutes(VPNServiceBuilder, *router.Config) error {
-	return nil
-}
 
 func (b *backend) firewallWrap(dev tun.Device, _ *router.Config, _ *dns.OSConfig) tun.Device {
 	return dev
