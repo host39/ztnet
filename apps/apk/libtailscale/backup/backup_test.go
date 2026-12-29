@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -145,7 +146,7 @@ func TestRoundTrip(t *testing.T) {
 	if backupFirewallEnabled && len(plan.Skipped) != 0 {
 		t.Errorf("skipped %v", plan.Skipped)
 	} else if !backupFirewallEnabled &&
-		(len(plan.Skipped) != 1 || !strings.Contains(plan.Skipped[0], "ZTNET Full") || device.rules != `{"apps":[]}`) {
+		(len(plan.Skipped) != 1 || !strings.Contains(plan.Skipped[0], "skipped in this ZTNET variant") || device.rules != `{"apps":[]}`) {
 		t.Errorf("network-only restore did not preserve the firewall rules: %v, %s", plan.Skipped, device.rules)
 	}
 	if device.prefs.ExitNodeID != "n2" {
@@ -233,6 +234,74 @@ func TestPreserveRulesFromNetworkOnlyBackup(t *testing.T) {
 			exported.Firewall.Apps == nil || len(exported.Firewall.Apps) != 0 {
 			t.Fatalf("network-only backup must export the unavailable marker and an empty list: %+v", exported)
 		}
+	}
+}
+
+func TestVersionedFirewallBackup(t *testing.T) {
+	const policy = `{"version":2,"apps":[
+		{"app":"org.example.allowlist","mode":"limit","sites":["10.0.0.8","fd00::8","peer.example"],
+		 "networks":{"wifi":true,"mobile":false}},
+		{"app":"org.example.denylist","mode":"except","sites":["100.64.0.8","198.51.100.8"],"skip_exit":true}
+	]}`
+	device := newFake("Running")
+	device.rules = `{"apps":[{"app":"org.example.previous","mode":"block"}]}`
+	saved := device.rules
+	backup := load(t).Valid
+	backup["firewall"] = json.RawMessage(policy)
+	backup["network"].(map[string]any)["accept_dns"] = false
+	device.prefs.CorpDNS = true
+	plan, err := Restore(device, encode(t, backup), now)
+	if backupFirewallEnabled {
+		if err == nil || device.changed != 0 || !device.prefs.CorpDNS || device.rules != saved {
+			t.Fatalf("the pinned Full engine must refuse v2 without changes: %+v, %v", plan, err)
+		}
+		return
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	if device.prefs.CorpDNS || device.rules != saved || device.changed != 2 ||
+		plan.Backup.Firewall != nil || !slices.Contains(plan.Skipped, "firewall rules: skipped in this ZTNET variant") {
+		t.Fatalf("network-only restore should skip v2 rules and apply DNS: %+v", plan)
+	}
+	backup["firewall"] = json.RawMessage(`{"version":2,"apps":[]}`)
+	if _, err := Parse(encode(t, backup)); err != nil {
+		t.Fatalf("an explicit empty v2 app list is valid: %v", err)
+	}
+	backup["firewall"] = json.RawMessage(`{"version":1,"apps":[{"app":"org.example.other","mode":"block"}]}`)
+	plan, err = Restore(device, encode(t, backup), now)
+	if err != nil || device.rules != saved || plan.Backup.Firewall != nil {
+		t.Fatalf("network-only restore should also skip explicit v1 rules: %+v, %v", plan, err)
+	}
+}
+
+func TestRejectsDamagedVersionedFirewallBackup(t *testing.T) {
+	for name, policy := range map[string]string{
+		"unknown version":            `{"version":3,"apps":[]}`,
+		"string version":             `{"version":"2","apps":[]}`,
+		"null version":               `{"version":null,"apps":[]}`,
+		"duplicate version 1 then 2": `{"version":1,"version":2,"apps":[]}`,
+		"duplicate version 2 then 1": `{"version":2,"version":1,"apps":[]}`,
+		"missing apps":               `{"version":2}`,
+		"null apps":                  `{"version":2,"apps":null}`,
+		"invalid apps":               `{"version":2,"apps":{}}`,
+		"duplicate apps":             `{"version":2,"apps":[],"apps":[]}`,
+		"unknown policy key":         `{"version":2,"apps":[],"containers":[]}`,
+		"null app entry":             `{"version":2,"apps":[null]}`,
+		"missing mode":               `{"version":2,"apps":[{"app":"org.example.app"}]}`,
+		"unknown app key":            `{"version":2,"apps":[{"app":"org.example.app","mode":"allow","activity":[]}]}`,
+		"duplicate app key":          `{"version":2,"apps":[{"app":"org.example.app","mode":"allow","mode":"block"}]}`,
+		"null site entry":            `{"version":2,"apps":[{"app":"org.example.app","mode":"limit","sites":[null]}]}`,
+		"incomplete networks":        `{"version":2,"apps":[{"app":"org.example.app","mode":"allow","networks":{"wifi":true}}]}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			backup := load(t).Valid
+			backup["firewall"] = json.RawMessage(policy)
+			device := newFake("Running")
+			if _, err := Restore(device, encode(t, backup), now); err == nil || device.changed != 0 {
+				t.Fatal("accepted a damaged versioned firewall document")
+			}
+		})
 	}
 }
 
