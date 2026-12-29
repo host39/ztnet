@@ -32,7 +32,7 @@ ZTNET's value is a simpler member experience and a few home lab controls on top 
 - gRPC is removed in 0.30 and the old `/api/v1` is removed in 0.33.
 - Exit routes need both `0.0.0.0/0` and `::/0` approved; grants, ACL validation, DNS, `tailscale cert` and `tailscale serve` HTTPS are covered.
 
-**No official Headscale admin UI.** Headscale ships a CLI and an API. 0.30 adds a small `/admin` page that only lists devices waiting for approval. Full web UIs exist as community projects (Headplane is the most complete), which the Headscale docs list as not maintained by the Headscale authors. Hosted Tailscale has its own admin console.
+**No official Headscale admin UI.** Headscale ships a CLI and an API. With device approval enabled, 0.30 serves a static `/admin` page with commands an administrator can run on the server. Community web UIs include Headplane. Hosted Tailscale has its own admin console. See [Headscale administration and member visibility](../access.md#headscale-administration-and-member-visibility) for the versioned evaluation.
 
 **Upstream security cadence.** Tailscale publishes security bulletins often (TS-2026-002 to TS-2026-018 by December 2026), fixed in patch releases on the current stable branch. Several were in features ZTNET leaves out of scope (Tailscale SSH, the web interface, Serve, the Kubernetes operator); others were in routing and access checks that ZTNET does use. Staying on the newest patch release matters more than any feature work.
 
@@ -60,7 +60,7 @@ ZTNET's value is a simpler member experience and a few home lab controls on top 
 ### Negative
 
 - ZTNET's look and behavior are bound to upstream's UI code; large UI changes mean larger patches and more sync conflicts. Keep them small.
-- Headscale admin through MCP waits for Headscale 0.30 stable; until then Headscale administration is CLI only.
+- Headscale admin through MCP waits for Headscale 0.30 stable. The CLI remains the default for Headscale administration.
 - The sync is still a manual step until the follow-up automation exists.
 
 ## Follow-Ups
