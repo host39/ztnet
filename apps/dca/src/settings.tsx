@@ -1,6 +1,7 @@
+import { ActivityPanel } from "@app/activity-panel";
 import { ContainerPanel } from "@app/containers";
 import { useApp } from "@app/context";
-import { ActivityPage, FirewallPage } from "@app/firewall-page";
+import { FirewallPage } from "@app/firewall-page";
 import { Mark } from "@app/icons";
 import {
   HOSTED,
@@ -259,14 +260,7 @@ function OptionalServices() {
       </Card>
       {installed && open === "containers" && <ContainerPanel key={String(available)} />}
       {available && open === "rules" && <FirewallPage embedded />}
-      {available && open === "activity" && (
-        <>
-          {state.firewall?.activity_error && (
-            <Notice tone="warning">{state.firewall.activity_error}</Notice>
-          )}
-          <ActivityPage embedded />
-        </>
-      )}
+      {installed && open === "activity" && <ActivityPanel key={String(available)} />}
     </>
   );
 }
@@ -303,14 +297,15 @@ function OptionalFirewall({
           Containers
         </Button>
       )}
-      {available ? (
+      {available && (
+        <Button onClick={() => setOpen(open === "rules" ? null : "rules")}>Rules</Button>
+      )}
+      {installed && (
+        <Button onClick={() => setOpen(open === "activity" ? null : "activity")}>Activity</Button>
+      )}
+      {!available && (
         <>
-          <Button onClick={() => setOpen(open === "rules" ? null : "rules")}>Rules</Button>
-          <Button onClick={() => setOpen(open === "activity" ? null : "activity")}>Activity</Button>
-        </>
-      ) : (
-        <>
-          {installed && open !== "containers" && state.firewall_error && (
+          {installed && open === null && state.firewall_error && (
             <details>
               <summary>Details</summary>
               <span className="note">{state.firewall_error}</span>

@@ -20,6 +20,8 @@ Install [Palladium](https://github.com/atb00ker/palladium) separately to restric
 
 In **Settings → Optional Integrations → Containers**, the desktop reads container policy from Palladium's local version 2 API. This view requires `policy.read` and a service that supplies status revisions. Host status also requires `status.read`. Compare the target IDs when names repeat. A saved rule or pending change does not mean Palladium enforces it. The view is read-only and shows offline rules even when inventory is unavailable. Use **Rules** for application edits.
 
+Under **Activity**, open **Device History** to read the records Palladium retains on this device. This requires `activity.read` and a service with incremental Activity support. Destinations require `destinations.read`. Search and filter on the device, use **Older Page** to browse earlier records, or **Refresh** to return to the newest page. Switching away clears the temporary view. **Blocked Attempts** remains available with the existing application controls. The sidebar's **Activity** page shows connection changes.
+
 Upgrading removes the retired ZTNET firewall table. If you kept custom rules, copy `/etc/ztnet/firewall.json` before purging ZTNET. After starting the Palladium firewall service, use Palladium's import tools or review and apply the old rule document with `sudo palladium-firewalld set /etc/ztnet/firewall.json`. Palladium keeps its own rule file. Review the rules before replacing any rules you already saved in Palladium.
 
 ## Setup
