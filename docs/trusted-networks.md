@@ -9,6 +9,8 @@ While ZTNET is paused, its on/off switch stays on. With Exit Node Off chosen for
 
 On Linux, the optional Palladium firewall and Headquarter agent run independently of Pause At Home. On Android Full, an enabled local firewall stays on while the private network tunnel pauses.
 
+A Proton Pack device that advertises a Tailscale exit follows the same Exit Node Off setting as other exit nodes. If you turn the tunnel off at home, leaving restores the exit preference for the next time you connect. The tunnel stays off until you turn it on.
+
 ## How a Network Is Trusted
 
 A trusted network has a name, an optional Wi-Fi name and a router check: an HTTPS server on that network (the gateway's port 443 by default) and the pin of its TLS key, taken when the network is added. After each network change the device asks that server for its key over the network itself, never through the tunnel: the connection is bound to the interface that leads to the internet outside every VPN, by a default route of either IP family or by routes that cover the internet together, so a tailnet or VPN route to the same address does not count. Two limits: an IPsec VPN that works by policies instead of an interface of its own (strongSwan or libreswan without XFRM interfaces) still catches the check, and a name in `--check` is looked up by the system's resolver, so give an address where the tailnet or an exit node sets the DNS server. A network that only copies the Wi-Fi name is not trusted. Mobile data never is.
