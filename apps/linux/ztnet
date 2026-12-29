@@ -210,6 +210,8 @@ setup_agent() (
   esac
   if [[ -d /run/systemd/system ]]; then
     systemctl enable --now headquarter-agent.service 8>&-
+    systemctl is-active --quiet headquarter-agent.service 8>&- ||
+      fail "check why headquarter-agent.service did not start: systemctl status headquarter-agent.service"
   else
     echo "ztnet: systemd is not running; start headquarter-agent by other means"
   fi

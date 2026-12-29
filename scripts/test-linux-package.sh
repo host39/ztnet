@@ -9,6 +9,7 @@
 #   stand-in hub, while network-only setup bypasses the agent lock;
 # - the device policy offers `logs.journal` and `net.tailnet`;
 # - an optional second fixture package upgrades the agent without changing its enrollment or Palladium access.
+# - setup checks the service is active when a systemd start command succeeds.
 #
 #   scripts/test-linux-package.sh <headquarter-agent.deb> <ztnet-firewalld> [image] [upgrade-fixture.deb]
 #
@@ -334,6 +335,33 @@ if [[ -n $upgrade ]]; then
   check "the newer fixture replaces the package and preserves enrollment, configuration and Palladium access"
 fi
 
+mkdir -p /run/systemd
+mkdir fake-systemd /run/systemd/system
+cat > fake-systemd/systemctl <<'STUB'
+#!/bin/sh
+case "$*" in
+  'enable --now headquarter-agent.service') touch service-start-requested ;;
+  'is-active --quiet headquarter-agent.service')
+    rm service-start-requested && [ "$ZTNET_TEST_AGENT_ACTIVE" = yes ]
+    ;;
+  *) exit 2 ;;
+esac
+STUB
+chmod 0755 fake-systemd/systemctl
+if ZTNET_TEST_AGENT_ACTIVE=no PATH="$work/fake-systemd:$work/no-download:$PATH" \
+  ztnet setup --auth-key-file auth-key --hub "127.0.0.1:$port" --enroll-token-file unused-token \
+  > inactive 2>error; then
+  die "setup reported success when the Headquarter service was skipped"
+fi
+grep -q "systemctl status headquarter-agent.service" error || die "unexpected error: $(cat error)"
+ZTNET_TEST_AGENT_ACTIVE=yes PATH="$work/fake-systemd:$work/no-download:$PATH" \
+  ztnet setup --auth-key-file auth-key --hub "127.0.0.1:$port" --enroll-token-file unused-token \
+  > active
+rmdir /run/systemd/system
+[[ "$(runuser -u headquarter-agent -- headquarter-agent status)" == "$expected_status" ]] ||
+  die "the service check changed the enrollment"
+[[ "$(grep -cFx "hub: enrollment request" hub.log)" == 1 ]] || die "the service check enrolled again"
+check "setup checks whether systemd started the Headquarter service and keeps enrollment"
 
 apt-get purge -qq --yes ztnet >/dev/null
 ! installed ztnet || die "ztnet is still installed"

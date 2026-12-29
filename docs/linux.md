@@ -50,7 +50,7 @@ Setup runs these steps, stopping at the first failure:
 2. **Agent package**, only with `--hub`. It downloads `headquarter-agent_<version>_<arch>.deb` of the pinned release from Headquarter's GitHub release (or takes `--agent-package`), checks its SHA-256 against the pin for this machine's architecture, verifies the package name, version and architecture, and installs it with `apt-get`, which brings its dependencies. If dpkg reports the matching version and architecture as installed, setup reuses it without a download. An explicit `--agent-package` still goes through verification.
 3. **Agent config.** Writes `/etc/headquarter-agent/config.json` with the hub (`0640 root:headquarter-agent`), or keeps an existing one.
 4. **Enrollment.** Checks enrollment using the agent's own status command. Setup keeps existing enrollment, including a custom state directory. If status cannot be read, setup reports the problem before enrolling. For a fresh agent it runs `headquarter-agent enroll` as the agent's own user with the token on standard input.
-5. **Service.** `systemctl enable --now headquarter-agent`.
+5. **Service.** Setup enables and starts `headquarter-agent.service` and checks that systemd reports it active. If you relocate agent state, the unit's start condition and writable directories must point to the relocated state.
 
 Running setup again with the same options is safe: `tailscale up` with unchanged settings changes nothing, and the agent keeps its config and enrollment.
 
