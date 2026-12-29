@@ -20,18 +20,19 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
-text, widget = sys.argv[1:]
+text, widget, attribute = sys.argv[1:]
 root = ET.fromstring(sys.stdin.read())
 for node in root.iter("node"):
     if widget and node.get("class") != widget:
         continue
-    labels = (node.get("text", ""), node.get("content-desc", ""))
+    keys = (attribute,) if attribute else ("text", "content-desc")
+    labels = (node.get(key, "") for key in keys)
     if any(label == text or label.startswith((text + ", ", text + "\n")) for label in labels):
         left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
         print((left + right) // 2, (top + bottom) // 2)
         sys.exit()
 sys.exit(1)
-' "$1" "${2:-}"
+' "$1" "${2:-}" "${3:-}"
 }
 
 locate() {
@@ -268,11 +269,17 @@ JSON
   adb shell pm clear "$pkg" >/dev/null
   adb shell appops set "$pkg" ACTIVATE_VPN allow
   launch
-  tap "Self-Hosted"
-  locate "Server Address" android.widget.EditText >/dev/null ||
-    fail "Self-Hosted did not show the server address field"
   if [[ -n $screens ]]; then
     mkdir -p "$screens"
+    adb exec-out screencap -p > "$screens/headscale-server-type.png"
+  fi
+  tap "Self-Hosted" android.widget.RadioButton
+  if [[ -n $screens ]]; then
+    # Keep the form and accessibility tree before entering an enrollment token,
+    # even when this build cannot find one of the inputs.
+    if adb shell uiautomator dump /data/local/tmp/ztnet-variant.xml >/dev/null 2>&1; then
+      adb exec-out cat /data/local/tmp/ztnet-variant.xml > "$screens/headscale-join.xml"
+    fi
     adb exec-out screencap -p > "$screens/headscale-join.png"
   fi
   dismiss_keyboard() {
@@ -280,11 +287,12 @@ JSON
     ime=$(adb shell dumpsys input_method)
     if [[ $ime == *mInputShown=true* ]]; then adb shell input keyevent KEYCODE_BACK; fi
   }
-  tap "Server Address" android.widget.EditText
+  shows_after_scroll "Server Address" '' content-desc
+  tap "Server Address" '' content-desc
   adb shell input text 'http://10.0.2.2:37641'
   dismiss_keyboard
-  shows_after_scroll "Invite Token" android.widget.EditText
-  tap "Invite Token" android.widget.EditText
+  shows_after_scroll "Invite Token" '' content-desc
+  tap "Invite Token" '' content-desc
   adb shell input text "$token"
   unset token
   dismiss_keyboard
