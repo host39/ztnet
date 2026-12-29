@@ -138,8 +138,14 @@ fn network(request: Value, watcher: State<'_, Watcher>) -> Result<Value, String>
 
 #[cfg(not(target_os = "macos"))]
 #[tauri::command(async)]
-fn firewall(request: Value, watcher: State<'_, Watcher>) -> Result<Value, String> {
-    let result = helper::firewall(&request);
+fn firewall(request: Value, watcher: State<'_, Watcher>) -> Result<Value, Value> {
+    #[cfg(target_os = "linux")]
+    if request.get("version").is_some() {
+        return linux::palladium::read(request, || {
+            linux::firewall(std::time::Duration::from_secs(12))
+        });
+    }
+    let result = helper::firewall(&request).map_err(Value::String);
     watcher.refresh();
     result
 }
