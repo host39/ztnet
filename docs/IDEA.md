@@ -27,7 +27,7 @@ The list is in the order of use.
 8. The exit node picker must have one Proton entry, greyed out until Proton's command line or Proton Pack is there ([#136](https://github.com/host39/ztnet/issues/136), [#137](https://github.com/host39/ztnet/issues/137), [#138](https://github.com/host39/ztnet/issues/138)).
 9. Settings must have hints for Headquarter and the firewall, and one setting must hide all hints, the Proton one included ([#131](https://github.com/host39/ztnet/issues/131)).
 10. A person who wants the report to Headquarter must get it with ZTNET, on a computer or router in one setup step, and on a phone in one install ([#133](https://github.com/host39/ztnet/issues/133)).
-11. A person must be able to use the firewall alone, with the private network or not at all. The firewall moves to [Palladium](https://github.com/atb00ker/palladium), where ZTNET is one more place to use it ([#130](https://github.com/host39/ztnet/issues/130), [#132](https://github.com/host39/ztnet/issues/132), palladium [#101](https://github.com/atb00ker/palladium/issues/101) to [#110](https://github.com/atb00ker/palladium/issues/110)).
+11. A person must be able to use the firewall alone, with the private network or not at all. The firewall moves to [Palladium](https://github.com/atb00ker/palladium) on Linux, Android and Windows, where ZTNET is one more place to use it ([#130](https://github.com/host39/ztnet/issues/130), [#132](https://github.com/host39/ztnet/issues/132), [#140](https://github.com/host39/ztnet/issues/140), palladium [#101](https://github.com/atb00ker/palladium/issues/101) to [#110](https://github.com/atb00ker/palladium/issues/110), [#112](https://github.com/atb00ker/palladium/issues/112) and [#113](https://github.com/atb00ker/palladium/issues/113)).
 
 ## Rules
 
@@ -35,6 +35,7 @@ The list is in the order of use.
 - Only a person turns on what a person turned off.
 - One way out to the internet at a time: none, an exit node or Proton. Private addresses stay reachable in each case.
 - ZTNET never sees the Proton password.
+- A phone may connect to Proton directly. Its route is research in [#138](https://github.com/host39/ztnet/issues/138), and the Proton Pack container at home stays the default until that research decides otherwise.
 - Local network access is on by default, and the member can turn it off.
 - No network traffic logs leave a device or router ([ADR-004](adr/004-no-traffic-logs.md)).
 - Explanations go in an info box or a tooltip, and interface text is in Title Case.
@@ -54,6 +55,7 @@ The list is in the order of use.
 - Trusted network automation on stationary routers.
 - A ZTNET admin web app or admin phone app, or a rewrite of the network in Rust ([ADR-001](adr/001-upstream-and-headscale-compatibility.md)).
 - A per-device firewall on the router ([ADR-003](adr/003-firewall-enforcement.md)).
+- A firewall on macOS.
 - IVPN, which was mentioned and not committed.
 
 ## Later
@@ -61,27 +63,24 @@ The list is in the order of use.
 - Mullvad, out of scope for now ([ADR-007](adr/007-provider-exits.md)).
 - Changes through MCP, as a separate permission decision.
 - A router as an exit node, which has low priority.
-- A firewall on macOS, parked and probably never ([ADR-003](adr/003-firewall-enforcement.md)).
 
 ## Assumptions
 
-- The firewall parts of ZTNET on Linux and Android mean Palladium's firewall once it has moved, and nothing is installed by itself.
-- #129 to #138 change nothing on macOS or on routers.
+- The firewall parts of ZTNET on Linux, Android and Windows mean Palladium's firewall once it has moved, and nothing is installed by itself.
+- #129 to #138 and #140 change nothing on macOS or on routers.
 - In a build that cannot use an optional part, ZTNET still works and says which version can.
 
 ## Open Questions
 
-Each proposal below is a proposal only. Nothing is decided until the owner answers on the issue.
+Nothing below is decided.
 
-| Question | Proposal | Where | Blocks |
-| --- | --- | --- | --- |
-| May Palladium's optional firewall package run a background service? | Yes, and its AppArmor part keeps having none | palladium [#101](https://github.com/atb00ker/palladium/issues/101) | The move of the firewall |
-| May the firewall code change its license from PolyForm Noncommercial to MIT? Publishing it cannot be undone | Yes | palladium #101 | The move of the firewall |
-| Do AppArmor and the firewall share one repository and window, with two installs? | Yes | palladium #101 | The move of the firewall |
-| May the firewall log allowed connections on the device and send them nowhere? This reverses part of [ADR-004](adr/004-no-traffic-logs.md) | Yes | palladium #101 | palladium #104 and #108 |
-| May a phone connect to Proton directly? This reverses part of [ADR-007](adr/007-provider-exits.md) | Yes, and the lab exit node stays | [#129](https://github.com/host39/ztnet/issues/129) | #138 |
-| What happens to the firewall on Windows? | It stays in ZTNET for now, decided again after Linux and Android moved | #129 | The firewall on Windows |
-| What does ZTNET need from Proton Pack? Open are whether a desktop uses the lab container or runs Proton Pack itself, how a phone connects, whether only the lab renews a connection, and how ZTNET learns that the service is on and which countries it offers | A Linux client with a local connection for ZTNET | proton-pack [#81](https://github.com/atb00ker/proton-pack/issues/81) | #137 and #138 |
+| Question | Where | Blocks |
+| --- | --- | --- |
+| Which route does a phone take to Proton, and do people get a setting for it? | [#138](https://github.com/host39/ztnet/issues/138), by research | Proton on Android |
+| Does a desktop use the Proton Pack container in the lab, or run Proton Pack itself? | [proton-pack #81](https://github.com/atb00ker/proton-pack/issues/81) | [#137](https://github.com/host39/ztnet/issues/137) |
+| Does a phone count as a client like a router, with a token made by hand, or does it need an easier way to connect? | [proton-pack #81](https://github.com/atb00ker/proton-pack/issues/81) | A direct route in [#138](https://github.com/host39/ztnet/issues/138) |
+| May the lab be the only place that renews a connection, so that a device away from home needs the private network for it? | [proton-pack #81](https://github.com/atb00ker/proton-pack/issues/81) | [#137](https://github.com/host39/ztnet/issues/137) |
+| How does ZTNET learn that Proton Pack's service is on, and which countries it offers? | [proton-pack #81](https://github.com/atb00ker/proton-pack/issues/81) | [#137](https://github.com/host39/ztnet/issues/137) and [#138](https://github.com/host39/ztnet/issues/138) |
 
 ## Words
 
