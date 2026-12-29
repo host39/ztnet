@@ -56,6 +56,7 @@ data class MemberState(
     val changes: List<Change> = emptyList(),
     val theme: ThemeChoice = ThemeChoice.System,
     val accent: Int = 0,
+    val hideHints: Boolean = false,
 ) {
   val joined: Boolean
     get() = link != Link.NotJoined
@@ -176,6 +177,7 @@ data class FirewallState(
     val on: Boolean = true,
     /** Whether the rules are enforced right now. */
     val active: Boolean = false,
+    val revoked: Boolean = false,
     val alwaysOn: Boolean? = null,
     val lockdown: Boolean? = null,
     val error: String = "",

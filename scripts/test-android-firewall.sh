@@ -240,6 +240,28 @@ tap "Account Menu"
 tap "Settings"
 shows "Appearance"
 screenshot settings
+proton_hint="The Dedicated Proton Picker Is Planned For ZTNET Full."
+for _ in $(seq 4); do
+  if find_text "$proton_hint" > /dev/null; then
+    break
+  fi
+  adb shell input swipe 250 650 250 365 350
+done
+shows "$proton_hint"
+tap "Hide Hints"
+for _ in $(seq 5); do
+  if adb shell run-as "$pkg" cat shared_prefs/ztnet-ui.xml | grep -q 'name="hide-hints" value="true"'; then
+    break
+  fi
+  sleep 1
+done
+adb shell run-as "$pkg" cat shared_prefs/ztnet-ui.xml | grep -q 'name="hide-hints" value="true"' ||
+  fail "the Hide Hints preference was not saved"
+settings_dump=$(dump_screen) || fail "could not read Settings after toggling Hide Hints"
+[[ "$settings_dump" == *'text="Hide Hints"'* ]] || fail "the Settings switch disappeared"
+if [[ "$settings_dump" == *"$proton_hint"* ]]; then
+  fail "Hide Hints did not hide the Proton explanation"
+fi
 call stop-vpn > /dev/null
 call set-rules "$rules" > /dev/null || fail "set-rules after the screens"
 echo "ok: the screens show and change the rules and start the firewall"

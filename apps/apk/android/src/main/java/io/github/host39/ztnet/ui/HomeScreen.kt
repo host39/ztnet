@@ -315,6 +315,12 @@ fun ExitSheet(state: MemberState, actions: MemberActions, onClose: () -> Unit) {
           true,
           { choose(null) },
       ) {}
+      if (!state.hideHints) {
+        Line()
+        val protonHint =
+            if (BuildConfig.HAS_FIREWALL) "Coming In A Future Update" else "Requires ZTNET Full"
+        ExitRow("Proton", protonHint, false, false, {}) {}
+      }
       for (exit in state.exitNodes) {
         Line()
         val detail =

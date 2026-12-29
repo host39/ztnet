@@ -183,6 +183,8 @@ fun MemberApp(main: MainViewModel, onHealth: () -> Unit, onMoreSettings: () -> U
 
       override fun openMoreSettings() = onMoreSettings()
 
+      override fun setHideHints(hide: Boolean) = member.setHideHints(hide)
+
       override fun setTheme(theme: ThemeChoice) = member.setTheme(theme)
 
       override fun setAccent(accent: Int) = member.setAccent(accent)

@@ -114,6 +114,26 @@ fun SettingsScreen(state: MemberState, nav: Navigator, actions: MemberActions) {
           Note("An Excluded App Also Loses Access To The Private Network.", Glyphs.Help)
         }
       }
+      Group("Optional Parts") {
+        Rows({
+          SwitchRow(
+              "Hide Hints",
+              "Hide Prompts About Adding Optional Parts",
+              state.hideHints,
+              onChange = actions::setHideHints,
+          )
+        })
+        if (!state.hideHints) {
+          Note(
+              "Headquarter Enrollment Is Planned For ZTNET With Headquarter And ZTNET Full.",
+              Glyphs.Help,
+          )
+          if (!BuildConfig.HAS_FIREWALL) {
+            Note("The Firewall Is Included In ZTNET Full.", Glyphs.Help)
+          }
+          Note("The Dedicated Proton Picker Is Planned For ZTNET Full.", Glyphs.Help)
+        }
+      }
       Group("Backup") {
         Rows(
             {

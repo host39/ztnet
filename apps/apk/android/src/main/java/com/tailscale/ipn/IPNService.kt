@@ -18,6 +18,8 @@ import io.github.host39.ztnet.TrustedNetworks
 import java.util.UUID
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import libtailscale.Libtailscale
@@ -34,6 +36,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   }
 
   override fun updateVpnStatus(status: Boolean) {
+    if (status && prepare(this) == null) _vpnPermissionRevoked.value = false
     app.getAppScopedViewModel().setVpnActive(status)
   }
 
@@ -166,6 +169,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   }
 
   override fun onRevoke() {
+    _vpnPermissionRevoked.value = true
     // VPN permission was granted to another app, so tell the Go backend and then set prepared to be
     // false so that when user attempts to connect again, VpnService.prepare() is called
     app.setWantRunning(false)
@@ -304,6 +308,9 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   }
 
   companion object {
+    private val _vpnPermissionRevoked = MutableStateFlow(false)
+    val vpnPermissionRevoked = _vpnPermissionRevoked.asStateFlow()
+
     const val ACTION_START_VPN = "com.tailscale.ipn.START_VPN"
     const val ACTION_RESUME_VPN = "io.github.host39.ztnet.RESUME_VPN"
     const val ACTION_START_FIREWALL = "io.github.host39.ztnet.START_FIREWALL"
