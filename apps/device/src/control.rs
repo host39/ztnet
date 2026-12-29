@@ -1,13 +1,15 @@
-//! The local API on `/run/ztnet/firewall.sock`, on Windows on a named pipe: one JSON request per line, one JSON response
-//! per line. The `ztnet firewall` command and the desktop app use it; only root and members of
-//! the `ztnet` group can connect and are accepted.
+//! Rule and response format for the Palladium socket on Linux and the Windows service pipe.
 
-use std::io::{self, BufRead, BufReader, Read, Write};
+use std::io::{self, Write};
+#[cfg(windows)]
+use std::io::{BufRead, BufReader, Read};
 
+#[cfg(windows)]
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+#[cfg(windows)]
 use crate::activity::Entry;
 use crate::rules::{AppRule, Rules};
 
@@ -102,9 +104,11 @@ pub struct Changed {
     pub pending: Option<u64>,
 }
 
+#[cfg(windows)]
 pub type Activity = Vec<Entry>;
 
 /// Reads one request line, at most `MAX_REQUEST` bytes.
+#[cfg(windows)]
 pub fn read_request<T: DeserializeOwned>(stream: impl Read) -> io::Result<T> {
     let mut line = String::new();
     BufReader::new(stream.take(MAX_REQUEST)).read_line(&mut line)?;
@@ -118,6 +122,7 @@ pub fn write_response(mut stream: impl Write, response: &Response) -> io::Result
 }
 
 /// Sends one request to the helper and returns its result.
+#[cfg(windows)]
 pub fn call(mut stream: impl Read + Write, request: &impl Serialize) -> Result<Value, String> {
     let mut line = serde_json::to_vec(request).map_err(|error| error.to_string())?;
     line.push(b'\n');

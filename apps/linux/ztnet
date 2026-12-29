@@ -3,13 +3,12 @@
 # through the official Tailscale client and, when asked, installs the Headquarter agent release
 # this package names, writes its config and enrolls it. Secrets come from files or standard
 # input, never from arguments, so they stay out of shell history and process lists.
-# `ztnet firewall` hands over to the firewall helper (#32, ADR-003). `ztnet trusted` pauses the
-# network on trusted networks (#13, ADR-008); NetworkManager runs `ztnet trusted check`.
+# `ztnet trusted` pauses the network on trusted networks (#13, ADR-008). NetworkManager calls it.
 # `ztnet backup` and `ztnet restore` are part of the helper's program (#52, docs/backup.md).
 set -euo pipefail
 
 PIN=/usr/share/ztnet/headquarter-agent.pin
-FIREWALL=/usr/libexec/ztnet/ztnet-firewalld
+DEVICE=/usr/libexec/ztnet/ztnet-device
 RELEASES=https://github.com/host39/headquarter/releases/download
 AGENT_CONFIG=/etc/headquarter-agent/config.json
 AGENT_STATE=/var/lib/headquarter-agent/state.json
@@ -30,7 +29,6 @@ usage() {
   cat <<'USAGE'
 Usage: ztnet setup --auth-key-file <path|-> [--login-server <url>]
                    [--hub <host:port> --enroll-token-file <path|-> [--agent-package <file>]]
-       ztnet firewall <command>    (see `ztnet firewall help`)
        ztnet backup <file|->       Save this device's configuration to a new file
        ztnet restore [--yes] <file|->   Replace the configuration with a saved one
        ztnet up | down             The on/off switch
@@ -692,14 +690,9 @@ case "${1-}" in
     shift
     setup "$@"
     ;;
-  firewall)
-    shift
-    [[ "${1-}" != daemon ]] || fail "the firewall helper runs as the ztnet-firewalld service"
-    exec "$FIREWALL" "$@"
-    ;;
-  backup) exec "$FIREWALL" "$@" ;;
+  backup) exec "$DEVICE" "$@" ;;
   restore)
-    "$FIREWALL" "$@"
+    "$DEVICE" "$@"
     trusted_check
     ;;
   up) switch on ;;

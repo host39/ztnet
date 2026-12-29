@@ -262,8 +262,8 @@ jobs:
             headquarter
 
       # The musl build is static, so one helper binary serves every Debian and Ubuntu release.
-      - name: Build the firewall helper
-        run: cargo build --locked --release --target "$TARGET" -p ztnet-firewall
+      - name: Build the desktop network helper
+        run: cargo build --locked --release --target "$TARGET" -p ztnet-device
 
       # A plain release build is enough to check the packaging; the release's size-tuned musl
       # builds come from Headquarter's own workflow.
@@ -366,9 +366,9 @@ jobs:
 
       - name: Check and test the service
         run: |
-          cargo clippy --locked -p ztnet-firewall -p ztnet-windows --all-targets -- -D warnings
+          cargo clippy --locked -p ztnet-device -p ztnet-windows --all-targets -- -D warnings
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          cargo test --locked -p ztnet-firewall -p ztnet-windows
+          cargo test --locked -p ztnet-device -p ztnet-windows
 
       - name: Build the page
         working-directory: apps/dca
@@ -453,8 +453,8 @@ jobs:
 
       - name: Check and test the command
         run: |
-          cargo clippy --locked -p ztnet-firewall --all-targets -- -D warnings
-          cargo test --locked -p ztnet-firewall
+          cargo clippy --locked -p ztnet-device --all-targets -- -D warnings
+          cargo test --locked -p ztnet-device
 
       - name: Build the disk image
         run: |
@@ -491,8 +491,8 @@ jobs:
             ${{ runner.temp }}/screens
           if-no-files-found: ignore
 
-  firewall:
-    name: Firewall helper (network namespace)
+  backup:
+    name: Optional firewall backup integration
     needs: scope
     if: ${{ !cancelled() && (needs.scope.result != 'success' || needs.scope.outputs.code == 'true') }}
     runs-on: ubuntu-latest
@@ -511,19 +511,8 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Install nftables and pasta
-        run: sudo apt-get install --yes --no-install-recommends nftables passt
-
-      - name: Build the firewall helper
-        run: cargo build --locked --release -p ztnet-firewall
-
-      - name: Kernel and cgroups
-        run: |
-          uname -r
-          stat -fc %T /sys/fs/cgroup
-
-      - name: Network namespace test
-        run: sudo bash scripts/test-firewall.sh target/release/ztnet-firewalld
+      - name: Build the desktop network helper
+        run: cargo build --locked --release -p ztnet-device
 
       - name: Backup and restore
         run: sudo bash scripts/test-backup.sh target/release/ztnet-firewalld
@@ -664,7 +653,7 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - name: Build the desktop app's network service
-        run: cargo build --locked -p ztnet-firewall
+        run: cargo build --locked -p ztnet-device
 
       - name: Policy, LAN access and desktop connection test
         run: sudo bash scripts/test-policy.sh "$RUNNER_TEMP/bin/tailscaled" "$RUNNER_TEMP/bin/tailscale" "$RUNNER_TEMP/bin/headscale" target/debug/ztnet-firewalld

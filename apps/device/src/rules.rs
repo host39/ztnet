@@ -180,6 +180,7 @@ pub struct App {
     pub skip_exit: bool,
 }
 
+#[cfg(any(windows, test))]
 impl App {
     /// Whether a listed domain covers `name`: the domain itself and its subdomains.
     pub fn lists(&self, name: &str) -> bool {
@@ -187,6 +188,7 @@ impl App {
     }
 }
 
+#[cfg(any(windows, test))]
 pub fn covers(domain: &str, name: &str) -> bool {
     name == domain
         || name
@@ -264,6 +266,7 @@ fn app_key(app: &str) -> String {
 }
 
 /// Whether two names mean the same app on this system.
+#[cfg(any(windows, test))]
 pub fn same_app(one: &str, other: &str) -> bool {
     one == other || app_key(one) == app_key(other)
 }
@@ -321,6 +324,7 @@ pub fn domain(text: &str) -> Option<String> {
 }
 
 /// Why an attempt was blocked; Activity shows it.
+#[cfg(any(windows, test))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Reason {
@@ -332,6 +336,7 @@ pub enum Reason {
     Sites,
 }
 
+#[cfg(windows)]
 impl Reason {
     pub fn describe(self) -> &'static str {
         match self {

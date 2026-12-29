@@ -23,7 +23,7 @@ rustup target add "${targets[@]}"
 export MACOSX_DEPLOYMENT_TARGET=15.0
 programs=()
 for target in "${targets[@]}"; do
-  cargo build --locked --release -p ztnet-firewall --target "$target"
+  cargo build --locked --release -p ztnet-device --target "$target"
   programs+=("target/$target/release/ztnet-firewalld")
 done
 mkdir -p target/macos

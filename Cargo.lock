@@ -552,15 +552,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "sd-notify"
-version = "0.5.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3e4ef7359e694bfaf1dd27a30f9d760b54c00dfae9f19bd0c05a39bc9128fe76"
-dependencies = [
- "libc",
-]
-
-[[package]]
 name = "serde"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -1167,14 +1158,13 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
-name = "ztnet-firewall"
+name = "ztnet-device"
 version = "0.0.0"
 dependencies = [
  "aws-lc-rs",
  "base64",
  "nix",
  "rustls",
- "sd-notify",
  "serde",
  "serde_json",
  "socket2",

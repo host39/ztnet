@@ -1,6 +1,6 @@
 # Template Alignment
 
-ZTNET is a thin layer over the official Tailscale clients ([ADR-001](adr/001-upstream-and-headscale-compatibility.md)): Kotlin and Go under `apps/apk/`, two small Rust apps (`apps/mcp`, [ADR-002](adr/002-read-only-admin-mcp.md), and `apps/firewall`, [ADR-003](adr/003-firewall-enforcement.md)), no API server and no web app of its own. The [RustInit template](https://github.com/atb00ker/template-rust-init) scaffolds a Rust API with a React web app, so it is not used to scaffold this repository. Only its repository-wide conventions apply. This page records each one.
+ZTNET is a thin layer over the official Tailscale clients ([ADR-001](adr/001-upstream-and-headscale-compatibility.md)): Kotlin and Go under `apps/apk/`, two small Rust apps (`apps/mcp`, [ADR-002](adr/002-read-only-admin-mcp.md), and `apps/device`, [ADR-003](adr/003-firewall-enforcement.md)), no API server and no web app of its own. The [RustInit template](https://github.com/atb00ker/template-rust-init) scaffolds a Rust API with a React web app, so it is not used to scaffold this repository. Only its repository-wide conventions apply. This page records each one.
 
 ## Applied
 

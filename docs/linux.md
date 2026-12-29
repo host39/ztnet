@@ -1,19 +1,24 @@
 # ZTNET on Linux
 
-The `ztnet` package joins a Debian, Ubuntu or Raspberry Pi OS machine to the private network in one step and, when the person asks for it, adds the Headquarter device agent in the same step (#27). It follows [ADR-001](adr/001-upstream-and-headscale-compatibility.md) (the official Tailscale client is the network component) and Headquarter's [ADR-006](https://github.com/host39/headquarter/blob/main/docs/adr/006-shared-device-component-with-ztnet.md) (ZTNET owns the bundle, Headquarter owns the agent). Its firewall helper enforces per-app rules ([docs/firewall.md](firewall.md), #32), and it pauses the network on trusted networks ([docs/trusted-networks.md](trusted-networks.md), #13). `ztnet backup` and `ztnet restore` save and bring back the configuration ([docs/backup.md](backup.md), #52). The window and tray menu are a package of their own, `ztnet-desktop` ([docs/desktop.md](desktop.md), #12).
+The `ztnet` package joins a Debian, Ubuntu or Raspberry Pi OS machine to the private network in one step and, when the person asks for it, adds the Headquarter device agent in the same step (#27). It follows [ADR-001](adr/001-upstream-and-headscale-compatibility.md) (the official Tailscale client is the network component) and Headquarter's [ADR-006](https://github.com/host39/headquarter/blob/main/docs/adr/006-shared-device-component-with-ztnet.md) (ZTNET owns the bundle, Headquarter owns the agent). It pauses the network on trusted networks ([docs/trusted-networks.md](trusted-networks.md), #13). `ztnet backup` and `ztnet restore` save and bring back the configuration ([docs/backup.md](backup.md), #52). The window and tray menu are a package of their own, `ztnet-desktop` ([docs/desktop.md](desktop.md), #12).
 
 ## What the Package Holds
 
 | Path | What it is |
 | --- | --- |
 | `/usr/bin/ztnet` | The setup command, from `apps/linux/ztnet` |
-| `/usr/libexec/ztnet/ztnet-firewalld` | The firewall helper, from `apps/firewall`; `ztnet firewall` runs it |
-| `/usr/lib/systemd/system/ztnet-firewalld.service` | The helper's service, from `apps/linux/packaging` |
+| `/usr/libexec/ztnet/ztnet-device` | The desktop network helper and backup commands from `apps/device` |
 | `/usr/lib/systemd/system/ztnet-desktop.socket`, `ztnet-desktop@.service` | The desktop app's way to the network, started only while something connects ([desktop.md](desktop.md)) |
 | `/usr/lib/NetworkManager/dispatcher.d/90-ztnet-trusted` | Runs `ztnet trusted check` after each connection change ([trusted-networks.md](trusted-networks.md), #13) |
 | `/usr/share/ztnet/headquarter-agent.pin` | The Headquarter agent release this package bundles, from `apps/linux/headquarter-agent.pin` |
 
-The helper is a compiled binary, so the package is built per architecture (`amd64` and `arm64`). Installing it creates the `ztnet` group, adds the user who ran `sudo apt install` to it and starts `ztnet-firewalld`; with no rules the firewall table is empty. It depends on the official `tailscale` package from Tailscale's own repository, on `nftables`, and on `openssl` and `curl` (the trusted network check and the exit node switch; `curl` also downloads the agent), and only suggests `headquarter-agent`, so installing ZTNET adds nothing of Headquarter.
+The package supports `amd64` and `arm64`. It creates the `ztnet` group, adds the installing user when invoked through sudo and starts the desktop socket. It depends on Tailscale, openssl, curl and iproute2. Headquarter is optional.
+
+## Optional Firewall
+
+Install [Palladium](https://github.com/atb00ker/palladium) separately to restrict network access by application. The Linux ZTNET package provides private networking without a firewall service. Backups include Palladium's rules when its service is running.
+
+Upgrading removes the retired ZTNET firewall table. If you kept custom rules, copy `/etc/ztnet/firewall.json` before purging ZTNET. After starting the Palladium firewall service, use Palladium's import tools or review and apply the old rule document with `sudo palladium-firewalld set /etc/ztnet/firewall.json`. Palladium keeps its own rule file. Review the rules before replacing any rules you already saved in Palladium.
 
 ## Setup
 
@@ -65,9 +70,9 @@ Headquarter has not published a release yet, so the pin is empty and `ztnet setu
 
 | Command | Does |
 | --- | --- |
-| `scripts/linux-deb.sh <version> <amd64\|arm64> <ztnet-firewalld> <output> [pin]` | Builds `ztnet_<version>_<arch>.deb` with `dpkg-deb` around a release build of the helper (`cargo build --release --target <x86_64\|aarch64>-unknown-linux-musl -p ztnet-firewall`, static, so one binary serves every Debian and Ubuntu release); file times follow `SOURCE_DATE_EPOCH` (the current commit by default), so it rebuilds byte for byte |
+| `scripts/linux-deb.sh <version> <amd64\|arm64> <ztnet-firewalld> <output> [pin]` | Builds `ztnet_<version>_<arch>.deb` with `dpkg-deb` around a release build of the helper (`cargo build --release --target <x86_64\|aarch64>-unknown-linux-musl -p ztnet-device`, static, so one binary serves every Debian and Ubuntu release); file times follow `SOURCE_DATE_EPOCH` (the current commit by default), so it rebuilds byte for byte |
 | `scripts/test-linux-package.sh <headquarter-agent.deb> <ztnet-firewalld> [image]` | Installs the package in a clean container (`debian:trixie` by default) with a stand-in `tailscale` package and the given agent package, and runs `ztnet setup` against a stand-in hub (`scripts/test-linux-hub.py`); needs Docker |
 
-The package check confirms that the package brings the firewall helper, its unit, the desktop app's socket and the `ztnet` group and that purge removes them, that installing `ztnet` and running setup without `--hub` install nothing of Headquarter, that `--hub` needs a token, that an agent package that does not match the pin is refused, that setup with `--hub` installs, configures and enrolls the agent as its own user, that the device policy it enrolls with offers `logs.journal` and `net.tailnet` and that `sample` reports neither as unavailable, and that a second setup does not enroll again. CI builds the agent from a fixed Headquarter commit with `scripts/agent-deb.sh` and runs the check on Debian and Ubuntu for `amd64` and on Debian for `arm64`.
+The package check confirms that the desktop socket and the network helper are installed and that purge removes them, that no ZTNET firewall unit or command is installed, that installing `ztnet` and running setup without `--hub` install nothing of Headquarter, that `--hub` needs a token, that an agent package that does not match the pin is refused, that setup with `--hub` installs, configures and enrolls the agent as its own user, that the device policy it enrolls with offers `logs.journal` and `net.tailnet` and that `sample` reports neither as unavailable, and that a second setup does not enroll again. CI builds the agent from a fixed Headquarter commit with `scripts/agent-deb.sh` and runs the check on Debian and Ubuntu for `amd64` and on Debian for `arm64`.
 
 Not covered yet: `ztnet setup` against a real control server and a real hub, and the download from a Headquarter release, which waits for the first one. Releases of the `ztnet` package itself are GitHub Actions builds attached to GitHub releases, like every host39 app.

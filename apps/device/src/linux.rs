@@ -1,12 +1,9 @@
-//! `ztnet-firewalld`'s commands: `daemon` is the root service, `desktop` answers the desktop app
-//! for the network, `backup` and `restore` are `ztnet backup` and `ztnet restore`, and every other
-//! command is what `ztnet firewall` runs.
+//! Linux networking commands and the optional Palladium connection for backups.
 
 use std::fs::{File, OpenOptions};
 use std::io;
 use std::os::unix::fs::{OpenOptionsExt, fchown};
 use std::os::unix::net::UnixStream;
-use std::os::unix::process::CommandExt;
 use std::path::PathBuf;
 use std::process::{self, Stdio};
 use std::time::Duration;
@@ -14,23 +11,15 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::backup::{self, Home, Plan};
-use crate::control::{self, Request};
+use crate::control::Request;
 use crate::device::{Device, Here};
-use crate::{apps, cli, daemon, desktop};
+use crate::{desktop, palladium};
 
 pub const PLATFORM: &str = "linux";
 
 pub fn run(arguments: &[String]) -> Result<(), String> {
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
     match words.as_slice() {
-        ["daemon", ..] => {
-            tracing_subscriber::fmt()
-                .with_writer(io::stderr)
-                .without_time()
-                .with_max_level(tracing::Level::INFO)
-                .init();
-            daemon_options(&arguments[1..]).and_then(daemon::run)
-        }
         // systemd starts one for each connection to `/run/ztnet-desktop.sock`, which only root and
         // the `ztnet` group can open.
         ["desktop"] => desktop::serve(&Command),
@@ -45,52 +34,8 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
                 Ok((preview, move || plan.apply(&Command)))
             })
         }
-        ["run", app, "--", command @ ..] if !command.is_empty() => run_as(app, command),
-        _ => cli::firewall(arguments, firewall),
+        _ => Err("Expected desktop, backup, or restore.".into()),
     }
-}
-
-fn daemon_options(arguments: &[String]) -> Result<daemon::Options, String> {
-    let mut options = daemon::Options::default();
-    let mut iterator = arguments.iter();
-    while let Some(flag) = iterator.next() {
-        let mut value = || {
-            iterator
-                .next()
-                .cloned()
-                .ok_or_else(|| format!("{flag} needs a value"))
-        };
-        match flag.as_str() {
-            "--rules" => options.firewall.rules = PathBuf::from(value()?),
-            "--state" => options.firewall.state = PathBuf::from(value()?),
-            "--socket" => options.socket = PathBuf::from(value()?),
-            "--group" => options.group = value()?,
-            "--confirm-seconds" => {
-                let seconds = value()?
-                    .parse()
-                    .map_err(|_| "--confirm-seconds needs a number".to_string())?;
-                options.firewall.confirm = Duration::from_secs(seconds);
-            }
-            other => return Err(format!("unknown option {other}")),
-        }
-    }
-    Ok(options)
-}
-
-fn socket() -> PathBuf {
-    std::env::var_os("ZTNET_FIREWALL_SOCKET")
-        .map_or_else(|| daemon::Options::default().socket, PathBuf::from)
-}
-
-fn firewall(request: &Request) -> Result<Value, String> {
-    let socket = socket();
-    let stream = UnixStream::connect(&socket).map_err(|error| match error.kind() {
-        io::ErrorKind::PermissionDenied => {
-            format!("cannot reach the firewall helper at {}: only root and the ztnet group may change rules", socket.display())
-        }
-        _ => format!("cannot reach the firewall helper at {}: {error}", socket.display()),
-    })?;
-    control::call(&stream, request)
 }
 
 /// Where the `ztnet` command (`apps/linux/ztnet`) keeps its files.
@@ -139,7 +84,12 @@ struct Command;
 
 impl Device for Command {
     fn firewall(&self, request: Request) -> Result<Value, String> {
-        firewall(&request)
+        self.optional_firewall(request)?
+            .ok_or_else(|| "Palladium's firewall service is off or missing.".into())
+    }
+
+    fn optional_firewall(&self, request: Request) -> Result<Option<Value>, String> {
+        palladium::request(&request)
     }
 
     fn connect(&self, on: bool) -> Result<(), String> {
@@ -217,30 +167,4 @@ fn ztnet(arguments: &[&str]) -> Result<String, String> {
     let error = String::from_utf8_lossy(&output.stderr);
     let last = error.lines().last().unwrap_or("ztnet failed");
     Err(last.strip_prefix("ztnet: ").unwrap_or(last).into())
-}
-
-/// Starts a command in its own scope under the user's `app.slice`, named the way desktop
-/// launchers name apps, so the helper reads `app` as its application ID.
-fn run_as(app: &str, command: &[&str]) -> Result<(), String> {
-    if app.is_empty() {
-        return Err("the app name is empty".into());
-    }
-    let unit = format!(
-        "app-ztnet-{}-{}.scope",
-        apps::escape(app),
-        std::process::id()
-    );
-    let error = process::Command::new("systemd-run")
-        .args([
-            "--user",
-            "--scope",
-            "--collect",
-            "--quiet",
-            "--unit",
-            &unit,
-            "--",
-        ])
-        .args(command)
-        .exec();
-    Err(format!("cannot run systemd-run: {error}"))
 }

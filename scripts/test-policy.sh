@@ -20,7 +20,7 @@
 #
 # Needs root, /dev/net/tun, ip (iproute2), curl, jq and python3. Builds of upstream tailscaled and
 # the tailscale CLI from the tailscale.com version in apps/apk/go.mod, a static Headscale
-# (go install github.com/juanfont/headscale/cmd/headscale@v0.29.8) and a build of apps/firewall. Uses namespaces named zt-*:
+# (go install github.com/juanfont/headscale/cmd/headscale@v0.29.8) and a build of apps/device. Uses namespaces named zt-*:
 # zt-hub (Headscale on a bridge, 10.77.0.1), one per device on that bridge, zt-inet (the
 # internet, 203.0.113.2, reachable only through the exit device) and zt-home (the member's home
 # LAN, 192.168.77.2, reachable only from the member). Removes them again.

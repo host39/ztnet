@@ -33,7 +33,7 @@ There is no domain package. The records are small, and shared test vectors under
 
 | Record | Rules | Guides |
 | --- | --- | --- |
-| Firewall rule document | One rule per app: `allow`, `block` or `limit` with sites, network blocks (Android) and `skip_exit`. Checked as a whole before anything changes | [Linux](firewall.md#rules), [Android](firewall-android.md#rules), [vectors](../spec/firewall/vectors.json) |
+| Firewall rule document | One rule per app: `allow`, `block` or `limit` with sites, network blocks (Android) and `skip_exit`. Checked as a whole before anything changes | [Linux](https://github.com/atb00ker/palladium/blob/main/docs/firewall.md#rules), [Android](firewall-android.md#rules), [vectors](../spec/firewall/vectors.json) |
 | Activity | Blocked attempts and connection changes, capped, kept on the device | [ADR-003](adr/003-firewall-enforcement.md) |
 | Trusted networks | Name, optional Wi-Fi name, router key pin, Pause At Home, what happens at home, and the remembered `paused` network | [Guide](trusted-networks.md), [vectors](../spec/trusted/vectors.json) |
 | Backup | All of the configuration, restored whole or not at all, without keys or tokens | [Guide](backup.md), [vectors](../spec/backup/vectors.json) |
@@ -44,22 +44,22 @@ There is no domain package. The records are small, and shared test vectors under
 | Part | What it is | Built from and depends on |
 | --- | --- | --- |
 | `apps/apk/` | Upstream's Android app with ZTNET's member screens (Kotlin) and the firewall, trusted network and backup logic (Go) | Vendored upstream tree, `tailscale.com` |
-| `apps/firewall/` | One Rust program. On Linux `ztnet-firewalld`, the firewall service that also answers the desktop app and backup. On Windows the `ZTNET` service and command, with the firewall. On macOS the `ztnet` command, without one | `packages/windows` on Windows |
-| `apps/dca/` | The desktop window and tray menu (Tauri, React) | Local sockets and pipes of `apps/firewall`, `packages/windows` on Windows |
-| `apps/linux/` | The `ztnet` package: the setup and trusted network command (shell), service units and the Headquarter pin | `apps/firewall`, the `tailscale` and `nftables` packages |
-| `apps/exe/` | Windows installer settings | `apps/dca`, `apps/firewall` |
-| `apps/dmg/` | macOS disk image settings | `apps/dca`, `apps/firewall` |
+| `apps/device/` | One Rust program. On Linux `ztnet-firewalld`, the firewall service that also answers the desktop app and backup. On Windows the `ZTNET` service and command, with the firewall. On macOS the `ztnet` command, without one | `packages/windows` on Windows |
+| `apps/dca/` | The desktop window and tray menu (Tauri, React) | Local sockets and pipes of `apps/device`, `packages/windows` on Windows |
+| `apps/linux/` | The `ztnet` package: the setup and trusted network command (shell), service units and the Headquarter pin | `apps/device`, the `tailscale` and `nftables` packages |
+| `apps/exe/` | Windows installer settings | `apps/dca`, `apps/device` |
+| `apps/dmg/` | macOS disk image settings | `apps/dca`, `apps/device` |
 | `apps/openwrt/` | The router package: slimmed upstream `tailscaled`, the `ztnet` command, procd and UCI | `tailscale.com` at the version in `apps/apk/go.mod` |
 | `apps/exit/` | Quadlet and Compose files for a Proton exit node in the lab | A Proton Pack image and upstream's Tailscale image |
 | `apps/mcp/` | `ztnet-mcp`, the read-only MCP server | The control server's API only |
 | `packages/windows/` | The calls into Windows, and the only unsafe Rust | The `windows` crates |
 | `spec/` | Test vectors and the reference policy that several implementations share | Nothing |
 
-`apps/mcp`, `apps/firewall` and `packages/windows` form the root Cargo workspace. The desktop shell is a workspace of its own because it needs WebKitGTK. `apps/dca` is the short name for desktop computer application.
+`apps/mcp`, `apps/device` and `packages/windows` form the root Cargo workspace. The desktop shell is a workspace of its own because it needs WebKitGTK. `apps/dca` is the short name for desktop computer application.
 
 Planned changes to this map:
 
-- The Linux build of `apps/firewall` loses nftables, the rules and Activity and gets a name for what is left. The `ztnet` package loses the `nftables` dependency. The Windows firewall stays until [#140](https://github.com/host39/ztnet/issues/140) removes it ([#130](https://github.com/host39/ztnet/issues/130), after palladium [#102](https://github.com/atb00ker/palladium/issues/102)).
+- The Linux build of `apps/device` loses nftables, the rules and Activity and gets a name for what is left. The `ztnet` package loses the `nftables` dependency. The Windows firewall stays until [#140](https://github.com/host39/ztnet/issues/140) removes it ([#130](https://github.com/host39/ztnet/issues/130), after palladium [#102](https://github.com/atb00ker/palladium/issues/102)).
 - The desktop window replaces its Firewall page on Linux with pages for Headquarter and the firewall that use Palladium's service when it is there, one Proton entry and Hide Hints ([#131](https://github.com/host39/ztnet/issues/131)).
 - On Windows the service and the window lose the firewall. ZTNET keeps the network service, removes its own filters on update or uninstall and shows Palladium's rules when it is installed ([#140](https://github.com/host39/ztnet/issues/140), after palladium [#113](https://github.com/atb00ker/palladium/issues/113)). macOS keeps having no firewall.
 - Android is built in three variants with one app identity: ZTNET, ZTNET with Headquarter and ZTNET Full. Only Full holds a firewall, taken from a pinned commit of Palladium ([#132](https://github.com/host39/ztnet/issues/132)). The two larger ones include Headquarter's agent as a library ([#133](https://github.com/host39/ztnet/issues/133)).
@@ -80,7 +80,7 @@ ZTNET has no server, database or sync of its own. Devices, users and policy live
 ## Interfaces
 
 - **Sign-in** is upstream's: a server address with an auth key or the browser ([ADR-001](adr/001-upstream-and-headscale-compatibility.md)).
-- **Desktop.** One JSON request and response per line. Linux has `/run/ztnet/firewall.sock` for the [firewall](firewall.md#local-api) and `/run/ztnet-desktop.sock` for the [network](desktop.md#how-it-works), both for root and the `ztnet` group. Windows uses named pipes ([guide](windows.md#how-it-works)). On macOS the window runs `ztnet` itself ([guide](macos.md#how-it-works)).
+- **Desktop.** One JSON request and response per line. Linux has `/run/palladium/firewall.sock` for the [firewall](https://github.com/atb00ker/palladium/blob/main/docs/firewall.md#local-api) and `/run/ztnet-desktop.sock` for the [network](desktop.md#how-it-works), both for root and the `ztnet` group. Windows uses named pipes ([guide](windows.md#how-it-works)). On macOS the window runs `ztnet` itself ([guide](macos.md#how-it-works)).
 - **`tailscaled`** is reached through its local API and command line.
 - **Android** takes upstream's intents from other apps ([list](android.md#what-other-apps-can-switch)) and has a control path for adb ([guide](firewall-android.md#control-path)).
 - **MCP** is stdio, with `GET` requests to the control server only ([guide](mcp.md)).

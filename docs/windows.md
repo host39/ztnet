@@ -43,7 +43,7 @@ A restore from Remote Desktop waits for Keep The Change on the Firewall page, li
 
 | Command | Guide |
 | --- | --- |
-| `ztnet firewall ...` | [firewall.md](firewall.md#rules) |
+| `ztnet firewall ...` | [firewall.md](https://github.com/host39/ztnet/blob/c92b9b99c9b1153860bb0be5360c5bc5fae94544/docs/firewall.md#rules) |
 | `ztnet trusted ...` | [trusted-networks.md](trusted-networks.md#linux) |
 | `ztnet up`, `ztnet down` | The on/off switch |
 | `ztnet backup`, `ztnet restore` | [backup.md](backup.md#linux) |
@@ -63,7 +63,7 @@ The local network that stays open is the subnets of the addresses on hardware ne
 | What | Where |
 | --- | --- |
 | Rules, trusted networks, Activity, the service's log | `C:\ProgramData\ZTNET`, for administrators only |
-| Requests about the firewall and the network | The pipes `\\.\pipe\ProtectedPrefix\Administrators\ZTNET\firewall` and `...\network`, with the requests of [firewall.md](firewall.md#local-api) and [desktop.md](desktop.md#how-it-works) |
+| Requests about the firewall and the network | The pipes `\\.\pipe\ProtectedPrefix\Administrators\ZTNET\firewall` and `...\network`, with the requests of [firewall.md](https://github.com/host39/ztnet/blob/c92b9b99c9b1153860bb0be5360c5bc5fae94544/docs/firewall.md#local-api) and [desktop.md](desktop.md#how-it-works) |
 | The filters, to look at | `netsh wfp show filters`, names starting with `ZTNET:` |
 
 The log holds the service's own errors, never traffic ([ADR-004](adr/004-no-traffic-logs.md)). Trusted networks are checked when Windows reports a change of addresses. Tailscale lets only the person who joined the network disconnect it, so ZTNET pauses by itself only while that person is signed in to Windows; it tries again every minute until then.
@@ -74,7 +74,7 @@ The log holds the service's own errors, never traffic ([ADR-004](adr/004-no-traf
 | --- | --- |
 | `apps/exe/` | The installer: Tauri's NSIS settings and the hooks for the service |
 | `apps/dca/` | The window, shared with Linux |
-| `apps/firewall/src/windows/`, `apps/firewall/src/plan.rs` | The service, and what the filters are |
+| `apps/device/src/windows/`, `apps/device/src/plan.rs` | The service, and what the filters are |
 | `packages/windows/` | The calls into Windows, the one crate with unsafe code |
 
 On Windows with Rust, Node.js and pnpm (`pnpm install` in `apps/dca`):
@@ -84,6 +84,6 @@ On Windows with Rust, Node.js and pnpm (`pnpm install` in `apps/dca`):
 | `pwsh scripts/windows-exe.ps1` | Builds the installer |
 | `pwsh scripts/test-windows.ps1 <setup.exe> <headscale.exe> [folder]` | Installs it and checks it with real connections. It changes the computer, so only on a throwaway one |
 
-CI's Windows job runs both on `windows-latest` and keeps the installer and a screenshot as `ztnet-windows`. It is off until shortly before the release and runs while the repository variable `ENABLE_EXE` is `true`. `cargo test -p ztnet-firewall` checks the filters against the shared vectors on every system.
+CI's Windows job runs both on `windows-latest` and keeps the installer and a screenshot as `ztnet-windows`. It is off until shortly before the release and runs while the repository variable `ENABLE_EXE` is `true`. `cargo test -p ztnet-device` checks the filters against the shared vectors on every system.
 
 Not covered yet, for the owner on a real computer: a restart of Windows with rules, the desktop of Windows 10 and 11 with the tray, start on login, Remote Desktop, a Store app's rule with traffic, Wi-Fi names, an exit node, and a hosted Tailscale sign-in in the browser.

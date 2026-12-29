@@ -1,12 +1,6 @@
-//! ZTNET's helper on a computer (ADR-003, `docs/firewall.md`): it enforces the per-app rules and
-//! answers the command line and the desktop app over a local API. On Linux it is
-//! `ztnet-firewalld`, next to the `ztnet` command; on Windows it is all of `ztnet.exe`. On macOS
-//! it is `ztnet` inside the app and has no firewall (ADR-010).
+//! ZTNET desktop network tools. Windows also keeps its firewall service until the handoff.
 
-#[cfg_attr(
-    all(target_os = "macos", not(test)),
-    expect(dead_code, reason = "macOS has no firewall")
-)]
+#[cfg(any(windows, all(test, not(target_os = "macos"))))]
 mod activity;
 mod backup;
 #[cfg_attr(
@@ -28,37 +22,31 @@ mod device;
 mod rules;
 mod tailscaled;
 
-#[cfg(target_os = "linux")]
-mod apps;
 #[cfg(any(windows, target_os = "macos"))]
 mod commands;
-#[cfg(target_os = "linux")]
-mod daemon;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(any(windows, target_os = "macos"))]
 mod log;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(target_os = "linux")]
-mod netlink;
 #[cfg(any(windows, target_os = "macos"))]
 mod network;
 #[cfg(target_os = "linux")]
-mod packet;
+mod palladium;
 #[cfg(any(windows, all(test, not(target_os = "macos"))))]
 mod plan;
 #[cfg(any(windows, target_os = "macos", test))]
 mod router;
-#[cfg(target_os = "linux")]
-mod ruleset;
-#[cfg(not(target_os = "macos"))]
+#[cfg(any(windows, all(test, not(target_os = "macos"))))]
+#[cfg_attr(
+    not(windows),
+    expect(dead_code, reason = "Linux CI tests the Windows enforcement state")
+)]
 mod state;
-#[cfg(target_os = "linux")]
-mod system;
 #[cfg(any(windows, target_os = "macos", test))]
 mod trusted;
-#[cfg(any(target_os = "linux", all(test, not(target_os = "macos"))))]
+#[cfg(all(test, not(target_os = "macos")))]
 mod verdict;
 #[cfg(any(windows, test))]
 mod versioned;

@@ -23,7 +23,7 @@ ZTNET can work with Palladium, Headquarter and Proton Pack. [ADR-011](docs/adr/0
 | Path | What it is |
 | --- | --- |
 | `apps/apk/` | The official Tailscale Android app, plus our custom changes. A vendored copy, synced by the script below. |
-| `apps/linux/` | The `ztnet` Linux package: one setup step for the network and, optionally, the Headquarter agent ([docs/linux.md](docs/linux.md)), the firewall helper's service and the desktop app's socket. |
+| `apps/linux/` | The `ztnet` Linux package: one setup step for the network and, optionally, the Headquarter agent ([docs/linux.md](docs/linux.md)), plus the desktop app’s network socket. Install Palladium separately for a firewall. |
 | `apps/dca/` | `ztnet-desktop`, the window and system tray menu for the desktop ([docs/desktop.md](docs/desktop.md)). |
 | `apps/exe/` | The Windows installer: that window with the per-app firewall as a Windows service ([docs/windows.md](docs/windows.md)). |
 | `apps/dmg/` | The macOS disk image: that window with the `ztnet` command, without a firewall ([docs/macos.md](docs/macos.md)). |
@@ -31,8 +31,8 @@ ZTNET can work with Palladium, Headquarter and Proton Pack. [ADR-011](docs/adr/0
 | `apps/openwrt/` | The `ztnet` OpenWrt package: upstream tailscaled slimmed with upstream's build tags, the `ztnet` command, the procd service and UCI config ([docs/openwrt.md](docs/openwrt.md)). |
 | `apps/exit/` | A lab exit node that leaves through ProtonVPN: Quadlet files for Podman and a Compose file for Docker around proton-pack and the official Tailscale container ([docs/exit-proton.md](docs/exit-proton.md)). |
 | `spec/trusted/`, `apps/apk/libtailscale/trusted/` | Pause on trusted networks: the decision test vectors Linux and Android share, and the Android side's decision in Go ([docs/trusted-networks.md](docs/trusted-networks.md)). |
-| `spec/backup/`, `apps/apk/libtailscale/backup/` | Backup and restore on the device: the file format cases Linux and Android share, and the Android side in Go ([docs/backup.md](docs/backup.md)); the Linux side is in `apps/firewall/`. |
-| `apps/firewall/` | `ztnet-firewalld`, the per-app firewall for Linux and Windows, shipped in the `ztnet` package ([docs/firewall.md](docs/firewall.md)) and the Windows installer. On macOS it is only the `ztnet` command. |
+| `spec/backup/`, `apps/apk/libtailscale/backup/` | Backup and restore on the device: the file format cases Linux and Android share, and the Android side in Go ([docs/backup.md](docs/backup.md)); the Linux side is in `apps/device/`. |
+| `apps/device/` | The desktop network tools for Linux, Windows and macOS, including backup. Windows retains its firewall service until its separate migration. |
 | `spec/firewall/` | The firewall test vectors Linux, Windows and Android share. |
 | `spec/policy/` | The reference access policy for hosted Tailscale and Headscale, with its own tests ([docs/access.md](docs/access.md)). |
 | `apps/apk/libtailscale/firewall/`, `apps/apk/libtailscale/ztnet_firewall.go`, `apps/apk/android/src/main/java/io/github/host39/ztnet/` | The per-app firewall on Android, in the VPN service ([docs/firewall-android.md](docs/firewall-android.md)). New files of ours inside the upstream tree. |
