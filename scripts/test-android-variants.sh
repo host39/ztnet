@@ -69,12 +69,40 @@ keeps_settings() {
   grep -q 'name="hide-hints" value="true"' <<< "$prefs" || fail "Hide Hints was lost during an update"
 }
 
-backup() {
-  local output
-  output=$(adb shell content call --uri "content://$pkg.firewall" --method backup | tr -d '\r')
+bundle_result() {
+  local output=$1
   [[ $output == *result=* ]] || fail "Backup command failed: $output"
   output=${output#*result=}
   printf '%s\n' "${output%\}]}"
+}
+
+backup() {
+  bundle_result "$(adb shell content call --uri "content://$pkg.firewall" --method backup | tr -d '\r')"
+}
+
+backup_call() {
+  local method=$1 payload=$2
+  payload=${payload//\'/\'\\\'\'}
+  adb shell "content call --uri content://$pkg.firewall --method $method --arg '$payload'"
+}
+
+versioned_network_restore() {
+  local original=$1 archive=$2 preview starting requested
+  starting=$(jq -r '.network.accept_dns' <<< "$original")
+  requested=$(jq -r '.network.accept_dns' <<< "$archive")
+  [[ $starting != "$requested" ]] || fail "The fixture must exercise a DNS preference change"
+  preview=$(bundle_result "$(backup_call restore-preview "$archive" | tr -d '\r')")
+  jq -e '(.backup.firewall == null) and
+    (.skipped | index("firewall rules: skipped in this ZTNET variant") != null)' \
+    <<< "$preview" >/dev/null || fail "Network-only restore did not preview skipping the versioned policy"
+  [[ $(backup | jq -r '.network.accept_dns') == "$starting" ]] ||
+    fail "Network-only preview changed the DNS preference"
+  backup_call restore "$archive" | grep 'result=' >/dev/null ||
+    fail "Network-only restore refused the versioned policy"
+  [[ $(backup | jq -r '.network.accept_dns') == "$requested" ]] ||
+    fail "Network-only restore did not change the DNS preference"
+  backup_call restore "$original" | grep 'result=' >/dev/null ||
+    fail "Could not restore the variant's previous network preferences"
 }
 
 network_commands() {
@@ -119,10 +147,14 @@ rules='{"apps":[{"app":"com.example.limited","mode":"limit","sites":["192.168.10
 saved=$(adb shell "content call --uri content://$pkg.firewall --method set-rules --arg '$rules'") ||
   fail "Full could not save the test policy: $saved"
 [[ $saved == *result=* ]] || fail "Full rejected the test policy: $saved"
-before=$(backup | jq -cS 'del(.created)')
+full_backup=$(backup)
+before=$(jq -cS 'del(.created)' <<< "$full_backup")
 jq -e --argjson rules "$rules" \
   '.firewall.apps | sort_by(.app) == ($rules.apps | sort_by(.app))' <<< "$before" >/dev/null ||
   fail "Full did not back up all application modes and destinations"
+
+versioned=$(jq -c '.network.accept_dns |= not |
+  .firewall = { version: 2, apps: [{ app: "com.example.replacement", mode: "block" }] }' <<< "$full_backup")
 
 adb install -r -g "$plain" >/dev/null
 launch
@@ -130,20 +162,25 @@ keeps_settings
 if matches "Use Only The Firewall" >/dev/null; then fail "Plain retained the Full firewall interface"; fi
 network_commands
 plain_backup=$(backup | jq -c .)
+versioned_network_restore "$plain_backup" "$versioned"
 adb install -r -g "$headquarter" >/dev/null
 launch
 keeps_settings
 network_commands
 headquarter_backup=$(backup | jq -c .)
+versioned_network_restore "$headquarter_backup" "$versioned"
 adb install -r -g "$full" >/dev/null
 launch
 keeps_settings
 after=$(backup | jq -cS 'del(.created)')
 [[ $before == "$after" ]] || fail "Switching variants changed Full's saved configuration"
 before_policy=$(jq -cS '.firewall' <<< "$before")
+versioned_reply=$(backup_call restore "$versioned")
+[[ $versioned_reply == *error=* ]] || fail "Full accepted an unsupported versioned firewall policy"
+[[ $(backup | jq -cS 'del(.created)') == "$before" ]] ||
+  fail "A refused versioned restore changed the Full configuration"
 for network_backup in "$plain_backup" "$headquarter_backup"; do
-  escaped_backup=${network_backup//\'/\'\\\'\'}
-  adb shell "content call --uri content://$pkg.firewall --method restore --arg '$escaped_backup'" |
+  backup_call restore "$network_backup" |
     grep 'result=' >/dev/null || fail "Full refused a backup made by a network-only variant"
   [[ $(backup | jq -cS '.firewall') == "$before_policy" ]] ||
     fail "Restoring a network-only backup erased or changed Full's saved policy"
