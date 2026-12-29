@@ -57,6 +57,8 @@ impl Mode {
         match self {
             Self::Allow => 0,
             Self::Limit => 1,
+            #[cfg(target_os = "linux")]
+            Self::Except => 1,
             Self::Block => 2,
         }
     }
@@ -69,7 +71,7 @@ pub struct AppRule {
     /// Android, an absolute executable path or a Store app's package family name on Windows.
     pub app: String,
     pub mode: Mode,
-    /// Domain names and CIDRs, only for `limit`.
+    /// Domain names and CIDRs for site rules.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub sites: Vec<String>,
     /// Android only; Linux keeps it in the document and ignores it.
@@ -88,6 +90,9 @@ pub enum Mode {
     Block,
     /// Only These Sites.
     Limit,
+    /// Palladium’s exclusion list on Linux.
+    #[cfg(target_os = "linux")]
+    Except,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -105,7 +110,14 @@ pub enum RuleError {
     Duplicate(String),
     #[error("{0} is set to Only These Sites but lists no sites")]
     NoSites(String),
-    #[error("{0} lists sites, which only Only These Sites uses")]
+    #[cfg(target_os = "linux")]
+    #[error("{0} is set to Everything Except These Sites but lists no sites")]
+    NoExclusions(String),
+    #[cfg_attr(target_os = "linux", error("{0} lists sites outside a site rule"))]
+    #[cfg_attr(
+        not(target_os = "linux"),
+        error("{0} lists sites, which only Only These Sites uses")
+    )]
     UnusedSites(String),
     #[error("{site:?} for {app} is neither a domain name nor a CIDR")]
     Site { app: String, site: String },
@@ -215,6 +227,8 @@ impl Rules {
             }
             match (rule.mode, rule.sites.is_empty()) {
                 (Mode::Limit, true) => return Err(RuleError::NoSites(rule.app.clone())),
+                #[cfg(target_os = "linux")]
+                (Mode::Except, true) => return Err(RuleError::NoExclusions(rule.app.clone())),
                 (Mode::Allow | Mode::Block, false) => {
                     return Err(RuleError::UnusedSites(rule.app.clone()));
                 }
@@ -334,6 +348,8 @@ pub enum Reason {
     Network,
     /// Only These Sites, and the destination is not one of them.
     Sites,
+    #[cfg(target_os = "linux")]
+    Except,
 }
 
 #[cfg(windows)]
@@ -407,7 +423,11 @@ mod tests {
             ),
             (
                 r#"{"apps":[{"app":"firefox","mode":"block","sites":["a.com"]}]}"#,
-                "only Only These Sites",
+                if cfg!(target_os = "linux") {
+                    "outside a site rule"
+                } else {
+                    "only Only These Sites"
+                },
             ),
             (
                 r#"{"apps":[{"app":"a","mode":"allow"},{"app":"a","mode":"block"}]}"#,

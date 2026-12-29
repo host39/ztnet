@@ -15,9 +15,24 @@ pub fn network(request: &Value) -> Result<Value, String> {
     call(platform::network(PATIENCE), request)
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 pub fn firewall(request: &Value) -> Result<Value, String> {
     call(platform::firewall(PATIENCE), request)
+}
+
+#[cfg(target_os = "linux")]
+pub fn firewall(request: &Value) -> Result<Value, String> {
+    let stream =
+        platform::firewall(Duration::from_secs(12)).map_err(|error| match error.kind() {
+            ErrorKind::NotFound | ErrorKind::ConnectionRefused => {
+                "The Palladium firewall service is not running.".into()
+            }
+            ErrorKind::PermissionDenied => {
+                "Only members of the palladium group may use the firewall service.".into()
+            }
+            _ => format!("Cannot reach Palladium: {error}"),
+        })?;
+    exchange(stream, request).map_err(|error| format!("Palladium did not answer: {error}"))?
 }
 
 fn call(stream: std::io::Result<impl Read + Write>, request: &Value) -> Result<Value, String> {
@@ -37,7 +52,16 @@ fn exchange(
 ) -> std::io::Result<Result<Value, String>> {
     stream.write_all(format!("{request}\n").as_bytes())?;
     let mut line = String::new();
-    BufReader::new(stream).read_line(&mut line)?;
+    let limit = 2 * 1024 * 1024;
+    BufReader::new(stream)
+        .take(limit + 1)
+        .read_line(&mut line)?;
+    if !line.ends_with('\n') || line.len() as u64 > limit {
+        return Err(std::io::Error::new(
+            ErrorKind::InvalidData,
+            "Incomplete response.",
+        ));
+    }
     let mut answer: Value = serde_json::from_str(&line)?;
     if answer["ok"] == true {
         return Ok(Ok(answer["result"].take()));

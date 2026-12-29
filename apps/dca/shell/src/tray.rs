@@ -176,9 +176,14 @@ fn menu(app: &AppHandle, state: &Value) -> tauri::Result<Menu<Wry>> {
         menu.append(&exits(app, state)?)?;
     }
     menu.append(&item("go:trusted", &trusted(state), true)?)?;
-    if !cfg!(target_os = "macos") {
+    if cfg!(windows) || !state["firewall"].is_null() {
+        let page = if cfg!(windows) {
+            "go:firewall"
+        } else {
+            "go:settings"
+        };
         menu.append(&item(
-            "go:firewall",
+            page,
             &format!("Firewall: {}", firewall(state)),
             true,
         )?)?;

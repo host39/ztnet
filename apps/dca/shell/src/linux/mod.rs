@@ -11,6 +11,8 @@ use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;
 use std::time::Duration;
 
+use rustix::net::sockopt::socket_peercred;
+
 pub use crate::linux::apps::apps;
 pub use crate::linux::program::{find_program, resolve};
 
@@ -21,11 +23,19 @@ pub fn network(patience: Duration) -> io::Result<UnixStream> {
 }
 
 pub fn firewall(patience: Duration) -> io::Result<UnixStream> {
-    connect(
-        "ZTNET_FIREWALL_SOCKET",
-        "/run/ztnet/firewall.sock",
-        patience,
-    )
+    let fixture = std::env::var_os("ZTNET_FIREWALL_SOCKET");
+    let socket = fixture
+        .as_deref()
+        .unwrap_or_else(|| "/run/palladium/firewall.sock".as_ref());
+    let stream = UnixStream::connect(socket)?;
+    if fixture.is_none() && !socket_peercred(&stream)?.uid.is_root() {
+        return Err(io::Error::other(
+            "The Palladium socket does not belong to the system service.",
+        ));
+    }
+    stream.set_read_timeout(Some(patience))?;
+    stream.set_write_timeout(Some(patience))?;
+    Ok(stream)
 }
 
 fn connect(variable: &str, socket: &str, patience: Duration) -> io::Result<UnixStream> {

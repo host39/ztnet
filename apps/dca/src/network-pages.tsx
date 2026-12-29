@@ -16,7 +16,7 @@ import {
   Switch,
 } from "@app/parts";
 import type { ExitNode, Here } from "@app/state";
-import { hasFirewall, onMac, onWindows } from "@app/system";
+import { hintsHidden, onLinux, onMac, onWindows } from "@app/system";
 import { useCallback, useEffect, useRef, useState } from "react";
 
 const command = onMac
@@ -98,6 +98,21 @@ export function ExitNodes() {
               <td className="note">None</td>
               <td className="end">{button("", true)}</td>
             </tr>
+            {onLinux && !hintsHidden() && (
+              <tr>
+                <td>
+                  <strong>Proton</strong>
+                </td>
+                <td>
+                  <Pill tone="quiet">Unavailable</Pill>
+                </td>
+                <td className="note">Proton Integration</td>
+                <td />
+                <td className="end">
+                  <Button disabled>Use</Button>
+                </td>
+              </tr>
+            )}
             {exits
               .filter((exit) => filter === "All" || exit.online)
               .map((exit) => {
@@ -146,9 +161,9 @@ export function ExitNodes() {
               onChange={(on) => ask({ op: "local_access", on })}
             />
           </Row>
-          {hasFirewall && !onWindows && (
-            <Row title="Apps That Skip The Exit" note="Set per app in Firewall">
-              <Button onClick={() => go("firewall")}>
+          {onLinux && state.firewall && (
+            <Row title="Applications That Skip The Exit" note="Set per application in Firewall">
+              <Button onClick={() => go("settings")}>
                 {plural(skipping, "App")} <Icon name="forward" size={12} />
               </Button>
             </Row>

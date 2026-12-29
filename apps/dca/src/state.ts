@@ -46,7 +46,7 @@ export type Change = { at: number; event: string; network: string };
 /** One rule of the firewall's document (`docs/adr/003-firewall-enforcement.md`). */
 export type AppRule = {
   app: string;
-  mode: "allow" | "block" | "limit";
+  mode: "allow" | "block" | "limit" | "except";
   sites?: string[];
   networks?: { wifi: boolean; mobile: boolean };
   skip_exit?: boolean;
@@ -57,7 +57,7 @@ export type Attempt = {
   app: string;
   destination: string;
   domain?: string;
-  reason: "app" | "sites";
+  reason: "app" | "sites" | "except";
   count: number;
   first: number;
   last: number;
@@ -67,6 +67,7 @@ export type Firewall = {
   status: { on: boolean; enforcing: boolean; damaged?: "copy" | "lost"; pending?: number };
   rules: { apps: AppRule[] };
   activity: Attempt[];
+  activity_error?: string;
 };
 
 /** What the shell sends every few seconds; a part it cannot read is null, with the reason. */
@@ -77,6 +78,8 @@ export type State = {
   error: string;
   firewall: Firewall | null;
   firewall_error: string;
+  palladium_installed?: boolean;
+  headquarter_installed?: boolean;
 };
 
 /** Without `system` the member installed the app, or added the program by its path. With

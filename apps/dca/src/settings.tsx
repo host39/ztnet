@@ -1,4 +1,5 @@
 import { useApp } from "@app/context";
+import { ActivityPage, FirewallPage } from "@app/firewall-page";
 import { Mark } from "@app/icons";
 import {
   HOSTED,
@@ -11,7 +12,16 @@ import {
 } from "@app/model";
 import { Button, Card, Dialog, Field, Notice, PageHead, Row, Segments, Switch } from "@app/parts";
 import type { Preview } from "@app/state";
-import { hasFirewall, onMac, onWindows, systemName, trayName } from "@app/system";
+import {
+  hasFirewall,
+  hideHints,
+  hintsHidden,
+  onLinux,
+  onMac,
+  onWindows,
+  systemName,
+  trayName,
+} from "@app/system";
 import { ACCENTS, type Look, readLook, saveLook } from "@app/theme";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
@@ -192,6 +202,7 @@ export function Settings() {
           </Card>
         </div>
       </div>
+      {onLinux && <OptionalServices />}
       {open === "rename" && network && (
         <Rename device={network.device} onClose={() => setOpen(null)} />
       )}
@@ -200,6 +211,108 @@ export function Settings() {
       )}
       {restore && <Restore {...restore} onClose={() => setRestore(null)} />}
     </>
+  );
+}
+
+function OptionalServices() {
+  const { state, app, say } = useApp();
+  const [hidden, setHidden] = useState(hintsHidden);
+  const [open, setOpen] = useState<OptionalPanel>(null);
+  const available = state.firewall !== null;
+  const installed = available || state.palladium_installed;
+  const guide = (address: string) => {
+    invoke("open_sign_in", { address }).catch((error) => say(String(error)));
+  };
+  return (
+    <>
+      <Card title="Optional Integrations">
+        {(!hidden || state.headquarter_installed) && (
+          <Row
+            title="Headquarter Connection"
+            note={state.headquarter_installed ? "Agent Installed" : "Not Installed"}
+          >
+            <Button
+              onClick={() => guide("https://github.com/host39/ztnet/blob/main/docs/linux.md#setup")}
+            >
+              Setup Guide
+            </Button>
+          </Row>
+        )}
+        {(!hidden || installed) && <OptionalFirewall panel={open} setPanel={setOpen} />}
+        <Row title="Hide Optional Integration Hints">
+          <Switch
+            label="Hide Optional Integration Hints"
+            on={hidden}
+            onChange={(on) => {
+              hideHints(on);
+              setHidden(on);
+            }}
+          />
+        </Row>
+      </Card>
+      {available && (open === "rules" || (app && open === null)) && <FirewallPage embedded />}
+      {available && open === "activity" && (
+        <>
+          {state.firewall?.activity_error && (
+            <Notice tone="warning">{state.firewall.activity_error}</Notice>
+          )}
+          <ActivityPage embedded />
+        </>
+      )}
+    </>
+  );
+}
+
+type OptionalPanel = "rules" | "activity" | null;
+
+function OptionalFirewall({
+  panel: open,
+  setPanel: setOpen,
+}: {
+  panel: OptionalPanel;
+  setPanel: (panel: OptionalPanel) => void;
+}) {
+  const { state, say } = useApp();
+  const available = state.firewall !== null;
+  const installed = available || state.palladium_installed;
+  const status = state.firewall?.status;
+  const firewallStatus = status
+    ? !status.on
+      ? "Off"
+      : status.enforcing
+        ? "On"
+        : "Not Enforced"
+    : installed
+      ? "Unavailable"
+      : "Not Installed";
+  const guide = (address: string) => {
+    invoke("open_sign_in", { address }).catch((error) => say(String(error)));
+  };
+  return (
+    <Row title="Firewall" note={`Palladium · ${firewallStatus}`}>
+      {available ? (
+        <>
+          <Button onClick={() => setOpen(open === "rules" ? null : "rules")}>Rules</Button>
+          <Button onClick={() => setOpen(open === "activity" ? null : "activity")}>Activity</Button>
+        </>
+      ) : (
+        <>
+          {installed && state.firewall_error && (
+            <details>
+              <summary>Details</summary>
+              <span className="note">{state.firewall_error}</span>
+            </details>
+          )}
+          <Button
+            onClick={() =>
+              guide("https://github.com/atb00ker/palladium/blob/main/docs/firewall.md")
+            }
+          >
+            {installed ? "Service Guide" : "Get Palladium"}
+          </Button>
+        </>
+      )}
+    </Row>
   );
 }
 
