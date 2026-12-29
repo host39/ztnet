@@ -6,13 +6,13 @@ ZTNET is a thin layer over the official Tailscale clients ([ADR-001](adr/001-ups
 
 | Convention | Here |
 | --- | --- |
-| Agent entry points | `CLAUDE.md` and `AGENTS.md` point to the DotMCP working agreement; `CLAUDE.md` maps it to this repository |
+| Agent entry points | `CLAUDE.md` and `AGENTS.md` point to the [local working agreement](../.claude/DEVELOPMENT.md). `CLAUDE.md` maps it to this repository |
 | Claude Code permissions | `.claude/settings.json`: checks allowed, the upstream sync and dependency changes ask first |
 | Markdown rules | `.claude/rules/markdown-title-case.md`, `.claude/rules/markdown-tables.md`, enforced by `.markdownlint.json` |
 | Path rule for the code we own | `.claude/rules/upstream-android.md` (ZTNET's own: how to change the vendored tree) |
 | Editor settings | `.editorconfig`, outside `apps/apk/` |
 | Ignored files | Root `.gitignore` for editor, OS and Claude Code personal files; `apps/apk/.gitignore` covers builds |
-| Push guard and branch cleanup | `hooks/pre-push`, `scripts/delete-merged-branch` from DotMCP, set up as in [the dev guide](dev.md#git-hooks) (no Husky, as there is no Node.js workspace) |
+| Push guard and branch cleanup | `hooks/pre-push`, `scripts/delete-merged-branch` set up as in [the dev guide](dev.md#git-hooks) (no Husky, as there is no Node.js workspace) |
 | Make targets | Root `Makefile` with `help`, `test`, `audit` and `check` |
 | CI | `code-quality.yml` with a `CI scope` job (`scripts/ci-scope.sh`), and `security.yml` with `cargo deny` (`deny.toml`) and zizmor |
 | Dependency updates | Dependabot for the root Cargo workspace and GitHub Actions without a release wait until the first stable release ([dependency updates](dependency-updates.md)) |

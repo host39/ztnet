@@ -16,7 +16,7 @@ ZTNET's value is a simpler member experience and a few home lab controls on top 
 
 - `apps/apk/` is the official Tailscale Android app, imported with `git subtree --squash` from `release-branch/1.106`. It has no ZTNET changes yet.
 - The import was `tailscale.com v1.106.1`. Upstream had moved to `v1.106.7` on the same release branch (2026-12-16) without anything telling us, so the copy was six patch releases behind.
-- `git subtree merge` needs a merge commit on `main`. The DotMCP shipping rules allow only rebase merges, and a rebase merge would replay the subtree's root level commit at the top of the repository.
+- `git subtree merge` needs a merge commit on `main`. The [shipping rules](../../.claude/skills/ship-change/SKILL.md) allow only rebase merges, and a rebase merge would replay the subtree's root level commit at the top of the repository.
 - The workflows in `apps/apk/.github/` never run: GitHub reads workflows only from the root `.github/`. The repository has no CI of its own.
 
 ### Findings

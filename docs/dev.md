@@ -61,4 +61,4 @@ git config --local core.hooksPath hooks
 git remote set-head origin --auto
 ```
 
-`scripts/delete-merged-branch <branch>` deletes a local branch only when it is merged into the default branch. Both come from the [DotMCP hooks](../.claude/shared/HOOKS.md); compare them with `cmp` before syncing changes.
+`scripts/delete-merged-branch <branch>` deletes a local branch only when it is merged into the default branch. Compare both with the versions described in the [local hook guidance](../.claude/shared/HOOKS.md) before syncing changes.

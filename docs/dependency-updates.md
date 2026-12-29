@@ -1,6 +1,6 @@
 # Dependency Updates
 
-Until the first stable release of ZTNET, dependency updates do not wait: merge one when its checks pass. Development moves fast until then. From that release on, every new version waits four full days after its upstream release, so a compromised or broken release is likely pulled before it reaches a lock file. The shared procedure is the [DotMCP dependency updates skill](../.claude/skills/dependency-updates/SKILL.md).
+Until the first stable release of ZTNET, dependency updates do not wait: merge one when its checks pass. Development moves fast until then. From that release on, every new version waits four full days after its upstream release, so a compromised or broken release is likely pulled before it reaches a lock file. The shared procedure is the [local dependency updates skill](../.claude/skills/dependency-updates/SKILL.md).
 
 This page covers the root, meaning the Cargo workspace and GitHub Actions, and the packages of the desktop app. The Go and Gradle dependencies under `apps/apk/` are upstream's and arrive with the [upstream sync](dev.md#upstream-sync).
 
