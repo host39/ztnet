@@ -184,16 +184,21 @@ jq '{version: 2, policy: ., containers: []}' "$work/firewall.json" > "$work/expo
 same "legacy policy still uses archive version 1" "$(jq -r '.version' "$work/legacy-projection")" 1
 same "the rules export preserves a legacy policy" "$(jq -cS '.firewall' "$work/legacy-projection")" \
   "$before_rules"
-holds "versioned restore waits for session-bound validation and confirmation" \
-  "$(refused --yes "$work/backup")" "requires a versioned confirmation session"
 jq '.firewall.apps = []' "$work/backup" > "$work/preview-restore"
 jq '.firewall' "$work/preview-restore" > "$work/preview-expected.json"
 before=$(everything)
+holds "a versioned restore cannot change the network too" \
+  "$(refused --yes "$work/preview-restore")" "separately"
 ln -s "$helper" "$work/device"
-sed "s|^DEVICE=.*|DEVICE=$work/device|" "$ROOT/apps/linux/ztnet" > "$work/ztnet"
+sed -e "s|^DEVICE=.*|DEVICE=$work/device|" \
+  -e "/^trusted_check() {/a\\  echo checked >> \"$ZTNET_STATE_DIR/wrapper-checks\"\\n  return 0" \
+  "$ROOT/apps/linux/ztnet" > "$work/ztnet"
+chmod 755 "$work/ztnet"
+unset ZTNET_COMMAND
 out=$(ZTNET_LOCK="$work/nonexistent/lock" bash "$work/ztnet" restore --preview "$work/preview-restore")
 holds "versioned preview through ztnet lists what would be removed" "$out" " -> no rule"
 same "versioned preview leaves policy and network settings alone" "$(everything)" "$before"
+[[ ! -e "$work/state/wrapper-checks" ]] || die "preview triggered a trusted check"
 cp "$work/preview-restore" "$work/--preview"
 for invalid in '--preview' '--yes --preview' '--preview --yes'; do
   read -ra args <<< "$invalid"
@@ -244,12 +249,17 @@ for shape in mixed policy-v2 container-sites; do
   same "$shape policy uses archive version 2" "$(jq -r '.version' "$archive")" 2
   same "$shape archive preserves the exact Palladium policy" \
     "$(jq -cS '.firewall' "$archive")" "$(jq -cS . "$work/export.json")"
+  case "$shape" in
+    policy-v2) reason="application policy version" ;;
+    mixed) reason=inventory_revision ;;
+    container-sites) reason="restrictive container" ;;
+  esac
   for mode in --yes --preview; do
-    holds "valid $shape archive is explicitly refused by restore $mode" \
-      "$(refused "$mode" "$archive")" "restoring it requires a versioned confirmation session"
+    holds "$shape restore requires matching service support" "$(refused "$mode" "$archive")" "$reason"
   done
-  holds "the newer live policy cannot be replaced from a legacy backup" \
-    "$(refused --yes "$work/backup")" "requires a versioned confirmation session"
+  if [[ "$shape" != policy-v2 ]]; then
+    holds "legacy backups cannot omit saved container rules" "$(refused --yes "$work/backup")" "omitted container"
+  fi
 done
 same "desktop backup uses the same versioned archive as the Linux command" \
   "$(desktop backup | jq -r . | jq -cS 'del(.created)')" \
@@ -286,7 +296,10 @@ holds "an oversized versioned archive reports the archive limit" "$out" "exceeds
 
 jq '.firewall' "$work/mixed-backup" > "$work/export.json"
 jq '.network.accept_dns = true' "$work/without-firewall" > "$work/restore-network"
-"$helper" restore --yes "$work/restore-network" > /dev/null
+"$work/ztnet" restore --yes "$work/restore-network" > /dev/null
+same "a network-only restore checks the network through the relocated wrapper" \
+  "$(cat "$work/state/wrapper-checks")" checked
+rm "$work/state/wrapper-checks"
 same "the newer policy does not stop a network-only restore" "$(jq -r '.prefs.CorpDNS' "$work/tailscaled.json")" true
 same "the network-only restore does not change policy" "$(rules)" "$before_rules"
 jq '{version: 2, policy: {}, containers: []}' "$work/firewall.json" > "$work/export.json"
@@ -303,7 +316,9 @@ holds "a restore that fails halfway is undone" "$(refused --yes "$work/backup")"
 rm -- "$work/tailscaled.json.refuse"
 
 device '{}' Running
-out=$("$helper" restore --yes "$work/backup")
+out=$("$work/ztnet" restore --yes "$work/backup")
+same "a legacy restore still checks the trusted network once" "$(cat "$work/state/wrapper-checks")" checked
+rm "$work/state/wrapper-checks"
 holds "another control server is named and skipped" "$out" "Skipped: the control server"
 same "and kept" "$(jq -r .prefs.ControlURL "$work/tailscaled.json")" ""
 device '{}' NeedsLogin
@@ -352,6 +367,9 @@ out=$("$helper" restore --yes "$work/backup")
 holds "restore skips missing Palladium" "$out" "Firewall rules: Palladium is unavailable to this session."
 same "restore still restores the network" "$(jq -r '.prefs.ExitNodeID' "$work/tailscaled.json")" n2
 
+python3 -I "$ROOT/scripts/test-backup-restore.py" "$helper" "$work" mock
+[[ ! -e "$work/state/wrapper-checks" ]] || die "versioned restore triggered a trusted check"
+
 # Exercise the exact merged daemon over the Unix socket. Its network namespace
 # isolates nftables and queues. The daemon starts with enforcement off and without
 # the optional web service.
@@ -390,7 +408,7 @@ if [[ -n $daemon ]]; then
   same "live preview leaves the daemon policy alone" \
     "$("$helper" backup - | jq -cS '.firewall')" "$(jq -cS . "$work/live-rules.json")"
   if out=$("$helper" restore --yes "$work/live-restore" 2>&1); then die "versioned restore was accepted"; fi
-  holds "the live versioned daemon requires the versioned restore path" "$out" "versioned confirmation session"
+  holds "the live daemon refuses mixed network and policy changes" "$out" "separately"
   same "a refused versioned restore leaves local DNS alone" "$(jq -r '.prefs.CorpDNS' "$work/tailscaled.json")" true
   same "a refused versioned restore leaves the daemon policy alone" \
     "$("$helper" backup - | jq -cS '.firewall')" "$(jq -cS . "$work/live-rules.json")"
@@ -398,6 +416,7 @@ if [[ -n $daemon ]]; then
   same "network-only restore changes local DNS" "$(jq -r '.prefs.CorpDNS' "$work/tailscaled.json")" false
   same "network-only restore leaves the live daemon policy alone" \
     "$("$helper" backup - | jq -cS '.firewall')" "$(jq -cS . "$work/live-rules.json")"
+  python3 -I "$ROOT/scripts/test-backup-restore.py" "$helper" "$work" live
   # Seed confirmed policy on disk. No inventory watcher or binding is needed for export.
   kill "$daemon_pid"
   wait "$daemon_pid" || true
@@ -414,8 +433,8 @@ if [[ -n $daemon ]]; then
     map({id: .key, rule: .value}))}' "$work/palladium-state/rules.json")
   same "live daemon backup preserves the complete confirmed mixed policy" \
     "$(jq -cS .firewall "$work/live-mixed-backup")" "$expected"
-  holds "a live mixed archive requires versioned restore" \
-    "$(refused --yes "$work/live-mixed-backup")" "restoring it requires a versioned confirmation session"
+  holds "the live daemon needs inventory for every saved container" \
+    "$(refused --yes "$work/live-mixed-backup")" "inventory_revision"
   same "refusing a live mixed archive leaves the daemon policy alone" \
     "$("$helper" backup - | jq -cS .firewall)" "$expected"
 fi

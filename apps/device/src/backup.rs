@@ -19,6 +19,9 @@ use crate::platform::{self, PLATFORM};
 use crate::rules::{AppRule, Mode, Rules};
 use crate::tailscaled::local_api;
 
+#[cfg(target_os = "linux")]
+pub mod linux;
+
 const FORMAT: &str = "ztnet-backup";
 const VERSION: u64 = 1;
 #[cfg(target_os = "linux")]
@@ -103,7 +106,8 @@ fn parse(text: &str) -> Result<Backup, String> {
     }
     #[cfg(target_os = "linux")]
     if value["version"] == VERSIONED_FIREWALL_BACKUP {
-        return refuse_versioned_restore(text, &value);
+        versioned(text, &value)?;
+        return Err("Use the Linux terminal to restore versioned Palladium policy.".into());
     }
     if value["version"] != VERSION {
         return Err(format!("unknown format version {}", value["version"]));
@@ -133,7 +137,7 @@ impl<F> Backup<F> {
 }
 
 #[cfg(target_os = "linux")]
-fn refuse_versioned_restore(text: &str, value: &Value) -> Result<Backup, String> {
+fn versioned(text: &str, value: &Value) -> Result<Backup<crate::palladium::RulesExport>, String> {
     if value["platform"] != PLATFORM {
         return Err(format!("made on {}, not {PLATFORM}", value["platform"]));
     }
@@ -148,7 +152,7 @@ fn refuse_versioned_restore(text: &str, value: &Value) -> Result<Backup, String>
         return Err("format version 2 requires versioned firewall policy".into());
     }
     backup.validate_settings()?;
-    Err("this backup contains versioned Palladium policy and restoring it requires a versioned confirmation session unavailable in this version of ZTNET".into())
+    Ok(backup)
 }
 
 fn require_firewall_apps(rules: &Value) -> Result<(), String> {
@@ -538,21 +542,28 @@ fn current<F>(
 
 /// `ztnet backup` and `ztnet restore`. `prepare` checks a backup and returns what restoring it
 /// does, and the restore itself, with the seconds left to confirm the firewall rules.
+#[cfg(not(target_os = "linux"))]
 pub fn run<Apply: FnOnce() -> Result<Option<u64>, String>>(
     arguments: &[String],
     document: impl FnOnce() -> Result<String, String>,
     prepare: impl FnOnce(&str) -> Result<(Preview, Apply), String>,
 ) -> Result<(), String> {
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    let (source, yes) = match words.as_slice() {
-        ["backup", target] => return save(target, &document()?),
-        ["restore", "--yes", source] | ["restore", source, "--yes"] => (*source, true),
-        ["restore", source] => (*source, false),
-        _ => return Err(format!("unknown command\n\n{USAGE}")),
-    };
+    if let ["backup", target] = words.as_slice() {
+        return save(target, &document()?);
+    }
+    let (source, yes) = restore_args(&words)?;
     let (preview, apply) =
         prepare(&read_source(source)?).map_err(|error| format!("{source}: {error}"))?;
     restore(source, yes, &preview, apply)
+}
+
+fn restore_args<'a>(words: &[&'a str]) -> Result<(&'a str, bool), String> {
+    Ok(match words {
+        ["restore", "--yes", source] | ["restore", source, "--yes"] => (*source, true),
+        ["restore", source] => (*source, false),
+        _ => return Err(format!("unknown command\n\n{USAGE}")),
+    })
 }
 
 /// This device's configuration as the text of a backup file.
@@ -601,26 +612,15 @@ fn save(target: &str, text: &str) -> Result<(), String> {
 fn read_source(source: &str) -> Result<String, String> {
     let mut text = String::new();
     let read = if source == "-" {
-        io::stdin().take(MAX_SIZE).read_to_string(&mut text)
+        io::stdin().take(MAX_SIZE + 1).read_to_string(&mut text)
     } else {
-        File::open(source).and_then(|file| file.take(MAX_SIZE).read_to_string(&mut text))
+        File::open(source).and_then(|file| file.take(MAX_SIZE + 1).read_to_string(&mut text))
     };
-    read.map(|_| text)
-        .map_err(|error| format!("{source}: {error}"))
-}
-
-#[cfg(target_os = "linux")]
-pub fn preview(source: &str, device: &impl Device) -> Result<(), String> {
-    let text = read_source(source)?;
-    let wanted =
-        parse(&text).map_err(|error| format!("{source}: it cannot be restored: {error}"))?;
-    let usage = wanted
-        .firewall
-        .clone()
-        .map_or(FirewallRulesUse::Restore, FirewallRulesUse::Preview);
-    let plan = Plan::prepare(wanted, device, usage)?;
-    show_preview(&plan.preview, "The saved settings match the backup.");
-    Ok(())
+    read.map_err(|error| format!("{source}: {error}"))?;
+    if text.len() as u64 > MAX_SIZE {
+        return Err(format!("{source}: exceeds the 1 MiB archive size limit"));
+    }
+    Ok(text)
 }
 
 /// What restoring a backup changes on this device, checked but not done yet.
@@ -643,21 +643,17 @@ pub struct Preview {
 impl Plan {
     pub fn new(text: &str, device: &impl Device) -> Result<Self, String> {
         let wanted = parse(text).map_err(|error| format!("it cannot be restored: {error}"))?;
-        Self::prepare(wanted, device, FirewallRulesUse::Restore)
-    }
-
-    fn prepare(
-        wanted: Backup,
-        device: &impl Device,
-        usage: FirewallRulesUse,
-    ) -> Result<Self, String> {
-        let files = TrustedFiles::new();
-        let tailscaled = Tailscaled::read()?;
         let firewall = if wanted.firewall.is_some() {
-            firewall_rules(device, usage)?
+            firewall_rules(device, FirewallRulesUse::Restore)?
         } else {
             None
         };
+        Self::prepare(wanted, firewall)
+    }
+
+    fn prepare(wanted: Backup, firewall: Option<Rules>) -> Result<Self, String> {
+        let files = TrustedFiles::new();
+        let tailscaled = Tailscaled::read()?;
         let now = current(&files, &tailscaled, firewall)?;
         let home = |backup: &Backup| backup.trusted.home;
         let exit_changes =

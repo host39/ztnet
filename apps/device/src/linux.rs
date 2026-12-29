@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::backup::{self, Home, Plan};
+use crate::backup::{self, Home};
 use crate::control::Request;
 use crate::device::{Device, FirewallRulesUse, Here};
 use crate::{desktop, palladium};
@@ -30,23 +30,7 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
             let command = Command {
                 from_desktop: false,
             };
-            if words[0] == "restore" && words[1..].contains(&"--preview") {
-                return match words.as_slice() {
-                    ["restore", "--preview", source]
-                        if !matches!(*source, "--yes" | "--preview") =>
-                    {
-                        backup::preview(source, &command)
-                    }
-                    _ => Err("Usage: ztnet restore --preview <file|->".into()),
-                };
-            }
-            let document = || backup::document(&command);
-            backup::run(arguments, document, |text| {
-                let plan = Plan::new(text, &command)?;
-                let preview = plan.preview.clone();
-                let command = &command;
-                Ok((preview, move || plan.apply(command)))
-            })
+            backup::linux::run(&words, &command)
         }
         _ => Err("Expected desktop, backup, or restore.".into()),
     }
