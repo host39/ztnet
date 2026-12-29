@@ -2,19 +2,33 @@
 
 The member's screens on Android (#9, #10) follow the design in [#17](https://github.com/host39/ztnet/issues/17). Under them runs the official Tailscale client ([ADR-001](adr/001-upstream-and-headscale-compatibility.md)); what differs from upstream is in the [README](../README.md#our-custom-changes).
 
+## Android Variants
+
+| Variant | VPN and optional components |
+| --- | --- |
+| ZTNET | Network client and upstream split tunnelling |
+| ZTNET With Headquarter | Network client and upstream split tunnelling, with Headquarter integration tracked in [#133](https://github.com/host39/ztnet/issues/133) |
+| ZTNET Full | The network client and Palladium firewall in one VPN service |
+
+The variants use the same application ID and comparable version codes. An
+update signed with the same key keeps the existing account, network and
+trusted-network settings. Full can read its existing rules after switching
+back from a network-only variant. Plain and Headquarter support Android 8
+and later. The Palladium firewall in Full requires Android 10 or later.
+
 ## What Each Screen Does
 
 | Screen | What it does |
 | --- | --- |
-| Join A Network | Server type, server address, invite token and device name, with a warning for an `http://` address; or a sign-in in the browser; or Use Only The Firewall, without any network |
+| Join A Network | Server type, server address, invite token and device name, with a warning for an `http://` address; or a sign-in in the browser; or Use Only The Firewall in Full |
 | Waiting For Approval | Shown until the administrator approves the device; it then connects by itself |
 | Home | The on/off switch, Pause At Home once a network is trusted, with the reason for the current state, the device's own address, exit node, trusted networks, local network access, DNS and a firewall summary. No other device is shown |
 | Exit Node | None, or an exit node the administrator allows, with its latency |
 | Trusted Networks | The networks where ZTNET pauses, or only turns the exit node off ([trusted-networks.md](trusted-networks.md)) |
-| Firewall, App Rule | User Apps (what the member installed), System Apps (what came with the phone, also when updated since) or both; Network, Firewall or Both; Wi-Fi, mobile data, Skip Exit Node and destinations for each app ([firewall-android.md](firewall-android.md)) |
-| Activity | Blocked attempts of the last seven days with Allow, and the latest 100 connection changes. Allowed traffic is not recorded ([ADR-004](adr/004-no-traffic-logs.md)) |
-| Search | Apps, destinations and settings; for an app also why it is blocked, answered from the phone's own rules and attempts |
-| Settings | DNS, theme and accent, Back Up and Restore ([backup.md](backup.md)), device name, leaving the network; More Settings opens upstream's own settings |
+| Firewall | Full opens Palladium’s Firewall, App Rule, Activity and Search screens. The controls use the same ZTNET VPN service ([firewall-android.md](firewall-android.md)) |
+| Connection Activity | The latest 100 ZTNET connection changes. Full keeps Palladium’s blocked attempts in its Firewall tab |
+| Search | ZTNET pages and settings. Full searches apps and destinations in Palladium’s Firewall tab |
+| Settings | DNS, theme and accent, Hide Hints, Back Up and Restore ([backup.md](backup.md)), device name, and leaving the network. More Settings opens upstream’s settings |
 
 With ZTNET off, a firewall with rules keeps running: only the tunnel stops. Turning ZTNET off from the Quick Settings tile or the notification stops both, and the Firewall screen then says so.
 
@@ -30,9 +44,9 @@ Any app on the phone, such as an automation tool, can send these intents. None o
 
 Where the design and the app differ:
 
-- Search has no Ask AI tab, because no model runs on the phone and rules and attempts are not sent anywhere. The answer about an app comes from fixed rules.
+- Rules and attempts stay on the device. Plain and Headquarter use upstream split tunnelling, so apps excluded from the VPN also leave the private network.
 - Activity has no Allowed filter ([ADR-004](adr/004-no-traffic-logs.md)).
-- Mullvad and ProtonVPN are not in the exit list; ProtonVPN is an exit node of the lab ([ADR-007](adr/007-provider-exits.md)).
+- The exit-node picker shows a disabled Proton choice while hints are visible. Direct Proton support in Full is tracked in [#138](https://github.com/host39/ztnet/issues/138).
 - DNS servers are set by the administrator, so there is no list to add to.
 
 ## Diagnostic Logs
@@ -50,4 +64,4 @@ The Tailscale client that ZTNET is built on uploads diagnostic logs of itself to
 
 The fonts (Outfit, Inter and JetBrains Mono, SIL Open Font License, text in `assets/fonts-OFL.txt`) are subsets with Latin letters; other scripts fall back to the system's font.
 
-`scripts/test-android-firewall.sh` walks through the screens on an emulator in CI and keeps screenshots.
+`scripts/test-android-variants.sh` checks the variant updates on Android 10. `scripts/test-android-firewall.sh` exercises Full and keeps screenshots.

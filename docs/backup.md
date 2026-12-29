@@ -48,7 +48,9 @@ The same commands without `sudo` ([macos.md](macos.md#commands)). The file is a 
 
 ## Android
 
-Settings has Back Up and Restore. Both use the system's file picker, so the file can be outside the app, and Restore lists what will change before it changes anything. For tests and support the same goes through the control path of the firewall ([firewall-android.md](firewall-android.md)):
+Settings has Back Up and Restore. Both use the system's file picker, so the file can be outside the app, and Restore lists what will change before it changes anything. Plain and Headquarter backups mark firewall rules as unavailable. Full preserves its existing rules when they are marked unavailable or omitted. An explicit empty app list in a Full backup clears the rules.
+
+Tests and support can use the existing ADB control path in any variant:
 
 ```sh
 pkg=io.github.host39.ztnet

@@ -20,7 +20,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/tailscale/tailscale-android/libtailscale/firewall"
+	"github.com/atb00ker/palladium/packages/firewall-android"
 	"github.com/tailscale/tailscale-android/libtailscale/ifaceparse"
 	"github.com/tailscale/wireguard-go/tun"
 	"tailscale.com/net/dns"
@@ -49,6 +49,28 @@ var ztnetFirewall struct {
 	buildErr error
 	retry    *time.Timer
 	wait     time.Duration
+}
+
+var firewallSockets struct {
+	sync.RWMutex
+	service IPNService
+	id      string
+}
+
+func setFirewallSocketService(service IPNService) {
+	id := service.ID()
+	firewallSockets.Lock()
+	defer firewallSockets.Unlock()
+	firewallSockets.service, firewallSockets.id = service, id
+}
+
+func clearFirewallSocketService(service IPNService) {
+	id := service.ID()
+	firewallSockets.Lock()
+	defer firewallSockets.Unlock()
+	if firewallSockets.id == id {
+		firewallSockets.service, firewallSockets.id = nil, ""
+	}
 }
 
 // firewallChanged asks the backend loop to rebuild the VPN after the
@@ -109,7 +131,7 @@ func SetFirewallHost(host FirewallHost, dir string) error {
 		return nil
 	}
 	ztnetFirewall.host = host
-	fw, err := firewall.New(dir, hostAdapter{host}, protectSocket, log.Printf)
+	fw, err := firewall.New(dir, hostAdapter{host}, firewall.Options{Protect: protectSocket, Logf: log.Printf})
 	if err != nil {
 		// Damaged rules do not end up here: they load from their copy, or
 		// empty, and a valid document replaces them.
@@ -128,7 +150,9 @@ func currentFirewall() *firewall.Firewall {
 }
 
 func protectSocket(fd int) bool {
-	s := vpnService.service
+	firewallSockets.RLock()
+	defer firewallSockets.RUnlock()
+	s := firewallSockets.service
 	return s != nil && s.Protect(int32(fd))
 }
 
@@ -268,7 +292,7 @@ func (h hostAdapter) Network() firewall.Medium {
 }
 
 // firewallRoutes describes the VPN for the filter.
-func (b *backend) firewallRoutes(rcfg *router.Config, dcfg *dns.OSConfig) firewall.Routes {
+func (b *backend) firewallRoutes(rcfg *router.Config) firewall.Routes {
 	var r firewall.Routes
 	if rcfg != nil && len(rcfg.LocalAddrs) > 0 {
 		r.Connected = true
@@ -280,9 +304,6 @@ func (b *backend) firewallRoutes(rcfg *router.Config, dcfg *dns.OSConfig) firewa
 			r.Tailscale = append(r.Tailscale, route.Masked())
 		}
 		r.Bypass = append(r.Bypass, rcfg.LocalRoutes...)
-	}
-	if dcfg != nil {
-		r.DNS = append(r.DNS, dcfg.Nameservers...)
 	}
 	r.LAN = b.firewallLAN()
 	var split struct {
@@ -381,14 +402,14 @@ func (b *backend) firewallAddRoutes(builder VPNServiceBuilder, rcfg *router.Conf
 
 // firewallWrap puts the filter in front of Tailscale's TUN device while the
 // firewall is on, and ends firewall-only mode.
-func (b *backend) firewallWrap(dev tun.Device, rcfg *router.Config, dcfg *dns.OSConfig) tun.Device {
+func (b *backend) firewallWrap(dev tun.Device, rcfg *router.Config, _ *dns.OSConfig) tun.Device {
 	closeFirewallOnly()
 	fw := currentFirewall()
 	if fw == nil || !FirewallEnabled() {
 		return dev
 	}
-	fw.SetRoutes(b.firewallRoutes(rcfg, dcfg))
-	wrapped := fw.Wrap(dev)
+	fw.SetRoutes(b.firewallRoutes(rcfg))
+	wrapped := wrapFirewallTUN(fw, dev)
 	firewallBuilt(nil) // a failed build of the other VPN no longer matters
 	ztnetFirewall.mu.Lock()
 	ztnetFirewall.combined = true
@@ -409,26 +430,34 @@ func (b *backend) startFirewallOnly() {
 		closeFirewallOnly()
 		return
 	}
-	dcfg, _ := b.getDNSBaseConfig()
+	servers := b.firewallDNSServers()
 	ztnetFirewall.mu.Lock()
-	current := ztnetFirewall.only != nil && slices.Equal(ztnetFirewall.onlyDNS, dcfg.Nameservers)
+	current := ztnetFirewall.only != nil && slices.Equal(ztnetFirewall.onlyDNS, servers)
 	ztnetFirewall.mu.Unlock()
 	if current {
 		firewallBuilt(nil)
 		b.devices.Shutdown()
 		return
 	}
-	err := b.establishFirewallOnly(fw, &dcfg)
+	err := b.establishFirewallOnly(fw, servers)
 	firewallBuilt(err)
 	if err != nil {
 		log.Printf("firewall: firewall-only VPN: %v", err)
 	}
 }
 
-// firewallDNS returns the DNS servers for the VPN of the firewall alone.
-func firewallDNS(dcfg dns.OSConfig) *dns.OSConfig {
-	dcfg.Nameservers = firewall.VPNServers(dcfg.Nameservers, googleDNSServers)
-	return &dcfg
+// firewallDNSServers uses Android's configured resolvers. An empty list lets
+// Android pick its defaults. The firewall never forces a DNS provider or blocks
+// encrypted DNS transport to learn names.
+func (b *backend) firewallDNSServers() []netip.Addr {
+	line, _, _ := strings.Cut(b.getPlatformDNSConfig(), "\n")
+	var configured []netip.Addr
+	for _, value := range strings.Fields(line) {
+		if addr, err := netip.ParseAddr(value); err == nil {
+			configured = append(configured, addr)
+		}
+	}
+	return firewall.VPNServers(configured, nil)
 }
 
 // firewallCloseTUNs closes Tailscale's VPN. With the firewall on, the VPN of
@@ -447,8 +476,7 @@ func (b *backend) firewallCloseTUNs() {
 	kept := ztnetFirewall.combined
 	ztnetFirewall.mu.Unlock()
 	if kept {
-		dcfg, _ := b.getDNSBaseConfig()
-		fw.SetRoutes(b.firewallRoutes(nil, firewallDNS(dcfg)))
+		fw.SetRoutes(b.firewallRoutes(nil))
 	}
 	b.startFirewallOnly()
 }
@@ -463,7 +491,7 @@ func (b *backend) firewallFallback() bool {
 	return true
 }
 
-func (b *backend) establishFirewallOnly(fw *firewall.Firewall, dcfg *dns.OSConfig) error {
+func (b *backend) establishFirewallOnly(fw *firewall.Firewall, servers []netip.Addr) error {
 	builder := vpnService.service.NewBuilder()
 	if err := builder.SetMTU(defaultMTU); err != nil {
 		return err
@@ -474,8 +502,7 @@ func (b *backend) establishFirewallOnly(fw *firewall.Firewall, dcfg *dns.OSConfi
 	if err := builder.AddAddress(firewallOnlyAddr6, 128); err != nil {
 		return err
 	}
-	vpn := firewallDNS(*dcfg)
-	for _, ns := range vpn.Nameservers {
+	for _, ns := range servers {
 		if err := builder.AddDNSServer(ns.String()); err != nil {
 			return err
 		}
@@ -497,15 +524,16 @@ func (b *backend) establishFirewallOnly(fw *firewall.Firewall, dcfg *dns.OSConfi
 	if err != nil {
 		return err
 	}
+	// CreateUnmonitoredTUNFromFD owns fd from here, including on failure.
 	dev, _, err := tun.CreateUnmonitoredTUNFromFD(int(fd))
 	if err != nil {
 		return err
 	}
-	fw.SetRoutes(b.firewallRoutes(nil, vpn))
-	wrapped := fw.Wrap(dev)
+	fw.SetRoutes(b.firewallRoutes(nil))
+	wrapped := wrapFirewallTUN(fw, dev)
 	ztnetFirewall.mu.Lock()
 	old := ztnetFirewall.only
-	ztnetFirewall.only, ztnetFirewall.onlyDNS = wrapped, slices.Clone(dcfg.Nameservers)
+	ztnetFirewall.only, ztnetFirewall.onlyDNS = wrapped, slices.Clone(servers)
 	ztnetFirewall.combined = false
 	ztnetFirewall.mu.Unlock()
 	if old != nil {
@@ -565,9 +593,8 @@ func (b *backend) firewallNetworkChanged() {
 	}
 	if b.lastCfg == nil {
 		b.startFirewallOnly()
-		dcfg, _ := b.getDNSBaseConfig()
-		fw.SetRoutes(b.firewallRoutes(nil, firewallDNS(dcfg)))
+		fw.SetRoutes(b.firewallRoutes(nil))
 		return
 	}
-	fw.SetRoutes(b.firewallRoutes(b.lastCfg, b.lastDNSCfg))
+	fw.SetRoutes(b.firewallRoutes(b.lastCfg))
 }

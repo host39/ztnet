@@ -65,3 +65,5 @@ tailscale.version
 
 # local tmp folder
 .tmp/
+
+/android/.kotlin/

@@ -13,6 +13,8 @@ import (
 	"tailscale.com/syncs"
 )
 
+const defaultMTU = 1280 // minimalMTU from wgengine/userspace.go
+
 // multiTUN implements a tun.Device that supports multiple
 // underlying devices. This is necessary because Android VPN devices
 // have static configurations and wgengine.NewUserspaceEngine

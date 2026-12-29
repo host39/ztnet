@@ -36,7 +36,10 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   }
 
   override fun updateVpnStatus(status: Boolean) {
-    if (status && prepare(this) == null) _vpnPermissionRevoked.value = false
+    if (status && prepare(this) == null) {
+      if (Firewall.wasRevoked(this)) Firewall.recordRevoked(this, false)
+      _vpnPermissionRevoked.value = false
+    }
     app.getAppScopedViewModel().setVpnActive(status)
   }
 
@@ -169,6 +172,7 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   }
 
   override fun onRevoke() {
+    Firewall.recordRevoked(this, true)
     _vpnPermissionRevoked.value = true
     // VPN permission was granted to another app, so tell the Go backend and then set prepared to be
     // false so that when user attempts to connect again, VpnService.prepare() is called
@@ -308,7 +312,8 @@ open class IPNService : VpnService(), libtailscale.IPNService {
   }
 
   companion object {
-    private val _vpnPermissionRevoked = MutableStateFlow(false)
+    // Until the service reports a change, use the persisted state from the previous process.
+    private val _vpnPermissionRevoked = MutableStateFlow<Boolean?>(null)
     val vpnPermissionRevoked = _vpnPermissionRevoked.asStateFlow()
 
     const val ACTION_START_VPN = "com.tailscale.ipn.START_VPN"

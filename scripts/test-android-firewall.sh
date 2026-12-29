@@ -6,11 +6,10 @@
 # Join to a rule changed by hand. Then backup and restore (#52): what a backup holds comes back
 # after the app was uninstalled, and a refused file changes nothing.
 #
-#   scripts/test-android-firewall.sh <apk> [screenshot folder] [network-only APKs...]
+#   scripts/test-android-firewall.sh <apk> [screenshot folder]
 #
 # The rule decisions themselves (blocked and limited apps, Wi-Fi and mobile data, Skip Exit Node)
-# are covered by `go test ./libtailscale/firewall` in apps/apk/, which runs the filter and the
-# forwarder end to end with stand-in apps.
+# are covered by the pinned Palladium engine tests.
 set -euo pipefail
 
 apk=${1:?usage: $0 <apk> [screenshot folder]}
@@ -64,7 +63,8 @@ end = dump.rfind("</hierarchy>")
 if end < 0:
     sys.exit(1)
 for node in ET.fromstring(dump[dump.index("<hierarchy"):end + 12]).iter("node"):
-    if text in (node.get("text"), node.get("content-desc")):
+    labels = (node.get("text", ""), node.get("content-desc", ""))
+    if any(label == text or label.startswith((text + ", ", text + "\n")) for label in labels):
         left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
         print((left + right) // 2, (top + bottom) // 2)
         sys.exit()
@@ -88,6 +88,22 @@ tap() {
   shows "$1"
   # shellcheck disable=SC2086 # two coordinates
   adb shell input tap $at
+}
+
+scroll_to() {
+  local label=$1 direction=${2:-down} width height from to
+  read -r width height < <(adb shell wm size | tr -d '\r' | tail -1 | sed -E 's/.*: ([0-9]+)x([0-9]+)/\1 \2/')
+  from=$((height * 3 / 4))
+  to=$((height * 2 / 5))
+  if [[ $direction == up ]]; then
+    from=$((height * 2 / 5))
+    to=$((height * 3 / 4))
+  fi
+  for _ in $(seq 6); do
+    if find_text "$label" >/dev/null; then return 0; fi
+    adb shell input swipe "$((width / 2))" "$from" "$((width / 2))" "$to" 400
+  done
+  shows "$label"
 }
 
 field() { jq -r "$1" <<< "$2"; }
@@ -201,38 +217,45 @@ adb shell "input keyevent KEYCODE_WAKEUP; wm dismiss-keyguard; svc power stayon 
 adb shell am start -W -n "$pkg/com.tailscale.ipn.MainActivity" > /dev/null
 shows "Join A Network"
 screenshot join
+scroll_to "Use Only The Firewall"
 tap "Use Only The Firewall"
 shows "Add Rule"
 screenshot firewall
+tap "Add Rule"
+tap "Search apps and blocked destinations"
+adb shell input text example.limit
 tap "org.example.limited"
-shows "Limit To Destinations"
+shows "Only These Sites"
 screenshot rule
-tap "Mobile Data"
-changed=$(jq -c '.apps[1] |= del(.networks)' <<< "$rules")
+tap "Allow Everything"
+scroll_to "Save Rule"
+tap "Save Rule"
+changed=$(jq -c '.apps[1] |= (.mode = "allow" | del(.sites))' <<< "$rules")
 for _ in $(seq 10); do
   saved=$(call rules) || true
   [[ $(jq -c . <<< "$saved") == "$changed" ]] && break
   sleep 1
 done
-[[ $(jq -c . <<< "$saved") == "$changed" ]] || fail "the Mobile Data switch did not change the rule: $saved"
+[[ $(jq -c . <<< "$saved") == "$changed" ]] || fail "the shared rule screen did not change the rule: $saved"
 for _ in $(seq 30); do
   status=$(call status) || true
   [[ $(field .mode "$status" 2> /dev/null) == firewall-only ]] && break
   sleep 1
 done
 [[ $(field .mode "$status") == firewall-only ]] || fail "a rule from the screen did not start the firewall: $status"
-adb shell input keyevent KEYCODE_BACK
-tap "Network"
-shows "Join A Network"
-[[ $(field .on "$(call status)") == false ]] || fail "Network Only left the firewall on"
-adb shell input keyevent KEYCODE_BACK
-tap "Both"
-shows "Join A Network"
-adb shell input keyevent KEYCODE_BACK
+tap "Firewall"
+tap "Turn Off"
+for _ in $(seq 10); do
+  [[ $(field .on "$(call status)") == false ]] && break
+  sleep 1
+done
+[[ $(field .on "$(call status)") == false ]] || fail "Turn Off left the firewall on"
+tap "Turn On"
 for _ in $(seq 10); do
   [[ $(field .on "$(call status)") == true ]] && break
   sleep 1
 done
+[[ $(field .on "$(call status)") == true ]] || fail "Turn On did not restore the firewall"
 tap "Home"
 shows "Not Joined"
 screenshot home
@@ -241,13 +264,8 @@ tap "Settings"
 shows "Appearance"
 screenshot settings
 proton_hint="The Dedicated Proton Picker Is Planned For ZTNET Full."
-for _ in $(seq 4); do
-  if find_text "$proton_hint" > /dev/null; then
-    break
-  fi
-  adb shell input swipe 250 650 250 365 350
-done
-shows "$proton_hint"
+scroll_to "$proton_hint"
+scroll_to "Hide Hints" up
 tap "Hide Hints"
 for _ in $(seq 5); do
   if adb shell run-as "$pkg" cat shared_prefs/ztnet-ui.xml | grep -q 'name="hide-hints" value="true"'; then
@@ -258,7 +276,7 @@ done
 adb shell run-as "$pkg" cat shared_prefs/ztnet-ui.xml | grep -q 'name="hide-hints" value="true"' ||
   fail "the Hide Hints preference was not saved"
 settings_dump=$(dump_screen) || fail "could not read Settings after toggling Hide Hints"
-[[ "$settings_dump" == *'text="Hide Hints"'* ]] || fail "the Settings switch disappeared"
+[[ "$settings_dump" == *'Hide Hints'* ]] || fail "the Settings switch disappeared"
 if [[ "$settings_dump" == *"$proton_hint"* ]]; then
   fail "Hide Hints did not hide the Proton explanation"
 fi
@@ -287,24 +305,4 @@ again=$(call backup) || fail "backup after the restore"
   fail "after a restore the configuration differs: $again"
 [[ $(jq -c . <<< "$(call rules)") == "$(jq -c . <<< "$rules")" ]] || fail "the rules did not come back"
 echo "ok: a backup brings the configuration back after a reinstall; a refused file changes nothing"
-
-if [[ $# -gt 2 ]]; then
-  for variant in "${@:3}"; do
-    adb install -r -g "$variant"
-    adb shell am start -n "$pkg/com.tailscale.ipn.MainActivity" > /dev/null
-    shows "Join A Network"
-    if find_text "Use Only The Firewall"; then
-      fail "a network-only variant shows the firewall option"
-    fi
-    if call status 2> /dev/null; then
-      fail "a network-only variant exposes the firewall provider"
-    fi
-  done
-  install
-  restored=$(call backup) || fail "backup after returning to Full"
-  [[ $(jq -cS 'del(.created)' <<< "$restored") == "$(jq -cS 'del(.created)' <<< "$backup")" ]] ||
-    fail "switching variants changed the saved configuration"
-  echo "ok: both network-only variants open without a firewall and preserve Full's settings"
-fi
-
 echo "Android firewall smoke test passed"

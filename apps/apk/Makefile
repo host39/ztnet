@@ -10,7 +10,7 @@
 # with this name, it will be used.
 #
 # The convention here is tailscale-android-build-amd64-<date>
-DOCKER_IMAGE := tailscale-android-build-amd64-20261106-1
+DOCKER_IMAGE := tailscale-android-build-amd64-20261229-1
 
 # The integration test image contains the Android emulator, system image, SDK,
 # build-tools, NDK, adb, and helper tools needed to run the emulator-backed Go
@@ -26,6 +26,21 @@ export TS_USE_TOOLCHAIN=1
 # As of 2026-04-15, we disable netmap caching on Android until we have UI
 # affordances for debugging it.
 GOMOBILE_BUILD_TAGS := ts_omit_cachenetmap
+
+# Full and the two network-only flavors use separate Go archives.
+# Keep the established debug and release targets on Full by default.
+ZTNET_VARIANT ?= full
+ZTNET_VARIANT_TASK_plain := Plain
+ZTNET_VARIANT_TASK_headquarter := Headquarter
+ZTNET_VARIANT_TASK_full := Full
+ifeq ($(ZTNET_VARIANT_TASK_$(ZTNET_VARIANT)),)
+$(error ZTNET_VARIANT must be plain, headquarter or full)
+endif
+ZTNET_VARIANT_ARCHIVE := libtailscale
+ifneq ($(filter plain headquarter,$(ZTNET_VARIANT)),)
+ZTNET_VARIANT_TAG := ztnet_nofirewall
+ZTNET_VARIANT_ARCHIVE := libtailscale-network
+endif
 
 # Pull androidApiLevel from gradle.properties.
 ANDROID_API_LEVEL := $(shell grep '^androidApiLevel=' android/gradle.properties | cut -d'=' -f2)
@@ -56,13 +71,13 @@ endif
 export VERSION_CODE_BASE
 
 # Define output filenames.
-LIBTAILSCALE_AAR := android/libs/libtailscale.aar
-UNSTRIPPED_AAR := android/libs/libtailscale_unstripped.aar
+LIBTAILSCALE_AAR := android/libs/$(ZTNET_VARIANT_ARCHIVE).aar
+UNSTRIPPED_AAR := android/libs/$(ZTNET_VARIANT_ARCHIVE)_unstripped.aar
 ARM64_SO_PATH := jni/arm64-v8a/libgojni.so
 
 # Compute an absolute path for the unstripped AAR.
 ABS_UNSTRIPPED_AAR := $(shell pwd)/$(UNSTRIPPED_AAR)
-AAR_WORK_DIR ?= .
+AAR_WORK_DIR ?= $(if $(filter full,$(ZTNET_VARIANT)),.,android/build/network-aar)
 GOJNI_UNSTRIPPED := $(AAR_WORK_DIR)/libgojni.so.unstripped
 GOJNI_DEBUG := $(AAR_WORK_DIR)/libgojni.so.debug
 GOJNI_STRIPPED := $(AAR_WORK_DIR)/libgojni.so.stripped
@@ -162,8 +177,8 @@ apk: $(DEBUG_APK)
 tailscale-debug: $(DEBUG_APK)
 
 $(DEBUG_APK): libtailscale debug-symbols version gradle-dependencies build-unstripped-aar
-	(cd android && ./gradlew testFullDebugUnitTest assembleFullDebug -PVERSION_CODE_BASE=$(VERSION_CODE_BASE))
-	install -C android/build/outputs/apk/full/debug/android-full-debug.apk $@
+	(cd android && ./gradlew test$(ZTNET_VARIANT_TASK_$(ZTNET_VARIANT))DebugUnitTest assemble$(ZTNET_VARIANT_TASK_$(ZTNET_VARIANT))Debug -PVERSION_CODE_BASE=$(VERSION_CODE_BASE))
+	install -C android/build/outputs/apk/$(ZTNET_VARIANT)/debug/android-$(ZTNET_VARIANT)-debug.apk $@
 
 # Builds the release AAB and signs it (phone/tablet/chromeOS variant)
 .PHONY: release
@@ -181,20 +196,20 @@ gradle-dependencies: $(shell find android -type f -not -path "android/build/*" -
 
 $(RELEASE_AAB): version gradle-dependencies
 	@echo "Building release AAB"
-	(cd android && ./gradlew testFullReleaseUnitTest bundleFullRelease -PVERSION_CODE_BASE=$(VERSION_CODE_BASE))
-	install -C ./android/build/outputs/bundle/fullRelease/android-full-release.aab $@
+	(cd android && ./gradlew test$(ZTNET_VARIANT_TASK_$(ZTNET_VARIANT))ReleaseUnitTest bundle$(ZTNET_VARIANT_TASK_$(ZTNET_VARIANT))Release -PVERSION_CODE_BASE=$(VERSION_CODE_BASE))
+	install -C ./android/build/outputs/bundle/$(ZTNET_VARIANT)Release/android-$(ZTNET_VARIANT)-release.aab $@
 
 # PLATFORM=tv signals to Gradle that we should build for AndroidTV. Gradle
 # reserves the last digit of VERSION_CODE_BASE for the platform, so phone/tablet
 # builds use ...0 and TV builds use ...1.
 $(RELEASE_TV_AAB): version gradle-dependencies
 	@echo "Building TV release AAB"
-	(cd android && ./gradlew testFullReleaseUnitTest bundleFullRelease -PVERSION_CODE_BASE=$(VERSION_CODE_BASE) -PPLATFORM=tv)
-	install -C ./android/build/outputs/bundle/fullRelease/android-full-release.aab $@
+	(cd android && ./gradlew test$(ZTNET_VARIANT_TASK_$(ZTNET_VARIANT))ReleaseUnitTest bundle$(ZTNET_VARIANT_TASK_$(ZTNET_VARIANT))Release -PVERSION_CODE_BASE=$(VERSION_CODE_BASE) -PPLATFORM=tv)
+	install -C ./android/build/outputs/bundle/$(ZTNET_VARIANT)Release/android-$(ZTNET_VARIANT)-release.aab $@
 
 tailscale-test.apk: version gradle-dependencies
-	(cd android && ./gradlew assembleFullDebugAndroidTest)
-	install -C ./android/build/outputs/apk/androidTest/full/debug/android-full-debug-androidTest.apk $@
+	(cd android && ./gradlew assemble$(ZTNET_VARIANT_TASK_$(ZTNET_VARIANT))DebugAndroidTest)
+	install -C ./android/build/outputs/apk/androidTest/$(ZTNET_VARIANT)/debug/android-$(ZTNET_VARIANT)-debug-androidTest.apk $@
 
 # Command that (re)generates tailscale.version from the current git HEAD and
 # go.mod state. VERSION_LONG's trailing -g<hash> is this repo's HEAD, so this
@@ -234,7 +249,7 @@ build-unstripped-aar: tailscale.version $(GOBIN)/gomobile
 	# The -linkmode=external -extldflags=-Wl,-z,max-page-size=16384 is specific to NDK 23
 	# to support 16kb page sizes.  Your mileage may vary with other NDK versions.
 	$(GOBIN)/gomobile bind -target android -androidapi 26 \
-		-tags "$$(./build-tags.sh) $(GOMOBILE_BUILD_TAGS)" \
+		-tags "$$(./build-tags.sh) $(GOMOBILE_BUILD_TAGS) $(ZTNET_VARIANT_TAG)" \
 		-ldflags "-linkmode=external -extldflags=-Wl,-z,max-page-size=16384 $$(./version-ldflags.sh)" \
 		-o $(ABS_UNSTRIPPED_AAR) ./libtailscale || { echo "gomobile bind failed"; exit 1; }
 	@if [ ! -f $(ABS_UNSTRIPPED_AAR) ]; then \
@@ -279,10 +294,11 @@ libtailscale: $(LIBTAILSCALE_AAR) ## Build the stripped libtailscale AAR
 
 .PHONY: libtailscale-network
 libtailscale-network: ## Build the Go library without the firewall
-	$(MAKE) libtailscale LIBTAILSCALE_AAR=android/libs/libtailscale-network.aar \
-		UNSTRIPPED_AAR=android/libs/libtailscale-network_unstripped.aar \
-		AAR_WORK_DIR=android/build/network-aar \
-		GOMOBILE_BUILD_TAGS="$(GOMOBILE_BUILD_TAGS) ztnet_nofirewall"
+	$(MAKE) libtailscale ZTNET_VARIANT=plain
+
+.PHONY: ztnet-variant-debug
+ztnet-variant-debug: libtailscale version
+	cd android && ./gradlew -PVERSION_CODE_BASE=$(VERSION_CODE_BASE) assemble$(ZTNET_VARIANT_TASK_$(ZTNET_VARIANT))Debug
 
 .PHONY: debug-symbols
 debug-symbols: $(GOJNI_DEBUG)
@@ -386,11 +402,11 @@ checkandroidsdk: ## Check that Android SDK is installed
 
 .PHONY: test
 test: gradle-dependencies ## Run the Android tests
-	(cd android && ./gradlew testFullDebugUnitTest)
+	(cd android && ./gradlew test$(ZTNET_VARIANT_TASK_$(ZTNET_VARIANT))DebugUnitTest test$(ZTNET_VARIANT_TASK_$(ZTNET_VARIANT))ReleaseUnitTest)
 
 .PHONY: release-lint
 release-lint: gradle-dependencies ## Run release lint checks
-	(cd android && ./gradlew --no-daemon lintVitalFullRelease)
+	(cd android && ./gradlew --no-daemon lintVital$(ZTNET_VARIANT_TASK_$(ZTNET_VARIANT))Release)
 
 .PHONY: fmt
 fmt: gradle-dependencies ## Format the Android code
@@ -462,14 +478,18 @@ docker-android-integration-dir:
 	@mkdir -p $(DOCKER_ANDROID_INTEGRATION_DIR) $(DOCKER_GO_CACHE_DIR) $(ANDROID_INTEGRATION_ARTIFACTS_DIR)
 
 DOCKER_RUN_VOLS := -v $(CURDIR):/build/tailscale-android -v $(DOCKER_ANDROID_DIR):/root/.android -v $(DOCKER_GRADLE_DIR):/build/.gradle -v $(DOCKER_GO_CACHE_DIR):/build/.cache --env GOPATH=/build/.cache/go --env GOMODCACHE=/build/.cache/go/pkg/mod
+DOCKER_RUN_VARIANT := --env ZTNET_VARIANT=$(ZTNET_VARIANT) --env VERSION_CODE_BASE=$(VERSION_CODE_BASE)
+ifneq ($(PALLADIUM_ANDROID_SOURCE),)
+DOCKER_RUN_VARIANT += --mount "type=bind,source=$(realpath $(PALLADIUM_ANDROID_SOURCE)),target=/build/palladium" --env PALLADIUM_ANDROID_SOURCE=/build/palladium
+endif
 
 .PHONY: docker-run-build
 docker-run-build: clean jarsign-env docker-build-image docker-android-dir ## Runs the docker image for the android build environment and builds release
-	@docker run --rm $(DOCKER_RUN_VOLS) --env JKS_PASSWORD=$(JKS_PASSWORD) --env JKS_PATH=$(JKS_PATH) --env VERSION_CODE_BASE=$(VERSION_CODE_BASE) $(DOCKER_IMAGE)
+	@docker run --rm $(DOCKER_RUN_VOLS) $(DOCKER_RUN_VARIANT) --env JKS_PASSWORD=$(JKS_PASSWORD) --env JKS_PATH=$(JKS_PATH) $(DOCKER_IMAGE)
 
 .PHONY: docker-tailscale-debug
 docker-tailscale-debug: docker-build-image docker-android-dir ## Build tailscale-debug.apk inside the docker env (stable signer across runs)
-	@docker run --rm $(DOCKER_RUN_VOLS) $(DOCKER_IMAGE) make tailscale-debug
+	@docker run --rm $(DOCKER_RUN_VOLS) $(DOCKER_RUN_VARIANT) $(DOCKER_IMAGE) make tailscale-debug
 
 define run-androidvmtest
 	@rm -f $(ANDROID_TEST_SUMMARY)
@@ -511,7 +531,7 @@ docker-all: docker-build-image docker-run-build $(DOCKER_IMAGE)
 
 .PHONY: docker-shell
 docker-shell: docker-build-image docker-android-dir ## Builds a docker image with the android build env and opens a shell
-	docker run --rm $(DOCKER_RUN_VOLS) -it $(DOCKER_IMAGE) /bin/bash
+	docker run --rm $(DOCKER_RUN_VOLS) $(DOCKER_RUN_VARIANT) -it $(DOCKER_IMAGE) /bin/bash
 
 .PHONY: docker-remove-shell-image
 docker-remove-shell-image: ## Removes all docker shell image

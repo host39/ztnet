@@ -46,7 +46,11 @@ interface MemberActions {
 
   fun setFirewall(on: Boolean)
 
-  fun setAccess(app: String, access: Access)
+  fun saveFirewallRule(app: String, rule: AppRule?): Boolean
+
+  fun exportFirewallRules()
+
+  fun importFirewallRules()
 
   suspend fun icon(app: String): ImageBitmap?
 

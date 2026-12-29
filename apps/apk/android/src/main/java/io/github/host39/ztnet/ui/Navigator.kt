@@ -18,8 +18,6 @@ sealed interface Place {
 
   data object TrustedNetworks : Place
 
-  data class Rule(val app: String) : Place
-
   data object Search : Place
 
   data object Settings : Place
@@ -34,10 +32,6 @@ sealed interface Over {
   data object ExitNode : Over
 
   data object AddTrusted : Over
-
-  data object AddRule : Over
-
-  data class AddSite(val app: String) : Over
 
   data object Rename : Over
 

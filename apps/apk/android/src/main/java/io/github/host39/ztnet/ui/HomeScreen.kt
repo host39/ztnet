@@ -29,7 +29,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.tailscale.ipn.BuildConfig
 import java.time.Instant
 import java.time.ZoneId
 
@@ -70,7 +69,7 @@ fun HomeScreen(
     StatusCard(state, nav, actions, now)
     if (state.joined && state.trusted.networks.isNotEmpty()) PauseCard(state, actions)
     if (state.joined) TrafficCard(state, nav, actions)
-    if (BuildConfig.HAS_FIREWALL) FirewallCard(state, nav)
+    if (state.firewall.supported) FirewallCard(state, nav)
   }
 }
 
@@ -318,7 +317,7 @@ fun ExitSheet(state: MemberState, actions: MemberActions, onClose: () -> Unit) {
       if (!state.hideHints) {
         Line()
         val protonHint =
-            if (BuildConfig.HAS_FIREWALL) "Coming In A Future Update" else "Requires ZTNET Full"
+            if (state.firewall.supported) "Coming In A Future Update" else "Requires ZTNET Full"
         ExitRow("Proton", protonHint, false, false, {}) {}
       }
       for (exit in state.exitNodes) {

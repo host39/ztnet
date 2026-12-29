@@ -26,7 +26,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import com.tailscale.ipn.BuildConfig
 
 @Composable
 fun SettingsScreen(state: MemberState, nav: Navigator, actions: MemberActions) {
@@ -109,7 +108,7 @@ fun SettingsScreen(state: MemberState, nav: Navigator, actions: MemberActions) {
           }
         }
       }
-      if (!BuildConfig.HAS_FIREWALL) {
+      if (!state.firewall.supported) {
         Group("Split Tunnelling") {
           Note("An Excluded App Also Loses Access To The Private Network.", Glyphs.Help)
         }
@@ -128,7 +127,7 @@ fun SettingsScreen(state: MemberState, nav: Navigator, actions: MemberActions) {
               "Headquarter Enrollment Is Planned For ZTNET With Headquarter And ZTNET Full.",
               Glyphs.Help,
           )
-          if (!BuildConfig.HAS_FIREWALL) {
+          if (!state.firewall.supported) {
             Note("The Firewall Is Included In ZTNET Full.", Glyphs.Help)
           }
           Note("The Dedicated Proton Picker Is Planned For ZTNET Full.", Glyphs.Help)
@@ -139,9 +138,8 @@ fun SettingsScreen(state: MemberState, nav: Navigator, actions: MemberActions) {
             {
               Item(
                   "Back Up",
-                  if (BuildConfig.HAS_FIREWALL)
-                      "Rules, trusted networks and network settings in one file"
-                  else "Trusted networks and network settings in one file",
+                  if (state.firewall.supported) "App Rules, Trusted Networks, and Network Settings"
+                  else "Trusted Networks and Network Settings",
               ) {
                 Press("Back Up", actions::backUp)
               }

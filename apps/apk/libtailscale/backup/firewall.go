@@ -5,9 +5,9 @@
 
 package backup
 
-import "github.com/tailscale/tailscale-android/libtailscale/firewall"
+import "github.com/atb00ker/palladium/packages/firewall-android"
 
-const hasFirewall = true
+const backupFirewallEnabled = true
 
 type firewallRules = firewall.Rules
 
@@ -26,8 +26,4 @@ func readFirewallRules(device Device) (firewallRules, error) {
 func validateFirewallRules(rules firewallRules) error {
 	_, err := rules.Validate()
 	return err
-}
-
-func supportedFirewallRules(_, wanted firewallRules, skipped []string) (firewallRules, []string) {
-	return wanted, skipped
 }
