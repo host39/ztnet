@@ -213,7 +213,7 @@ func Plan(device Device, data []byte, now time.Time) (Preview, *ipn.MaskedPrefs,
 		wanted.Firewall = nil
 	} else if !backupFirewallEnabled && wanted.Firewall != nil {
 		if len(wanted.Firewall.Apps) != 0 {
-			skipped = append(skipped, "firewall rules: available in ZTNET Full")
+			skipped = append(skipped, "firewall rules: skipped in this ZTNET variant")
 		}
 		wanted.Firewall = nil
 	} else if backupFirewallEnabled && wanted.Firewall == nil {
