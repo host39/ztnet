@@ -2,9 +2,11 @@
 # Check the network-only variants and app updates on a disposable emulator.
 set -euo pipefail
 
-plain=${1:?usage: $0 plain.apk headquarter.apk full.apk}
+plain=${1:?usage: $0 plain.apk headquarter.apk full.apk [headscale screenshot-dir]}
 headquarter=${2:?provide a Headquarter apk}
 full=${3:?provide a Full apk}
+headscale=${4:-}
+screens=${5:-}
 pkg=io.github.host39.ztnet
 activity=$pkg/com.tailscale.ipn.MainActivity
 if [[ -n ${ANDROID_HOME:-} ]]; then export PATH="$ANDROID_HOME/platform-tools:$PATH"; fi
@@ -18,21 +20,23 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
-text = sys.argv[1]
+text, widget = sys.argv[1:]
 root = ET.fromstring(sys.stdin.read())
 for node in root.iter("node"):
+    if widget and node.get("class") != widget:
+        continue
     labels = (node.get("text", ""), node.get("content-desc", ""))
     if any(label == text or label.startswith((text + ", ", text + "\n")) for label in labels):
         left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
         print((left + right) // 2, (top + bottom) // 2)
         sys.exit()
 sys.exit(1)
-' "$1"
+' "$1" "${2:-}"
 }
 
 locate() {
   for _ in $(seq 15); do
-    if matches "$1"; then return 0; fi
+    if matches "$@"; then return 0; fi
     sleep 1
   done
   return 1
@@ -40,7 +44,7 @@ locate() {
 
 tap() {
   local point x y
-  point=$(locate "$1") || fail "Missing control: $1"
+  point=$(locate "$@") || fail "Missing control: $1"
   read -r x y <<< "$point"
   adb shell input tap "$x" "$y"
 }
@@ -56,7 +60,7 @@ shows_after_scroll() {
   local label=$1 width height
   read -r width height < <(adb shell wm size | tr -d '\r' | tail -1 | sed -E 's/.*: ([0-9]+)x([0-9]+)/\1 \2/')
   for _ in $(seq 8); do
-    if matches "$label" >/dev/null; then return 0; fi
+    if matches "$@" >/dev/null; then return 0; fi
     adb shell input swipe "$((width / 2))" "$((height * 3 / 4))" \
       "$((width / 2))" "$((height / 3))" 400
   done
@@ -187,3 +191,119 @@ for network_backup in "$plain_backup" "$headquarter_backup"; do
 done
 adb uninstall "$pkg" >/dev/null
 echo "Android variant upgrade smoke test passed."
+
+# Exercise member enrollment on a disposable control server. The emulator
+# reaches the runner loopback.
+if [[ -n $headscale ]]; then
+  work=$(mktemp -d)
+  hub_pid=
+  cleanup() {
+    if [[ -n $hub_pid ]]; then
+      kill "$hub_pid" 2>/dev/null || true
+      wait "$hub_pid" 2>/dev/null || true
+    fi
+    find "$work" -depth -delete
+  }
+  trap cleanup EXIT
+  cat > "$work/headscale.yaml" << YAML
+server_url: http://10.0.2.2:37641
+listen_addr: 127.0.0.1:37641
+metrics_listen_addr: 127.0.0.1:0
+grpc_listen_addr: 127.0.0.1:0
+noise:
+  private_key_path: $work/noise.key
+prefixes:
+  v4: 100.64.0.0/10
+  v6: fd7a:115c:a1e0::/48
+  allocation: sequential
+derp:
+  server:
+    enabled: true
+    region_id: 999
+    region_code: smoke
+    region_name: Smoke
+    stun_listen_addr: 127.0.0.1:37642
+    private_key_path: $work/derp.key
+    automatically_add_embedded_derp_region: true
+    ipv4: 10.0.2.2
+  urls: []
+  paths: []
+  auto_update_enabled: false
+database:
+  type: sqlite
+  sqlite:
+    path: $work/headscale.sqlite
+dns:
+  magic_dns: true
+  base_domain: tailnet.example
+  override_local_dns: false
+policy:
+  mode: file
+  path: $work/policy.hujson
+unix_socket: $work/headscale.sock
+disable_check_updates: true
+YAML
+  cat > "$work/policy.hujson" <<'JSON'
+{
+  "groups": {"group:members": ["member@example.com"]},
+  "acls": [{"action": "accept", "src": ["group:members"], "dst": ["autogroup:self:*"]}]
+}
+JSON
+  hs() { "$headscale" --config "$work/headscale.yaml" "$@"; }
+  "$headscale" --config "$work/headscale.yaml" serve > "$work/hub.log" 2>&1 &
+  hub_pid=$!
+  for _ in $(seq 30); do
+    if curl --silent --fail --max-time 1 -o /dev/null http://127.0.0.1:37641/health; then break; fi
+    kill -0 "$hub_pid" 2>/dev/null || fail "Headscale did not start"
+    sleep 1
+  done
+  curl --silent --fail --max-time 1 -o /dev/null http://127.0.0.1:37641/health ||
+    fail "Headscale was not ready"
+  hs users create member --email member@example.com >/dev/null
+  member_id=$(hs users list --output json | jq -er '.[] | select(.name == "member") | .id')
+  token=$(hs preauthkeys create --user "$member_id" --expiration 5m | tail -n 1)
+  [[ $token =~ ^[[:alnum:]_-]+$ ]] || fail "Headscale did not create an enrollment token"
+
+  adb install -r -g "$plain" >/dev/null
+  adb shell pm clear "$pkg" >/dev/null
+  adb shell appops set "$pkg" ACTIVATE_VPN allow
+  launch
+  if [[ -n $screens ]]; then
+    mkdir -p "$screens"
+    adb exec-out screencap -p > "$screens/headscale-join.png"
+  fi
+  dismiss_keyboard() {
+    local ime
+    ime=$(adb shell dumpsys input_method)
+    if [[ $ime == *mInputShown=true* ]]; then adb shell input keyevent KEYCODE_BACK; fi
+  }
+  tap "Server Address" android.widget.EditText
+  adb shell input text 'http://10.0.2.2:37641'
+  dismiss_keyboard
+  shows_after_scroll "Invite Token" android.widget.EditText
+  tap "Invite Token" android.widget.EditText
+  adb shell input text "$token"
+  unset token
+  dismiss_keyboard
+  shows_after_scroll "Join Network"
+  tap "Join Network"
+  locate "Connected" >/dev/null || fail "Plain did not connect to Headscale"
+  member_node() {
+    hs nodes list --output json |
+      jq -er 'if length == 1 and .[0].user.name == "member" and ((.[0].tags // []) | length == 0)
+        then .[0] | [.id, (.ip_addresses[] | select(startswith("100.")))] | @tsv else empty end'
+  }
+  registered=$(member_node) || fail "Headscale did not register one untagged member device"
+  read -r node_id address <<< "$registered"
+  [[ -n $node_id && -n $address ]] || fail "Headscale did not assign a device ID and IPv4 address"
+  locate "$address" >/dev/null || fail "Plain did not show its assigned member address"
+  if [[ -n $screens ]]; then adb exec-out screencap -p > "$screens/headscale-connected.png"; fi
+  tap "ZTNET" android.widget.Switch
+  locate "Off" >/dev/null || fail "Plain did not disconnect"
+  tap "ZTNET" android.widget.Switch
+  locate "Connected" >/dev/null || fail "Plain did not reconnect"
+  locate "$address" >/dev/null || fail "Plain did not keep its member address"
+  [[ $(member_node) == "$registered" ]] || fail "Reconnecting changed the device registered in Headscale"
+  echo "ok: Plain enrolled as a Headscale member and kept its address after reconnect"
+  adb shell pm clear "$pkg" >/dev/null
+fi
