@@ -23,6 +23,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import com.tailscale.ipn.BuildConfig
 import java.util.Locale
 
 private data class Hit(
@@ -40,7 +41,7 @@ fun SearchScreen(state: MemberState, nav: Navigator, actions: MemberActions, now
   LaunchedEffect(Unit) { focus.requestFocus() }
   val words = query.trim().lowercase(Locale.ENGLISH)
   val explanation =
-      if (words.length < 3) null
+      if (!BuildConfig.HAS_FIREWALL || words.length < 3) null
       else state.firewall.explain(words, exitInUse = state.exitNode != null)
   val hits = if (words.length < 2) emptyList() else find(words, state, nav, now)
   Column(Modifier.fillMaxSize()) {
@@ -126,6 +127,7 @@ private fun find(words: String, state: MemberState, nav: Navigator, now: Now): L
               Triple("Help", Glyphs.Help) { nav.open(Place.Help) },
           )
           .filter { state.joined || it.first != "Exit Node" }
+          .filter { BuildConfig.HAS_FIREWALL || it.first != "Firewall" }
           .map { (title, glyph, open) -> Hit(glyph, title, "Page", open) }
   val settings =
       listOf(

@@ -76,6 +76,18 @@ Kept on purpose, because changing them would break compatibility or grow the pat
 - The Go module path `github.com/tailscale/tailscale-android`, `libtailscale`, the version from `tailscale.version`, and what the client reports to the control server, which hosted Tailscale and Headscale read.
 - Licenses, copyright lines and the branding policy.
 
+### ZTNET Android Variants (#132)
+
+Plain, Headquarter and Full use the same install identity and version-code scheme. The Plain
+and Headquarter build targets use a network-only library and expose the upstream split-tunnelling
+behavior. The separate Headquarter integration is tracked in [#133](https://github.com/host39/ztnet/issues/133).
+The existing release and debug Make targets produce Full.
+
+| File under `apps/apk/` | Change | Reason |
+| --- | --- | --- |
+| `android/build.gradle.kts` | Adds three flavors and chooses their native AARs | Plain and Headquarter exclude the firewall engine and screens |
+| `Makefile` | Builds the two native AARs separately and selects Full for the existing artifact aliases | Existing build and signing commands still produce the complete APK |
+
 ### Member Screens (#9, #10, #52)
 
 ZTNET's own screens replace upstream's main screen and its introduction ([docs/android.md](docs/android.md)). They are new files in `apps/apk/android/src/main/java/io/github/host39/ztnet/`: the screens in `ui/`, `MemberViewModel.kt` and `MemberApp.kt` that connect them to the client, and `ConnectionLog.kt`. Upstream's other screens stay and open from Settings, More Settings.
@@ -93,13 +105,18 @@ ZTNET's own screens replace upstream's main screen and its introduction ([docs/a
 
 The per-app firewall runs inside the inherited VPN service ([ADR-003](docs/adr/003-firewall-enforcement.md), [docs/firewall-android.md](docs/firewall-android.md)). Its code is in new files (`apps/apk/libtailscale/firewall/`, `apps/apk/libtailscale/ztnet_firewall.go`, `apps/apk/android/src/main/java/io/github/host39/ztnet/`); upstream files get only the hooks into them, each marked with a `ZTNET` comment.
 
+For [#132](https://github.com/host39/ztnet/issues/132), the Go target also supports a
+network-only build using the `ztnet_nofirewall` tag. The tag selects pass-through
+VPN hooks and keeps firewall rules out of restore operations. CI checks the Android
+build and its Go dependency graph in both configurations.
+
 | File under `apps/apk/` | Change | Reason |
 | --- | --- | --- |
 | `libtailscale/net.go` | `updateTUN` adds the default routes while the firewall is on, wraps the new TUN device in the filter, and starts firewall-only mode, before it closes the old VPN, when Tailscale has no tunnel; `CloseTUNs` also closes firewall-only mode | Every app's traffic has to pass the filter, and the firewall works without a tailnet |
 | `libtailscale/backend.go` | The backend loop starts firewall-only mode when the VPN service arrives without a tunnel, or arrives again with no VPN open, and rebuilds the VPN when the firewall turns on or off; a failed build is tried again, a VPN with the tunnel that cannot be built leaves the firewall alone running, and a network change updates the filter | The same life cycle as Tailscale's own tunnel |
 | `go.mod` | `golang.org/x/net` and `gvisor.dev/gvisor` move from indirect to direct requirements, at the versions Tailscale already uses | The filter parses DNS answers and runs the forwarder's network stack |
 | `android/src/main/java/com/tailscale/ipn/IPNService.kt` | Loads the firewall in `onCreate`, keeps the service for the Always-on and lockdown status, and while the firewall is on keeps only ZTNET out of the VPN | Apps outside the VPN would be outside the firewall; the split tunnelling list means Skip Exit Node instead |
-| `android/src/main/AndroidManifest.xml` | Declares the firewall's control provider, guarded by the `DUMP` permission | A control path for adb, for tests and support |
+| `android/src/full/AndroidManifest.xml` | Declares the firewall's control provider, guarded by the `DUMP` permission | A control path for tests and support in Full |
 
 ### LAN Access Through an Exit Node (#6)
 

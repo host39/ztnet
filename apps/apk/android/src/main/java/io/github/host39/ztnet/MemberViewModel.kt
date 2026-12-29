@@ -18,6 +18,7 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.App
+import com.tailscale.ipn.BuildConfig
 import com.tailscale.ipn.UninitializedApp
 import com.tailscale.ipn.mdm.MDMSettings
 import com.tailscale.ipn.mdm.ShowHide
@@ -120,7 +121,7 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
       MutableStateFlow(
           Local(
               requestedAt = saved.getLong(REQUESTED_AT, 0),
-              firewallOnly = saved.getBoolean(FIREWALL_ONLY, false),
+              firewallOnly = BuildConfig.HAS_FIREWALL && saved.getBoolean(FIREWALL_ONLY, false),
               theme =
                   ThemeChoice.entries.find { it.name == saved.getString(THEME, null) }
                       ?: ThemeChoice.System,
@@ -291,7 +292,7 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
     ConnectionLog.load(app)
     val status: Status = json.decodeFromString(Firewall.status())
     // A saved document that does not load has no rules to read; the status says why.
-    val loaded = status.error.isEmpty()
+    val loaded = BuildConfig.HAS_FIREWALL && status.error.isEmpty()
     val rules = if (loaded) rules() else RuleDocument()
     val attempts: List<Attempt> =
         if (loaded) json.decodeFromString(Libtailscale.firewallActivity()) else emptyList()

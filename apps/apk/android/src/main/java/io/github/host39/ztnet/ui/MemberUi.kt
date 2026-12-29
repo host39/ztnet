@@ -28,6 +28,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.tailscale.ipn.BuildConfig
 import kotlinx.coroutines.delay
 
 /** The whole member app: the current page, its bars, the sheet over it and a short message. */
@@ -168,10 +169,11 @@ private fun BottomBar(nav: Navigator) {
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
       for ((tab, glyph) in
           listOf(
-              Tab.Home to Glyphs.Home,
-              Tab.Firewall to Glyphs.Shield,
-              Tab.Activity to Glyphs.Pulse,
-          )) {
+                  Tab.Home to Glyphs.Home,
+                  Tab.Firewall to Glyphs.Shield,
+                  Tab.Activity to Glyphs.Pulse,
+              )
+              .filter { BuildConfig.HAS_FIREWALL || it.first != Tab.Firewall }) {
         val on = nav.tab == tab
         Column(
             Modifier.weight(1f).selectable(on, role = Role.Tab) { nav.open(tab) },
@@ -232,17 +234,18 @@ fun HelpScreen(state: MemberState, nav: Navigator) {
     Page {
       for ((title, text) in
           listOf(
-              "Connect" to
-                  "Joins this phone to ${state.networkLabel}. Your administrator decides what it can reach. Other devices stay private.",
-              "Exit Node" to
-                  "Sends internet traffic out through another place. Addresses of the private network never use it.",
-              "Trusted Networks" to
-                  "Networks where your home router already reaches the private network. With Pause At Home on, ZTNET pauses there and resumes when you leave. With it off, it stays connected there too. Off with the main switch is off everywhere.",
-              "Firewall" to
-                  "Block an app on Wi-Fi or mobile data, limit it to chosen destinations, or let it skip the exit. Works with or without the private network. The private network and the local network stay open to every app.",
-              "Activity" to
-                  "Shows the blocked attempts of the last seven days and the latest connection changes. The list stays on this phone, and allowed traffic is never recorded.",
-          )) {
+                  "Connect" to
+                      "Joins this phone to ${state.networkLabel}. Your administrator decides what it can reach. Other devices stay private.",
+                  "Exit Node" to
+                      "Sends internet traffic out through another place. Addresses of the private network never use it.",
+                  "Trusted Networks" to
+                      "Networks where your home router already reaches the private network. With Pause At Home on, ZTNET pauses there and resumes when you leave. With it off, it stays connected there too. Off with the main switch is off everywhere.",
+                  "Firewall" to
+                      "Block an app on Wi-Fi or mobile data, limit it to chosen destinations, or let it skip the exit. Works with or without the private network. The private network and the local network stay open to every app.",
+                  "Activity" to
+                      "Shows the blocked attempts of the last seven days and the latest connection changes. The list stays on this phone, and allowed traffic is never recorded.",
+              )
+              .filter { BuildConfig.HAS_FIREWALL || it.first != "Firewall" }) {
         Card {
           Column(
               Modifier.padding(14.dp),

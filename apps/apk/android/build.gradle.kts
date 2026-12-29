@@ -48,6 +48,22 @@ android {
   }
 
   flavorDimensions += "version"
+  productFlavors {
+    create("plain") {
+      dimension = "version"
+      buildConfigField("boolean", "HAS_FIREWALL", "false")
+    }
+    create("headquarter") {
+      dimension = "version"
+      buildConfigField("boolean", "HAS_FIREWALL", "false")
+    }
+    create("full") {
+      dimension = "version"
+      buildConfigField("boolean", "HAS_FIREWALL", "true")
+    }
+  }
+  sourceSets.named("plain") { kotlin.directories += "src/networkOnly/java" }
+  sourceSets.named("headquarter") { kotlin.directories += "src/networkOnly/java" }
   namespace = "com.tailscale.ipn"
 
   buildTypes {
@@ -108,7 +124,9 @@ dependencies {
   implementation(libs.vico.composeM3)
 
   // Tailscale dependencies.
-  implementation(files("libs/libtailscale.aar"))
+  add("fullImplementation", files("libs/libtailscale.aar"))
+  add("plainImplementation", files("libs/libtailscale-network.aar"))
+  add("headquarterImplementation", files("libs/libtailscale-network.aar"))
 
   // Integration tests.
   androidTestImplementation(platform(libs.androidx.compose.bom))

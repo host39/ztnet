@@ -6,7 +6,7 @@
 # Join to a rule changed by hand. Then backup and restore (#52): what a backup holds comes back
 # after the app was uninstalled, and a refused file changes nothing.
 #
-#   scripts/test-android-firewall.sh <apk> [screenshot folder]
+#   scripts/test-android-firewall.sh <apk> [screenshot folder] [network-only APKs...]
 #
 # The rule decisions themselves (blocked and limited apps, Wi-Fi and mobile data, Skip Exit Node)
 # are covered by `go test ./libtailscale/firewall` in apps/apk/, which runs the filter and the
@@ -265,4 +265,24 @@ again=$(call backup) || fail "backup after the restore"
   fail "after a restore the configuration differs: $again"
 [[ $(jq -c . <<< "$(call rules)") == "$(jq -c . <<< "$rules")" ]] || fail "the rules did not come back"
 echo "ok: a backup brings the configuration back after a reinstall; a refused file changes nothing"
+
+if [[ $# -gt 2 ]]; then
+  for variant in "${@:3}"; do
+    adb install -r -g "$variant"
+    adb shell am start -n "$pkg/com.tailscale.ipn.MainActivity" > /dev/null
+    shows "Join A Network"
+    if find_text "Use Only The Firewall"; then
+      fail "a network-only variant shows the firewall option"
+    fi
+    if call status 2> /dev/null; then
+      fail "a network-only variant exposes the firewall provider"
+    fi
+  done
+  install
+  restored=$(call backup) || fail "backup after returning to Full"
+  [[ $(jq -cS 'del(.created)' <<< "$restored") == "$(jq -cS 'del(.created)' <<< "$backup")" ]] ||
+    fail "switching variants changed the saved configuration"
+  echo "ok: both network-only variants open without a firewall and preserve Full's settings"
+fi
+
 echo "Android firewall smoke test passed"

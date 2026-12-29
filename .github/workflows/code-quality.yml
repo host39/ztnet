@@ -145,6 +145,19 @@ jobs:
           test -x "$CC" || { echo "NDK clang not found at $CC" >&2; exit 1; }
           CC="$CC" go build ./libtailscale
 
+      - name: Verify the Android network library without a firewall
+        run: |
+          go test -tags ztnet_nofirewall ./libtailscale/backup
+          export GOOS=android GOARCH=arm64 CGO_ENABLED=1
+          export CC="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          tags="ts_omit_cachenetmap ztnet_nofirewall"
+          go list -tags "$tags" -deps ./libtailscale > "$RUNNER_TEMP/android-network-deps"
+          if grep -Fxq github.com/tailscale/tailscale-android/libtailscale/firewall "$RUNNER_TEMP/android-network-deps"; then
+            echo "The network-only build still imports the firewall" >&2
+            exit 1
+          fi
+          go build -tags "$tags" ./libtailscale
+
   android-app:
     name: Android app and firewall smoke test
     needs: scope
@@ -182,9 +195,28 @@ jobs:
           git add -A
           git -c user.name=ci -c user.email=ci@example.invalid commit -qm "ZTNET apps/apk/ at $GITHUB_SHA"
 
-      - name: Build the debug APK (gomobile, Gradle unit tests)
+      - name: Build all Android debug variants
         working-directory: ${{ runner.temp }}/android
-        run: make tailscale-debug.apk
+        run: |
+          export VERSION_CODE_BASE=$(( $(date +%s) / 60 * 10 ))
+          make tailscale-debug.apk
+          make libtailscale-network
+          cd android
+          ./gradlew --no-daemon assemblePlainDebug assembleHeadquarterDebug -PVERSION_CODE_BASE="$VERSION_CODE_BASE"
+          for flavor in plain headquarter full; do
+            apk="build/outputs/apk/$flavor/debug/android-$flavor-debug.apk"
+            du -h "$apk"
+            if [[ "$flavor" != full ]]; then
+              apkanalyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+              "$apkanalyzer" manifest print "$apk" > "$RUNNER_TEMP/$flavor-manifest.xml"
+              "$apkanalyzer" dex packages --defined-only "$apk" > "$RUNNER_TEMP/$flavor-dex.txt"
+              if grep -Fq 'io.github.host39.ztnet.FirewallProvider' "$RUNNER_TEMP/$flavor-manifest.xml" ||
+                grep -Fq 'io.github.host39.ztnet.ui.FirewallScreenKt' "$RUNNER_TEMP/$flavor-dex.txt"; then
+                echo "The $flavor APK still ships firewall UI or its provider" >&2
+                exit 1
+              fi
+            fi
+          done
 
       - name: Kotlin format (ktfmt)
         working-directory: ${{ runner.temp }}/android/android
@@ -205,7 +237,9 @@ jobs:
         timeout-minutes: 10
         run: |
           mkdir -p "$RUNNER_TEMP/screens"
-          bash scripts/test-android-firewall.sh "$RUNNER_TEMP/android/tailscale-debug.apk" "$RUNNER_TEMP/screens"
+          bash scripts/test-android-firewall.sh "$RUNNER_TEMP/android/tailscale-debug.apk" "$RUNNER_TEMP/screens" \
+            "$RUNNER_TEMP/android/android/build/outputs/apk/plain/debug/android-plain-debug.apk" \
+            "$RUNNER_TEMP/android/android/build/outputs/apk/headquarter/debug/android-headquarter-debug.apk"
 
       - name: Keep the screenshots
         if: ${{ !cancelled() }}

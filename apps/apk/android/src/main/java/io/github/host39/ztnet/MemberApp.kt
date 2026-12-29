@@ -37,6 +37,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.withResumed
+import com.tailscale.ipn.BuildConfig
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.notifier.Notifier
@@ -198,7 +199,7 @@ fun MemberApp(main: MainViewModel, onHealth: () -> Unit, onMoreSettings: () -> U
 
   LaunchedEffect(member) {
     lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-      member.loadApps()
+      if (BuildConfig.HAS_FIREWALL) member.loadApps()
       while (true) {
         now = Now(Instant.now(), ZoneId.systemDefault())
         member.refresh()

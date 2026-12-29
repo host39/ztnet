@@ -1,6 +1,8 @@
 // Copyright (c) ZTNET contributors
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
+//go:build !ztnet_nofirewall
+
 package backup
 
 import (
@@ -195,5 +197,30 @@ func TestSkipsWhatTheNetworkLacks(t *testing.T) {
 	device = newFake("NeedsLogin")
 	if _, err := Restore(device, encode(t, d), now); err != nil || device.prefs.ControlURL != "https://other.example.lan" {
 		t.Errorf("before the sign-in: %v, %v", err, device.prefs)
+	}
+}
+
+func TestPreserveRulesFromNetworkOnlyBackup(t *testing.T) {
+	empty, err := Create(newFake("Running"), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	networkOnly := empty
+	networkOnly.FirewallUnavailable = true
+	device := newFake("Running")
+	device.rules = `{"apps":[{"app":"com.example.app","mode":"block"}]}`
+	saved := device.rules
+	plan, err := Restore(device, encode(t, networkOnly), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if device.rules != saved || len(plan.Skipped) != 1 {
+		t.Fatalf("restore wrote firewall rules or omitted the skipped notice: %s, %v", device.rules, plan.Skipped)
+	}
+	if _, err := Restore(device, encode(t, empty), now); err != nil {
+		t.Fatal(err)
+	}
+	if device.rules != `{"apps":[]}` {
+		t.Fatalf("an explicit empty rule list did not clear the firewall: %s", device.rules)
 	}
 }

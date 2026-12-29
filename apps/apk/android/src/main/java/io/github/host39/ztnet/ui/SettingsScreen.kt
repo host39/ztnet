@@ -26,6 +26,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import com.tailscale.ipn.BuildConfig
 
 @Composable
 fun SettingsScreen(state: MemberState, nav: Navigator, actions: MemberActions) {
@@ -108,10 +109,20 @@ fun SettingsScreen(state: MemberState, nav: Navigator, actions: MemberActions) {
           }
         }
       }
+      if (!BuildConfig.HAS_FIREWALL) {
+        Group("Split Tunnelling") {
+          Note("An Excluded App Also Loses Access To The Private Network.", Glyphs.Help)
+        }
+      }
       Group("Backup") {
         Rows(
             {
-              Item("Back Up", "Rules, trusted networks and network settings in one file") {
+              Item(
+                  "Back Up",
+                  if (BuildConfig.HAS_FIREWALL)
+                      "Rules, trusted networks and network settings in one file"
+                  else "Trusted networks and network settings in one file",
+              ) {
                 Press("Back Up", actions::backUp)
               }
             },

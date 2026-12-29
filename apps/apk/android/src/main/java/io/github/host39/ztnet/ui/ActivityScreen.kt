@@ -13,6 +13,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import com.tailscale.ipn.BuildConfig
 
 private const val SHOWN = 100
 
@@ -21,10 +22,17 @@ fun ActivityScreen(state: MemberState, nav: Navigator, actions: MemberActions, n
   var filter by remember { mutableIntStateOf(0) }
   val attempts =
       state.firewall.attempts.filter { filter != 2 && (filter != 3 || now.isToday(it.last)) }
-  val changes = state.changes.filter { filter != 1 && (filter != 3 || now.isToday(it.at)) }
+  val changes =
+      state.changes.filter {
+        if (BuildConfig.HAS_FIREWALL) filter != 1 && (filter != 3 || now.isToday(it.at))
+        else filter != 1 || now.isToday(it.at)
+      }
   Page {
     Title("Activity")
-    Chips(listOf("All", "Blocked", "Connection", "Today"), filter) { filter = it }
+    val choices =
+        if (BuildConfig.HAS_FIREWALL) listOf("All", "Blocked", "Connection", "Today")
+        else listOf("All", "Today")
+    Chips(choices, filter) { filter = it }
     if (attempts.isNotEmpty()) {
       Card {
         attempts.take(SHOWN).forEachIndexed { index, attempt ->
@@ -61,8 +69,12 @@ fun ActivityScreen(state: MemberState, nav: Navigator, actions: MemberActions, n
     if (attempts.isEmpty() && changes.isEmpty()) {
       Card {
         Words(
-            if (filter == 0) "Nothing yet. Blocked attempts and connection changes show up here."
-            else "Nothing like this",
+            when {
+              filter != 0 -> "Nothing like this"
+              BuildConfig.HAS_FIREWALL ->
+                  "Nothing yet. Blocked attempts and connection changes show up here."
+              else -> "Nothing yet. Connection changes show up here."
+            },
             Look.note,
             Modifier.padding(16.dp),
         )
