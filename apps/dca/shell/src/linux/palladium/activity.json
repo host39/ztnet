@@ -115,7 +115,7 @@
           }
         ],
         "older_cursor": null,
-        "changes_cursor": "changes-14"
+        "changes_cursor": null
       }
     }
   }
