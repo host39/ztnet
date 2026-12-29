@@ -292,6 +292,7 @@ func (a *App) runBackend(ctx context.Context, hardwareAttestation bool) error {
 			b.backend.DebugRebind()
 
 			vpnService.service = s
+			setFirewallSocketService(s) // ZTNET Full: publish to forwarding goroutines.
 
 			if state >= ipn.Starting && b.isConfigNonNilAndDifferent(cfg.rcfg, cfg.dcfg) {
 				if err := b.updateTUN(cfg.rcfg, cfg.dcfg); err != nil {
@@ -313,6 +314,7 @@ func (a *App) runBackend(ctx context.Context, hardwareAttestation bool) error {
 			}
 		case s := <-onDisconnect:
 			if vpnService.service != nil && vpnService.service.ID() == s.ID() {
+				clearFirewallSocketService(s) // ZTNET Full: ignore old service instances.
 				if b.devices.Down() {
 					log.Printf("tunnel brought down on disconnect")
 				}
@@ -510,6 +512,7 @@ func (a *App) closeVpnService(err error, b *backend) {
 	if b.devices.Down() {
 		log.Printf("tunnel brought down on VPN service error: %v", err)
 	}
+	clearFirewallSocketService(vpnService.service) // ZTNET Full: stop protecting new sockets.
 	b.CloseTUNs()
 
 	vpnService.service.DisconnectVPN()

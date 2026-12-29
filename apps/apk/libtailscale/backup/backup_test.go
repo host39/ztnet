@@ -1,8 +1,6 @@
 // Copyright (c) ZTNET contributors
 // SPDX-License-Identifier: PolyForm-Noncommercial-1.0.0
 
-//go:build !ztnet_nofirewall
-
 package backup
 
 import (
@@ -74,7 +72,14 @@ func TestVectors(t *testing.T) {
 			parent = parent[part].(map[string]any)
 		}
 		parent[parts[len(parts)-1]] = c.Value
-		if _, err := Parse(encode(t, v.Valid)); err == nil {
+		_, err := Parse(encode(t, v.Valid))
+		if !backupFirewallEnabled && c.Path == "/firewall/apps" {
+			if err != nil {
+				t.Errorf("%s: network-only restore should treat unapplied rules as opaque: %v", c.Name, err)
+			}
+			continue
+		}
+		if err == nil {
 			t.Errorf("%s: accepted", c.Name)
 		}
 	}
@@ -137,8 +142,11 @@ func TestRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plan.Skipped) != 0 {
+	if backupFirewallEnabled && len(plan.Skipped) != 0 {
 		t.Errorf("skipped %v", plan.Skipped)
+	} else if !backupFirewallEnabled &&
+		(len(plan.Skipped) != 1 || !strings.Contains(plan.Skipped[0], "ZTNET Full") || device.rules != `{"apps":[]}`) {
+		t.Errorf("network-only restore did not preserve the firewall rules: %v, %s", plan.Skipped, device.rules)
 	}
 	if device.prefs.ExitNodeID != "n2" {
 		t.Errorf("exit node %q", device.prefs.ExitNodeID)
@@ -147,7 +155,16 @@ func TestRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if want, _ := Parse(valid); !reflect.DeepEqual(saved, want) {
+	want, _ := Parse(valid)
+	if !backupFirewallEnabled {
+		rules, err := readFirewallRules(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want.Firewall = &rules
+		want.FirewallUnavailable = true
+	}
+	if !reflect.DeepEqual(saved, want) {
 		t.Errorf("saved %+v, want %+v", saved, want)
 	}
 
@@ -160,6 +177,62 @@ func TestRoundTrip(t *testing.T) {
 	empty, _ := Create(newFake("Running"), now)
 	if _, err := Restore(device, encode(t, empty), now); err == nil {
 		t.Error("the mode changed while paused")
+	}
+}
+
+func TestAbsentFirewallRulesNeverReplaceSavedRules(t *testing.T) {
+	device := newFake("Running")
+	device.rules = `{"apps":[{"app":"org.example.previous","mode":"block"}]}`
+	before := device.rules
+	backup := load(t).Valid
+	delete(backup, "firewall")
+	plan, err := Restore(device, encode(t, backup), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if device.rules != before || plan.Backup.Firewall != nil {
+		t.Fatalf("a network-only backup touched the saved rules: %+v", plan)
+	}
+	backup["firewall"] = map[string]any{"apps": []any{}}
+	if _, err := Restore(device, encode(t, backup), now); err != nil {
+		t.Fatal(err)
+	}
+	want := before
+	if backupFirewallEnabled {
+		want = `{"apps":[]}`
+	}
+	if device.rules != want {
+		t.Fatalf("restoring an explicit empty list: got %s, want %s", device.rules, want)
+	}
+}
+
+func TestPreserveRulesFromNetworkOnlyBackup(t *testing.T) {
+	device := newFake("Running")
+	saved := `{"apps":[{"app":"com.example.app","mode":"block"}]}`
+	device.rules = saved
+	backup := load(t).Valid
+	backup["firewall_unavailable"] = true
+	if _, err := Parse(encode(t, backup)); err == nil {
+		t.Fatal("accepted firewall rules in a backup marked unavailable")
+	}
+	backup["firewall"] = map[string]any{"apps": []any{}}
+	plan, err := Restore(device, encode(t, backup), now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if device.rules != saved || plan.Backup.Firewall != nil ||
+		(backupFirewallEnabled && len(plan.Skipped) != 1) {
+		t.Fatalf("a network-only backup touched the saved rules or omitted the skipped notice: %s, %+v", device.rules, plan)
+	}
+	if !backupFirewallEnabled {
+		exported, err := Create(device, now)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !exported.FirewallUnavailable || exported.Firewall == nil ||
+			exported.Firewall.Apps == nil || len(exported.Firewall.Apps) != 0 {
+			t.Fatalf("network-only backup must export the unavailable marker and an empty list: %+v", exported)
+		}
 	}
 }
 
@@ -191,36 +264,15 @@ func TestSkipsWhatTheNetworkLacks(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(plan.Skipped) != 2 || device.prefs.ExitNodeID != "" || device.prefs.ControlURL != "https://headscale.example.lan" {
+	skipped := 2
+	if !backupFirewallEnabled {
+		skipped++
+	}
+	if len(plan.Skipped) != skipped || device.prefs.ExitNodeID != "" || device.prefs.ControlURL != "https://headscale.example.lan" {
 		t.Errorf("skipped %v, prefs %v", plan.Skipped, device.prefs)
 	}
 	device = newFake("NeedsLogin")
 	if _, err := Restore(device, encode(t, d), now); err != nil || device.prefs.ControlURL != "https://other.example.lan" {
 		t.Errorf("before the sign-in: %v, %v", err, device.prefs)
-	}
-}
-
-func TestPreserveRulesFromNetworkOnlyBackup(t *testing.T) {
-	empty, err := Create(newFake("Running"), now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	networkOnly := empty
-	networkOnly.FirewallUnavailable = true
-	device := newFake("Running")
-	device.rules = `{"apps":[{"app":"com.example.app","mode":"block"}]}`
-	saved := device.rules
-	plan, err := Restore(device, encode(t, networkOnly), now)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if device.rules != saved || len(plan.Skipped) != 1 {
-		t.Fatalf("restore wrote firewall rules or omitted the skipped notice: %s, %v", device.rules, plan.Skipped)
-	}
-	if _, err := Restore(device, encode(t, empty), now); err != nil {
-		t.Fatal(err)
-	}
-	if device.rules != `{"apps":[]}` {
-		t.Fatalf("an explicit empty rule list did not clear the firewall: %s", device.rules)
 	}
 }

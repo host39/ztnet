@@ -236,6 +236,7 @@ func RequestVPN(service IPNService) {
 }
 
 func ServiceDisconnect(service IPNService) {
+	clearFirewallSocketService(service) // ZTNET Full: stop protecting new sockets on revocation.
 	onDisconnect <- service
 }
 

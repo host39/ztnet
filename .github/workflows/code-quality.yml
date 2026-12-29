@@ -130,33 +130,36 @@ jobs:
           go vet $pkgs
           # shellcheck disable=SC2086
           go test $pkgs
+          go test -race libtailscale/multitun.go libtailscale/ztnet_firewall_device.go \
+            libtailscale/ztnet_firewall_device_test.go
 
-      # ubuntu-latest ships the Android NDK (ANDROID_NDK_LATEST_HOME). A build,
-      # not go vet: vet also type-checks the test files, and upstream's
-      # libtailscale tests do not compile (upstream never builds them either).
-      - name: Go build libtailscale (Android NDK, arm64)
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Install the Android SDK
+        env:
+          ANDROID_HOME: ${{ runner.temp }}/android-sdk
+        run: bash "$GITHUB_WORKSPACE/scripts/android-sdk.sh"
+
+      - name: Build both native variants for Android
         env:
           GOOS: android
           GOARCH: arm64
           CGO_ENABLED: "1"
-          GOFLAGS: -tags=ts_omit_cachenetmap
+          ANDROID_HOME: ${{ runner.temp }}/android-sdk
         run: |
-          CC="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
-          test -x "$CC" || { echo "NDK clang not found at $CC" >&2; exit 1; }
-          CC="$CC" go build ./libtailscale
-
-      - name: Verify the Android network library without a firewall
-        run: |
-          go test -tags ztnet_nofirewall ./libtailscale/backup
-          export GOOS=android GOARCH=arm64 CGO_ENABLED=1
-          export CC="$ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
-          tags="ts_omit_cachenetmap ztnet_nofirewall"
+          export CC="$ANDROID_HOME/ndk/23.1.7779620/toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android26-clang"
+          go build -tags ts_omit_cachenetmap ./libtailscale
+          tags='ts_omit_cachenetmap ztnet_nofirewall'
           go list -tags "$tags" -deps ./libtailscale > "$RUNNER_TEMP/android-network-deps"
-          if grep -Fxq github.com/tailscale/tailscale-android/libtailscale/firewall "$RUNNER_TEMP/android-network-deps"; then
-            echo "The network-only build still imports the firewall" >&2
+          if grep -E '^github.com/(atb00ker/palladium/packages/firewall-android|tailscale/tailscale-android/libtailscale/firewall)(/|$)' "$RUNNER_TEMP/android-network-deps"; then
+            echo "The network-only build imports a firewall engine" >&2
             exit 1
           fi
           go build -tags "$tags" ./libtailscale
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -tags ztnet_nofirewall ./libtailscale/backup
 
   android-app:
     name: Android app and firewall smoke test
@@ -195,32 +198,105 @@ jobs:
           git add -A
           git -c user.name=ci -c user.email=ci@example.invalid commit -qm "ZTNET apps/apk/ at $GITHUB_SHA"
 
-      - name: Build all Android debug variants
-        working-directory: ${{ runner.temp }}/android
+      - name: Read the Palladium pin
+        id: palladium
+        run: printf 'commit=%s\n' "$(cat apps/apk/palladium.pin)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: atb00ker/palladium
+          ref: ${{ steps.palladium.outputs.commit }}
+          path: .dependency/palladium
+          persist-credentials: false
+
+      - name: Install the Android SDK
+        env:
+          ANDROID_HOME: ${{ runner.temp }}/android-sdk
         run: |
+          bash scripts/android-sdk.sh
+          printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$ANDROID_HOME" "$ANDROID_HOME" >> "$GITHUB_ENV"
+          printf '%s\n' "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Build the three Android variants
+        working-directory: ${{ runner.temp }}/android
+        env:
+          PALLADIUM_ANDROID_SOURCE: ${{ github.workspace }}/.dependency/palladium
+        run: |
+          export TOOLCHAINDIR="$(go env GOROOT)"
+          export ANDROID_NDK_HOME="$ANDROID_HOME/ndk/23.1.7779620"
           export VERSION_CODE_BASE=$(( $(date +%s) / 60 * 10 ))
-          make tailscale-debug.apk
-          make libtailscale-network
+          make ztnet-variant-debug ZTNET_VARIANT=plain
+          make ztnet-variant-debug ZTNET_VARIANT=full
           cd android
-          ./gradlew --no-daemon assemblePlainDebug assembleHeadquarterDebug -PVERSION_CODE_BASE="$VERSION_CODE_BASE"
-          for flavor in plain headquarter full; do
-            apk="build/outputs/apk/$flavor/debug/android-$flavor-debug.apk"
-            du -h "$apk"
-            if [[ "$flavor" != full ]]; then
-              apkanalyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
-              "$apkanalyzer" manifest print "$apk" > "$RUNNER_TEMP/$flavor-manifest.xml"
-              "$apkanalyzer" dex packages --defined-only "$apk" > "$RUNNER_TEMP/$flavor-dex.txt"
-              if grep -Fq 'io.github.host39.ztnet.FirewallProvider' "$RUNNER_TEMP/$flavor-manifest.xml" ||
-                grep -Fq 'io.github.host39.ztnet.ui.FirewallScreenKt' "$RUNNER_TEMP/$flavor-dex.txt"; then
-                echo "The $flavor APK still ships firewall UI or its provider" >&2
-                exit 1
+          ./gradlew --no-daemon -PVERSION_CODE_BASE="$VERSION_CODE_BASE" assembleHeadquarterDebug ktfmtCheck testPlainDebugUnitTest testHeadquarterDebugUnitTest testFullDebugUnitTest
+
+      - name: Check APK contents and record sizes
+        working-directory: ${{ runner.temp }}/android/android
+        run: |
+          fail() { echo "::error::$*" >&2; exit 1; }
+
+          aapt="$ANDROID_HOME/build-tools/36.0.0/aapt"
+          analyzer="$ANDROID_HOME/cmdline-tools/latest/bin/apkanalyzer"
+          engine=github.com/atb00ker/palladium/packages/firewall-android
+          pin=$(cat ../palladium.pin)
+          expected=$(go -C .. list -m -f '{{.Version}}' "$engine") || fail "Cannot read the Go module version for $engine"
+          [[ "$expected" = *"-${pin:0:12}" ]] ||
+            fail "Palladium Go module version $expected does not match source pin $pin"
+          native=$(mktemp "$RUNNER_TEMP/ztnet-native.XXXXXX")
+          trap 'unlink "$native"' EXIT
+          identity=''
+          echo '| Variant | Debug APK (bytes) |' >> "$GITHUB_STEP_SUMMARY"
+          echo '| --- | ---: |' >> "$GITHUB_STEP_SUMMARY"
+          for variant in plain headquarter full; do
+            apk="build/outputs/apk/$variant/debug/android-$variant-debug.apk"
+            badging=$("$aapt" dump badging "$apk") || fail "$variant: cannot read APK identity from $apk"
+            app=$(sed -n 's/^package: \(name=.* versionCode=[^ ]*\) .*/\1/p' <<< "$badging")
+            [[ -n "$app" ]] || fail "$variant: APK has no application ID and version code"
+            [[ -z "$identity" || "$app" = "$identity" ]] ||
+              fail "$variant: APK identity $app differs from Plain $identity"
+            identity="$app"
+            echo "$variant APK: $app"
+            packages=$("$analyzer" dex packages --defined-only "$apk") || fail "$variant: cannot inspect APK DEX"
+            manifest=$("$analyzer" manifest print "$apk") || fail "$variant: cannot read APK manifest"
+            grep -Fq 'io.github.host39.ztnet.firewall' <<< "$manifest" ||
+              fail "$variant: APK manifest is missing the existing ADB control authority"
+            grep -Fq 'android.permission.DUMP' <<< "$manifest" ||
+              fail "$variant: APK manifest is missing the DUMP permission guard"
+            grep -Fq io.github.host39.ztnet.NetworkProvider <<< "$packages" ||
+              fail "$variant: APK is missing the shared network control provider"
+            if [[ "$variant" = full ]]; then
+              grep -Fq io.github.atb00ker.firewall <<< "$packages" ||
+                fail "$variant: APK is missing the Palladium firewall screens"
+              grep -Fq io.github.host39.ztnet.FirewallProvider <<< "$manifest" ||
+                fail "$variant: APK manifest does not declare the firewall control provider"
+              grep -Fq io.github.host39.ztnet.FirewallProvider <<< "$packages" ||
+                fail "$variant: APK is missing the firewall control provider class"
+            else
+              grep -Fq io.github.host39.ztnet.NetworkProvider <<< "$manifest" ||
+                fail "$variant: APK manifest does not declare the network control provider"
+              if grep -Fq io.github.host39.ztnet.FirewallProvider <<< "$manifest"; then
+                fail "$variant: network-only manifest declares the firewall control provider"
+              fi
+              if grep -Eq 'io\.github\.atb00ker\.firewall|FirewallScreenKt|FirewallProvider' <<< "$packages"; then
+                fail "$variant: network-only APK includes a firewall screen or provider class"
               fi
             fi
+            for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+              unzip -p "$apk" "lib/$abi/libgojni.so" > "$native" ||
+                fail "$variant ($abi): APK is missing libgojni.so"
+              modules=$(go version -m "$native") ||
+                fail "$variant ($abi): cannot read Go build metadata from libgojni.so"
+              embedded=$(awk -v engine="$engine" '$1 == "dep" && $2 == engine {print $3}' <<< "$modules")
+              if [[ "$variant" = full ]]; then
+                [[ "$embedded" = "$expected" ]] ||
+                  fail "$variant ($abi): expected Palladium $expected, found ${embedded:-no module}"
+              else
+                [[ -z "$embedded" ]] ||
+                  fail "$variant ($abi): network-only APK embeds Palladium $embedded"
+              fi
+            done
+            printf '| %s | %s |\n' "$variant" "$(stat -c %s "$apk")" >> "$GITHUB_STEP_SUMMARY"
           done
-
-      - name: Kotlin format (ktfmt)
-        working-directory: ${{ runner.temp }}/android/android
-        run: ./gradlew --no-daemon ktfmtCheck
 
       - name: Enable KVM
         run: |
@@ -233,13 +309,21 @@ jobs:
         timeout-minutes: 25
         run: bash scripts/android-emulator.sh 29
 
-      - name: Firewall smoke test
-        timeout-minutes: 10
+      - name: Exercise variant upgrades and the shared firewall
+        timeout-minutes: 20
         run: |
+          outputs="$RUNNER_TEMP/android/android/build/outputs/apk"
+          bash scripts/test-android-variants.sh "$outputs/plain/debug/android-plain-debug.apk" \
+            "$outputs/headquarter/debug/android-headquarter-debug.apk" "$outputs/full/debug/android-full-debug.apk"
           mkdir -p "$RUNNER_TEMP/screens"
-          bash scripts/test-android-firewall.sh "$RUNNER_TEMP/android/tailscale-debug.apk" "$RUNNER_TEMP/screens" \
-            "$RUNNER_TEMP/android/android/build/outputs/apk/plain/debug/android-plain-debug.apk" \
-            "$RUNNER_TEMP/android/android/build/outputs/apk/headquarter/debug/android-headquarter-debug.apk"
+          bash scripts/test-android-firewall.sh "$outputs/full/debug/android-full-debug.apk" "$RUNNER_TEMP/screens"
+
+      - name: Keep the three Android APKs
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ztnet-android-variants
+          path: ${{ runner.temp }}/android/android/build/outputs/apk/*/debug/*.apk
+          if-no-files-found: error
 
       - name: Keep the screenshots
         if: ${{ !cancelled() }}

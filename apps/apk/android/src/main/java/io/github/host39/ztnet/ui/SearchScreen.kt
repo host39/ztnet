@@ -4,8 +4,6 @@ package io.github.host39.ztnet.ui
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -23,8 +21,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
-import com.tailscale.ipn.BuildConfig
-import java.util.Locale
 
 private data class Hit(
     val glyph: ImageVector,
@@ -33,17 +29,13 @@ private data class Hit(
     val open: () -> Unit,
 )
 
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun SearchScreen(state: MemberState, nav: Navigator, actions: MemberActions, now: Now) {
+fun SearchScreen(state: MemberState, nav: Navigator) {
   var query by remember { mutableStateOf("") }
   val focus = remember { FocusRequester() }
+  val words = query.trim()
   LaunchedEffect(Unit) { focus.requestFocus() }
-  val words = query.trim().lowercase(Locale.ENGLISH)
-  val explanation =
-      if (!BuildConfig.HAS_FIREWALL || words.length < 3) null
-      else state.firewall.explain(words, exitInUse = state.exitNode != null)
-  val hits = if (words.length < 2) emptyList() else find(words, state, nav, now)
+  val hits = if (words.length < 2) emptyList() else find(words, state, nav)
   Column(Modifier.fillMaxSize()) {
     Row(
         Modifier.fillMaxWidth().padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 10.dp),
@@ -60,75 +52,35 @@ fun SearchScreen(state: MemberState, nav: Navigator, actions: MemberActions, now
       )
     }
     Page {
-      if (explanation != null) {
-        Card {
-          Column(
-              Modifier.padding(14.dp),
-              verticalArrangement = Arrangement.spacedBy(11.dp),
-          ) {
-            Words(explanation.text)
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-              Press(
-                  "Open ${explanation.app.name} Rule",
-                  { nav.open(Place.Rule(explanation.app.id)) },
-              )
-              explanation.attempt
-                  ?.takeIf { it.reason != "network" }
-                  ?.let { attempt ->
-                    Press(
-                        "Allow ${attempt.target}",
-                        {
-                          val access = state.firewall.access(attempt.app)
-                          actions.setAccess(attempt.app, access.allowing(attempt.site))
-                        },
-                    )
-                  }
-            }
-            Words("Based on this phone's rules and blocked attempts", Look.note)
-          }
-        }
-      }
-      if (hits.isNotEmpty()) {
-        Rows(
-            *hits
-                .map { hit ->
-                  @Composable {
-                    Item(hit.title, glyph = hit.glyph, onClick = hit.open) {
-                      Words(hit.where, Look.note)
-                    }
-                  }
-                }
-                .toTypedArray()
-        )
-      }
       when {
-        words.length < 2 ->
-            Words(
-                "Find an app, a destination or a setting, or ask why an app is blocked.",
-                Look.note,
+        words.length < 2 -> Words("Find a Page or Setting", Look.note)
+        hits.isEmpty() -> Words("Nothing Found", Look.note)
+        else ->
+            Rows(
+                *hits
+                    .map { hit ->
+                      @Composable {
+                        Item(hit.title, glyph = hit.glyph, onClick = hit.open) {
+                          Words(hit.where, Look.note)
+                        }
+                      }
+                    }
+                    .toTypedArray()
             )
-        hits.isEmpty() && explanation == null -> Words("Nothing found", Look.note)
       }
     }
   }
 }
 
-private fun find(words: String, state: MemberState, nav: Navigator, now: Now): List<Hit> {
-  val firewall = state.firewall
-  val pages =
-      listOf(
-              Triple("Exit Node", Glyphs.Globe) { nav.over = Over.ExitNode },
-              Triple("Trusted Networks", Glyphs.Wifi) { nav.open(Place.TrustedNetworks) },
-              Triple("Firewall", Glyphs.Shield) { nav.open(Tab.Firewall) },
-              Triple("Activity", Glyphs.Pulse) { nav.open(Tab.Activity) },
-              Triple("Help", Glyphs.Help) { nav.open(Place.Help) },
-          )
-          .filter { state.joined || it.first != "Exit Node" }
-          .filter { BuildConfig.HAS_FIREWALL || it.first != "Firewall" }
-          .map { (title, glyph, open) -> Hit(glyph, title, "Page", open) }
+private fun find(words: String, state: MemberState, nav: Navigator): List<Hit> {
+  val pages = buildList {
+    if (state.joined) add(Hit(Glyphs.Globe, "Exit Node", "Page") { nav.over = Over.ExitNode })
+    add(Hit(Glyphs.Wifi, "Trusted Networks", "Page") { nav.open(Place.TrustedNetworks) })
+    if (state.firewall.supported)
+        add(Hit(Glyphs.Shield, "Firewall", "Page") { nav.open(Tab.Firewall) })
+    add(Hit(Glyphs.Pulse, "Connection Activity", "Page") { nav.open(Tab.Activity) })
+    add(Hit(Glyphs.Help, "Help", "Page") { nav.open(Place.Help) })
+  }
   val settings =
       listOf(
               "Network DNS",
@@ -136,26 +88,11 @@ private fun find(words: String, state: MemberState, nav: Navigator, now: Now): L
               "Always-On VPN",
               "Theme",
               "Accent Colour",
+              "Hide Hints",
               "Back Up",
               "Restore",
               "Device Name",
           )
           .map { Hit(Glyphs.Settings, it, "Settings") { nav.open(Place.Settings) } }
-  val apps =
-      firewall.listed().map { app ->
-        Hit(Glyphs.Shield, app.name, firewall.access(app.id).summary) {
-          nav.open(Place.Rule(app.id))
-        }
-      }
-  val attempts =
-      firewall.attempts
-          .filter { it.app.isNotEmpty() }
-          .map { attempt ->
-            Hit(Glyphs.Pulse, attempt.target, "Blocked ${now.clock(attempt.last)}") {
-              nav.open(Place.Rule(attempt.app))
-            }
-          }
-  return (pages + settings + apps + attempts)
-      .filter { words in it.title.lowercase(Locale.ENGLISH) }
-      .take(30)
+  return (pages + settings).filter { it.title.contains(words, ignoreCase = true) }
 }

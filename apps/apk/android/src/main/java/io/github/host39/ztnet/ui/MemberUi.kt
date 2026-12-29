@@ -28,7 +28,6 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.tailscale.ipn.BuildConfig
 import kotlinx.coroutines.delay
 
 /** The whole member app: the current page, its bars, the sheet over it and a short message. */
@@ -42,9 +41,14 @@ fun MemberUi(
     onMessageShown: () -> Unit,
     extras: @Composable () -> Unit = {},
 ) {
+  val showsFirewall =
+      state.phase == Phase.Ready &&
+          state.firewall.supported &&
+          nav.tab == Tab.Firewall &&
+          nav.pages.isEmpty()
   Box(Modifier.fillMaxSize().background(Look.colors.background)) {
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-      if (state.firewall.revoked) {
+      if (state.vpnRevoked && !showsFirewall) {
         Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
           Notice(
               "VPN Access Was Revoked. Another VPN May Have Taken Over.",
@@ -60,13 +64,27 @@ fun MemberUi(
               Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Mark(Modifier.size(64.dp))
               }
-          Phase.Join -> JoinScreen(state, actions, onBack = null)
+          Phase.Join ->
+              if (nav.pages.lastOrNull() == Place.Settings) SettingsScreen(state, nav, actions)
+              else
+                  JoinScreen(
+                      state,
+                      actions,
+                      onBack = null,
+                      openSettings =
+                          if (state.firewall.supported) null
+                          else {
+                            { nav.open(Place.Settings) }
+                          },
+                  )
           Phase.Waiting -> WaitingScreen(state, actions, now)
           Phase.Ready -> Ready(state, nav, actions, now, extras)
         }
       }
     }
-    if (state.phase == Phase.Ready) nav.over?.let { OverPage(it, state, nav, actions) }
+    if (state.phase == Phase.Ready || nav.pages.lastOrNull() == Place.Settings) {
+      nav.over?.let { OverPage(it, state, nav, actions) }
+    }
     if (message != null) {
       LaunchedEffect(message) {
         delay(5000)
@@ -96,27 +114,27 @@ private fun Ready(
     now: Now,
     extras: @Composable () -> Unit,
 ) {
+  val tab = nav.tab.takeUnless { it == Tab.Firewall && !state.firewall.supported } ?: Tab.Home
   Column(Modifier.fillMaxSize()) {
     Box(Modifier.weight(1f)) {
       when (val place = nav.pages.lastOrNull()) {
         null ->
             Column {
               TopBar(state, nav)
-              when (nav.tab) {
+              when (tab) {
                 Tab.Home -> HomeScreen(state, nav, actions, now, extras)
-                Tab.Firewall -> FirewallScreen(state, nav, actions)
-                Tab.Activity -> ActivityScreen(state, nav, actions, now)
+                Tab.Firewall -> VariantFirewall(state, actions)
+                Tab.Activity -> ActivityScreen(state, now)
               }
             }
         Place.Join -> JoinScreen(state, actions, nav::back)
         Place.TrustedNetworks -> TrustedScreen(state, nav, actions, now)
-        is Place.Rule -> RuleScreen(place.app, state, nav, actions, now)
-        Place.Search -> SearchScreen(state, nav, actions, now)
+        Place.Search -> SearchScreen(state, nav)
         Place.Settings -> SettingsScreen(state, nav, actions)
         Place.Help -> HelpScreen(state, nav)
       }
     }
-    if (nav.pages.isEmpty() || nav.pages.lastOrNull() is Place.Rule) BottomBar(nav)
+    if (nav.pages.isEmpty()) BottomBar(nav, state.firewall.supported)
   }
 }
 
@@ -127,8 +145,6 @@ private fun OverPage(over: Over, state: MemberState, nav: Navigator, actions: Me
     Over.Menu -> MenuSheet(state, nav)
     Over.ExitNode -> ExitSheet(state, actions, close)
     Over.AddTrusted -> AddTrustedSheet(state, actions, close)
-    Over.AddRule -> AddRuleSheet(state, nav, actions)
-    is Over.AddSite -> AddSiteSheet(over.app, state, actions, close)
     Over.Rename -> RenameSheet(state, actions, close)
     Over.Leave -> LeaveSheet(state, actions, close)
     is Over.Restore -> RestoreSheet(over, actions, close)
@@ -174,18 +190,18 @@ fun Initials(name: String, large: Boolean = false) {
 }
 
 @Composable
-private fun BottomBar(nav: Navigator) {
+private fun BottomBar(nav: Navigator, firewall: Boolean) {
   val colors = Look.colors
   Column(Modifier.background(colors.bar)) {
     Line()
     Row(Modifier.fillMaxWidth().padding(vertical = 8.dp)) {
       for ((tab, glyph) in
-          listOf(
+          listOfNotNull(
                   Tab.Home to Glyphs.Home,
-                  Tab.Firewall to Glyphs.Shield,
+                  if (firewall) Tab.Firewall to Glyphs.Shield else null,
                   Tab.Activity to Glyphs.Pulse,
               )
-              .filter { BuildConfig.HAS_FIREWALL || it.first != Tab.Firewall }) {
+              .filterNotNull()) {
         val on = nav.tab == tab
         Column(
             Modifier.weight(1f).selectable(on, role = Role.Tab) { nav.open(tab) },
@@ -245,19 +261,19 @@ fun HelpScreen(state: MemberState, nav: Navigator) {
     BackBar("Help", nav::back)
     Page {
       for ((title, text) in
-          listOf(
-                  "Connect" to
-                      "Joins this phone to ${state.networkLabel}. Your administrator decides what it can reach. Other devices stay private.",
-                  "Exit Node" to
-                      "Sends internet traffic out through another place. Addresses of the private network never use it.",
-                  "Trusted Networks" to
-                      "Networks where your home router already reaches the private network. With Pause At Home on, ZTNET pauses there and resumes when you leave. With it off, it stays connected there too. Off with the main switch is off everywhere.",
+          listOfNotNull(
+              "Connect" to
+                  "Joins this phone to ${state.networkLabel}. Your administrator decides what it can reach. Other devices stay private.",
+              "Exit Node" to
+                  "Sends internet traffic out through another place. Addresses of the private network never use it.",
+              "Trusted Networks" to
+                  "Networks where your home router already reaches the private network. With Pause At Home on, ZTNET pauses there and resumes when you leave. With it off, it stays connected there too. Off with the main switch is off everywhere.",
+              if (state.firewall.supported)
                   "Firewall" to
-                      "Block an app on Wi-Fi or mobile data, limit it to chosen destinations, or let it skip the exit. Works with or without the private network. The private network and the local network stay open to every app.",
-                  "Activity" to
-                      "Shows the blocked attempts of the last seven days and the latest connection changes. The list stays on this phone, and allowed traffic is never recorded.",
-              )
-              .filter { BuildConfig.HAS_FIREWALL || it.first != "Firewall" }) {
+                      "Palladium applies per-app rules and shows blocked attempts in the Firewall tab."
+              else null,
+              "Activity" to "Shows the latest connection changes on this phone.",
+          )) {
         Card {
           Column(
               Modifier.padding(14.dp),

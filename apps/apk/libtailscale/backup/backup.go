@@ -39,7 +39,7 @@ type Document struct {
 	Version             int            `json:"version"`
 	Platform            string         `json:"platform"`
 	Created             string         `json:"created"`
-	Firewall            firewallRules  `json:"firewall"`
+	Firewall            *firewallRules `json:"firewall,omitempty"`
 	FirewallUnavailable bool           `json:"firewall_unavailable,omitempty"`
 	Trusted             trusted.Config `json:"trusted"`
 	Network             Network        `json:"network"`
@@ -96,17 +96,19 @@ func Parse(data []byte) (Document, error) {
 		return Document{}, errors.New("trailing data")
 	}
 	// Missing lists would remove everything the device has.
-	if d.Firewall.Apps == nil || d.Trusted.Networks == nil || d.Trusted.Home == "" {
+	if (d.Firewall != nil && d.Firewall.Apps == nil) || d.Trusted.Networks == nil || d.Trusted.Home == "" {
 		return Document{}, errors.New("the file is not complete")
 	}
 	if strings.ContainsFunc(d.Created, unicode.IsControl) {
 		return Document{}, errors.New("its date is not allowed")
 	}
-	if d.FirewallUnavailable && len(d.Firewall.Apps) != 0 {
-		return Document{}, errors.New("the backup marks the firewall as unavailable but contains firewall rules")
-	}
-	if err := validateFirewallRules(d.Firewall); err != nil {
-		return Document{}, err
+	if d.Firewall != nil {
+		if d.FirewallUnavailable && len(d.Firewall.Apps) != 0 {
+			return Document{}, errors.New("the backup marks the firewall as unavailable but contains firewall rules")
+		}
+		if err := validateFirewallRules(*d.Firewall); err != nil {
+			return Document{}, err
+		}
 	}
 	if err := d.Trusted.Validate(); err != nil {
 		return Document{}, err
@@ -147,8 +149,8 @@ func Create(device Device, now time.Time) (Document, error) {
 		Version:             version,
 		Platform:            platform,
 		Created:             now.UTC().Format("2006-01-02 15:04:05 UTC"),
-		Firewall:            rules,
-		FirewallUnavailable: !hasFirewall,
+		Firewall:            &rules,
+		FirewallUnavailable: !backupFirewallEnabled,
 		Trusted:             list,
 		Network:             network(device.Prefs(), device.Status(), list.ExitOnly() && device.Paused()),
 	}, nil
@@ -204,11 +206,18 @@ func Plan(device Device, data []byte, now time.Time) (Preview, *ipn.MaskedPrefs,
 		return Preview{}, nil, errors.New("the backup changes what is paused right now; restore it after leaving the trusted network, or after turning Pause At Home off")
 	}
 	change, skipped := change(device.Status(), wanted.Network, current.Network)
-	if wanted.FirewallUnavailable && hasFirewall {
-		wanted.Firewall = current.Firewall
-		skipped = append(skipped, "firewall rules: the backup was made without a firewall")
-	} else {
-		wanted.Firewall, skipped = supportedFirewallRules(current.Firewall, wanted.Firewall, skipped)
+	if wanted.FirewallUnavailable {
+		if backupFirewallEnabled {
+			skipped = append(skipped, "firewall rules: the backup was made without a firewall")
+		}
+		wanted.Firewall = nil
+	} else if !backupFirewallEnabled && wanted.Firewall != nil {
+		if len(wanted.Firewall.Apps) != 0 {
+			skipped = append(skipped, "firewall rules: available in ZTNET Full")
+		}
+		wanted.Firewall = nil
+	} else if backupFirewallEnabled && wanted.Firewall == nil {
+		skipped = append(skipped, "firewall rules: not included in the backup")
 	}
 	return Preview{Current: current, Backup: wanted, Skipped: skipped}, change, nil
 }
@@ -271,7 +280,11 @@ func Restore(device Device, data []byte, now time.Time) (Preview, error) {
 	if err == nil {
 		return plan, nil
 	}
-	if undo := apply(device, plan.Backup, plan.Current); undo != nil {
+	previous := plan.Current
+	if plan.Backup.Firewall == nil {
+		previous.Firewall = nil
+	}
+	if undo := apply(device, plan.Backup, previous); undo != nil {
 		return Preview{}, fmt.Errorf("%w; bringing the previous configuration back failed too: %w", err, undo)
 	}
 	return Preview{}, fmt.Errorf("%w; the previous configuration is back", err)
@@ -279,7 +292,7 @@ func Restore(device Device, data []byte, now time.Time) (Preview, error) {
 
 func apply(device Device, from, to Document) error {
 	// Unchanged rules are left alone: Android before 10 has no firewall to set them in.
-	if !reflect.DeepEqual(from.Firewall, to.Firewall) {
+	if backupFirewallEnabled && to.Firewall != nil && !reflect.DeepEqual(from.Firewall, to.Firewall) {
 		rules, err := json.Marshal(to.Firewall)
 		if err != nil {
 			return err

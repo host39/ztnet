@@ -5,12 +5,15 @@
 
 package backup
 
-import "encoding/json"
+import (
+	"bytes"
+	"encoding/json"
+)
 
-const hasFirewall = false
+const backupFirewallEnabled = false
 
-// Keep the backup's wire format so this build can read network and trusted
-// settings saved by a build with a firewall. Rules are never interpreted.
+// The network-only variants retain the version 1 backup envelope. Rules from
+// Full are opaque here and restoring never changes the saved firewall state.
 type firewallRules struct {
 	Apps []json.RawMessage `json:"apps"`
 }
@@ -19,11 +22,11 @@ func readFirewallRules(Device) (firewallRules, error) {
 	return firewallRules{Apps: []json.RawMessage{}}, nil
 }
 
-func validateFirewallRules(firewallRules) error { return nil }
+func validateFirewallRules(rules firewallRules) error { return nil }
 
-func supportedFirewallRules(current, wanted firewallRules, skipped []string) (firewallRules, []string) {
-	if len(wanted.Apps) != 0 {
-		skipped = append(skipped, "firewall rules: this version of ZTNET has no firewall")
-	}
-	return current, skipped
+func (rules *firewallRules) UnmarshalJSON(data []byte) error {
+	type document firewallRules
+	decoder := json.NewDecoder(bytes.NewReader(data))
+	decoder.DisallowUnknownFields()
+	return decoder.Decode((*document)(rules))
 }

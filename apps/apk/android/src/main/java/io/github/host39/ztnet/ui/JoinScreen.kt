@@ -25,7 +25,12 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun JoinScreen(state: MemberState, actions: MemberActions, onBack: (() -> Unit)?) {
+fun JoinScreen(
+    state: MemberState,
+    actions: MemberActions,
+    onBack: (() -> Unit)?,
+    openSettings: (() -> Unit)? = null,
+) {
   var hosted by remember { mutableStateOf(!state.selfHosted) }
   var server by remember { mutableStateOf("") }
   var token by remember { mutableStateOf("") }
@@ -43,6 +48,11 @@ fun JoinScreen(state: MemberState, actions: MemberActions, onBack: (() -> Unit)?
   }
   Column(Modifier.fillMaxSize()) {
     if (onBack != null) BackBar("", onBack)
+    if (openSettings != null) {
+      Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
+        TextLink("Settings", openSettings)
+      }
+    }
     Page {
       Column(
           Modifier.fillMaxWidth().padding(top = if (onBack == null) 28.dp else 0.dp),

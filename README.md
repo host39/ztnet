@@ -35,7 +35,7 @@ ZTNET can work with Palladium, Headquarter and Proton Pack. [ADR-011](docs/adr/0
 | `apps/device/` | The desktop network tools for Linux, Windows and macOS, including backup. Windows retains its firewall service until its separate migration. |
 | `spec/firewall/` | The firewall test vectors Linux, Windows and Android share. |
 | `spec/policy/` | The reference access policy for hosted Tailscale and Headscale, with its own tests ([docs/access.md](docs/access.md)). |
-| `apps/apk/libtailscale/firewall/`, `apps/apk/libtailscale/ztnet_firewall.go`, `apps/apk/android/src/main/java/io/github/host39/ztnet/` | The per-app firewall on Android, in the VPN service ([docs/firewall-android.md](docs/firewall-android.md)). New files of ours inside the upstream tree. |
+| `apps/apk/palladium.pin`, `apps/apk/libtailscale/ztnet_firewall*.go`, `apps/apk/android/src/full/` | Palladium integration inside ZTNET Full’s VPN service ([docs/firewall-android.md](docs/firewall-android.md)). |
 | `apps/mcp/` | `ztnet-mcp`, the read-only MCP server for administrators ([docs/mcp.md](docs/mcp.md)). ZTNET's own Rust, in the root Cargo workspace. |
 | `scripts/sync-upstream.sh` | Applies a newer upstream release to `apps/apk/` as one linear commit. |
 | `scripts/upstream.env` | The upstream commit `apps/apk/` is based on. |
@@ -62,9 +62,13 @@ ZTNET builds install and show as ZTNET, so they sit beside the official Tailscal
 
 | File under `apps/apk/` | Change | Reason |
 | --- | --- | --- |
-| `android/build.gradle.kts` | `applicationId = "io.github.host39.ztnet"` | A ZTNET build gets its own install identity instead of `com.tailscale.ipn`. The Gradle `namespace`, the Kotlin and Java package `com.tailscale.ipn` and the generated `R` and `BuildConfig` classes stay upstream's, so no source file moves. |
+| `android/build.gradle.kts` | `applicationId = "io.github.host39.ztnet"` and optional Plain, Headquarter, and Full build flavors | Each variant updates the same app and uses the same version code for a given release. The Gradle `namespace`, Kotlin and Java packages, and generated `R` and `BuildConfig` classes stay upstream's. |
+| `Makefile` | Build separate Full and network-only Go archives | Plain and Headquarter share the network-only archive. The existing debug and release targets build Full by default. |
+| `build-tags.sh` | Recognizes the same external Go toolchain setting as `tool/go` | Stock Go builds select library implementations that work with the stock runtime. The default Tailscale toolchain retains its own build tag. |
+| `docker/DockerFile.amd64-build`, `Makefile` | Uses Go 1.27.5 in the release build container and refreshes its cache tag | The container can build the pinned Palladium module with the same stock Go version that CI verifies. |
+| `.gitignore` | Ignores `android/.kotlin/` | Gradle writes local Kotlin cache files there. |
 | `android/src/main/res/xml/shortcuts.xml` | `targetPackage` is the new application ID | Static shortcuts name the installed package; the target classes stay `com.tailscale.ipn.*`. |
-| `android/src/main/AndroidManifest.xml` | Application label uses `@string/app_name` | Upstream hard codes "Tailscale" there. |
+| `android/src/main/AndroidManifest.xml` | Application and launcher labels follow the build flavor | Plain keeps the translated ZTNET label. The larger variants identify themselves in the launcher. |
 | `android/src/main/res/values/strings.xml` | App name, Quick Settings tile, About screen, welcome title and connection failure notification say ZTNET; the About footnote adds "ZTNET is built on the Tailscale Android app" | Strings that name the app itself. Strings that describe the Tailscale network or client (Tailscale DNS, Tailscale addresses, the admin console) stay, because ZTNET runs that client against hosted Tailscale or Headscale. |
 | `Makefile` (`run` target), `scripts/deeplink-probe.go`, `integration/androidvmtest/*_test.go` | Start the app by application ID plus the full class name | `am start -n pkg/.Class` resolves the class against the application ID, which no longer matches the class package. |
 
@@ -75,18 +79,6 @@ Kept on purpose, because changing them would break compatibility or grow the pat
 - Managed configuration (MDM) keys in `app_restrictions.xml`, which follow Tailscale's documented names.
 - The Go module path `github.com/tailscale/tailscale-android`, `libtailscale`, the version from `tailscale.version`, and what the client reports to the control server, which hosted Tailscale and Headscale read.
 - Licenses, copyright lines and the branding policy.
-
-### ZTNET Android Variants (#132)
-
-Plain, Headquarter and Full use the same install identity and version-code scheme. The Plain
-and Headquarter build targets use a network-only library and expose the upstream split-tunnelling
-behavior. The separate Headquarter integration is tracked in [#133](https://github.com/host39/ztnet/issues/133).
-The existing release and debug Make targets produce Full.
-
-| File under `apps/apk/` | Change | Reason |
-| --- | --- | --- |
-| `android/build.gradle.kts` | Adds three flavors and chooses their native AARs | Plain and Headquarter exclude the firewall engine and screens |
-| `Makefile` | Builds the two native AARs separately and selects Full for the existing artifact aliases | Existing build and signing commands still produce the complete APK |
 
 ### Member Screens (#9, #10, #52)
 
@@ -101,22 +93,20 @@ ZTNET's own screens replace upstream's main screen and its introduction ([docs/a
 | `android/src/main/res/drawable/ic_launcher_foreground.xml`, `ic_tile.xml`, `ic_notification.xml`, `ic_notification_disabled.xml`, `drawable-xhdpi/tv_banner.png`, `values/ic_launcher_background.xml` | The ZTNET mark and colour | The launcher, splash screen, Quick Settings tile, notifications and TV banner showed the Tailscale logo; from the [brand kit](docs/brand/README.md) |
 | `android/src/main/res/mipmap-*dpi/ic_launcher*.webp` | Removed | Android 8 and later, the oldest the app runs on, use the vector icon |
 
-### Firewall on Android (#33)
+### Firewall on Android (#132)
 
-The per-app firewall runs inside the inherited VPN service ([ADR-003](docs/adr/003-firewall-enforcement.md), [docs/firewall-android.md](docs/firewall-android.md)). Its code is in new files (`apps/apk/libtailscale/firewall/`, `apps/apk/libtailscale/ztnet_firewall.go`, `apps/apk/android/src/main/java/io/github/host39/ztnet/`); upstream files get only the hooks into them, each marked with a `ZTNET` comment.
-
-For [#132](https://github.com/host39/ztnet/issues/132), the Go target also supports a
-network-only build using the `ztnet_nofirewall` tag. The tag selects pass-through
-VPN hooks and keeps firewall rules out of restore operations. CI checks the Android
-build and its Go dependency graph in both configurations.
+ZTNET Full uses the Palladium engine and screens at the revision in `apps/apk/palladium.pin`. Its adapter shares the inherited Tailscale VPN service. Plain and Headquarter omit the firewall and use upstream split tunnelling. See [the Android firewall guide](docs/firewall-android.md).
 
 | File under `apps/apk/` | Change | Reason |
 | --- | --- | --- |
 | `libtailscale/net.go` | `updateTUN` adds the default routes while the firewall is on, wraps the new TUN device in the filter, and starts firewall-only mode, before it closes the old VPN, when Tailscale has no tunnel; `CloseTUNs` also closes firewall-only mode. VPN activation is reported after registering the TUN device | Every app's traffic has to pass the filter, and the firewall works without a tailnet |
 | `libtailscale/backend.go` | The backend loop starts firewall-only mode when the VPN service arrives without a tunnel, or arrives again with no VPN open, and rebuilds the VPN when the firewall turns on or off; a failed build is tried again, a VPN with the tunnel that cannot be built leaves the firewall alone running, and a network change updates the filter | The same life cycle as Tailscale's own tunnel |
-| `go.mod` | `golang.org/x/net` and `gvisor.dev/gvisor` move from indirect to direct requirements, at the versions Tailscale already uses | The filter parses DNS answers and runs the forwarder's network stack |
+| `go.mod`, `android/settings.gradle.kts`, `palladium.pin` | Pin the Palladium Go module and require the same revision for the Compose library | One reviewed implementation of the firewall, linked into Full only |
 | `android/src/main/java/com/tailscale/ipn/IPNService.kt` | Loads the firewall in `onCreate`, keeps the service for the Always-on and lockdown status, and while the firewall is on keeps only ZTNET out of the VPN. Reports when Android revokes VPN access | Apps outside the VPN would be outside the firewall; the split tunnelling list means Skip Exit Node instead |
-| `android/src/full/AndroidManifest.xml` | Declares the firewall's control provider, guarded by the `DUMP` permission | A control path for tests and support in Full |
+| `android/gradle/libs.versions.toml` | Adds the Android library plugin alias at the existing AGP version | The included Palladium Compose module uses the same plugin version as ZTNET. |
+| `libtailscale/interfaces.go` | Clears the published firewall socket service immediately when Android disconnects | A revoked service can no longer protect new connections. |
+| `libtailscale/multitun.go`, `libtailscale/tailscale.go` | Keeps the existing MTU constant beside `multiTUN` | The VPN replacement regression test can run on the host without building the Android bridge. |
+| `android/src/main/AndroidManifest.xml`, `android/build.gradle.kts` | Select the network control provider or its Full firewall extension under the existing `DUMP` permission | Existing adb commands for networking, trusted networks and backups work across variants. Full also exposes firewall commands. |
 
 ### LAN Access Through an Exit Node (#6)
 
@@ -138,11 +128,11 @@ On a trusted network the app pauses the tunnel, or only turns the exit node off,
 | `android/src/main/java/com/tailscale/ipn/IPNService.kt` | Reports start and stop requests to `TrustedNetworks`, except its own pause. Always-on VPN and a restart leave the tunnel off when the member turned it off or it is paused. The start after a pause has an action of its own that does not count as the member's and starts nothing that was turned off meanwhile (`App.kt` sends it, `StartVPNWorker.java` picks it) | Only the member turns ZTNET on; a stop from the member stays a stop after leaving; a start at home waits there while Pause At Home is on |
 | `android/src/main/java/com/tailscale/ipn/QuickToggleService.java` | The tile stays on while paused at home, and a tap then turns ZTNET off | The tile is the on/off switch, which a pause leaves on |
 | `android/src/main/AndroidManifest.xml` | Declares `TrustedNetworkReceiver` (not exported), and `ACCESS_FINE_LOCATION` and `ACCESS_BACKGROUND_LOCATION` | Android wakes the app with it while paused; Android gives the Wi-Fi name only with location, also in the background |
-| `android/src/main/java/io/github/host39/ztnet/FirewallProvider.kt` | `trusted`, `set-trusted`, `trusted-here` and `trusted-pin` methods | The same control path for tests and support |
+| `android/src/main/java/io/github/host39/ztnet/NetworkProvider.kt` | `trusted`, `set-trusted`, `trusted-here` and `trusted-pin` methods | The same control path for tests and support in all variants |
 
 ### Backup and Restore (#52)
 
-Only new files: `apps/apk/libtailscale/backup/` and `apps/apk/libtailscale/ztnet_backup.go`, used by Settings and `FirewallProvider.kt` ([docs/backup.md](docs/backup.md)).
+The Go implementation lives in `apps/apk/libtailscale/backup/` and `apps/apk/libtailscale/ztnet_backup.go`. Settings and `NetworkProvider.kt` use it ([docs/backup.md](docs/backup.md)).
 
 ## License
 

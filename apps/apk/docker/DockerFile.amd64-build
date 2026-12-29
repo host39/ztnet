@@ -20,12 +20,11 @@ RUN chmod 755 /tmp/docker-build-apt-get.sh && \
     /tmp/docker-build-apt-get.sh && \
     rm -f /tmp/docker-build-apt-get.sh
 
-# We need some version of Go new enough to support the "embed" package
-# to run "go run tailscale.com/cmd/printdep" to figure out which Tailscale Go
-# version we need later, but otherwise this toolchain isn't used:
+# Use the stock toolchain that meets the Palladium module's Go requirement.
 RUN \
-    curl -L https://go.dev/dl/go1.26.5.linux-amd64.tar.gz | tar -C /usr/local -zxv && \
+    curl -fL https://go.dev/dl/go1.27.5.linux-amd64.tar.gz | tar -C /usr/local -zxv && \
     ln -s /usr/local/go/bin/go /usr/bin
+ENV TOOLCHAINDIR=/usr/local/go
 
 RUN git config --global --add safe.directory $HOME/tailscale-android
 WORKDIR $HOME/tailscale-android

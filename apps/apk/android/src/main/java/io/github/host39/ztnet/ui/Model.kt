@@ -57,6 +57,7 @@ data class MemberState(
     val theme: ThemeChoice = ThemeChoice.System,
     val accent: Int = 0,
     val hideHints: Boolean = false,
+    val vpnRevoked: Boolean = false,
 ) {
   val joined: Boolean
     get() = link != Link.NotJoined
@@ -149,24 +150,7 @@ data class Attempt(
     val count: Long,
     val first: Long,
     val last: Long,
-) {
-  val target: String
-    get() = domain.ifEmpty { destination }
-
-  /** The destination as a rule's site: the domain, or the one address as a CIDR. */
-  val site: String
-    get() = domain.ifEmpty {
-      if (destination.contains(':')) "$destination/128" else "$destination/32"
-    }
-
-  val why: String
-    get() =
-        when (reason) {
-          "app" -> "App is blocked"
-          "network" -> "Not allowed on this kind of network"
-          else -> "Not in its destinations"
-        }
-}
+)
 
 /** An app of the phone. Without `system` the member installed it. */
 data class AppInfo(val id: String, val name: String, val system: Boolean = false)
@@ -177,7 +161,6 @@ data class FirewallState(
     val on: Boolean = true,
     /** Whether the rules are enforced right now. */
     val active: Boolean = false,
-    val revoked: Boolean = false,
     val alwaysOn: Boolean? = null,
     val lockdown: Boolean? = null,
     val error: String = "",
@@ -189,109 +172,14 @@ data class FirewallState(
     val apps: List<AppInfo> = emptyList(),
     val attempts: List<Attempt> = emptyList(),
 ) {
-  fun rule(app: String): AppRule? = rules.find { it.app == app }
-
-  fun access(app: String): Access = rule(app).access()
-
-  fun name(app: String): String =
-      if (app.isEmpty()) "Android" else apps.find { it.id == app }?.name ?: app
-
-  fun attemptsOf(app: String): List<Attempt> = attempts.filter { it.app == app }
-
-  fun tries(app: String): Long = attemptsOf(app).sumOf { it.count }
-
   val blocked: Int
-    get() = rules.count { it.access().blocked }
+    get() = rules.count { it.blocked() }
 
   val limited: Int
-    get() = rules.count { it.access().let { access -> access.limited && !access.blocked } }
-}
+    get() = rules.count { it.mode == "limit" && !it.blocked() }
 
-/** What an app may do, as the switches of the App Rule screen show it. */
-data class Access(
-    val wifi: Boolean = true,
-    val mobile: Boolean = true,
-    val skipExit: Boolean = false,
-    val limited: Boolean = false,
-    val sites: List<String> = emptyList(),
-) {
-  val blocked: Boolean
-    get() = !wifi && !mobile
-
-  /** The rule that says this, or null when it is what an app without a rule may do. */
-  fun rule(app: String): AppRule? {
-    val networks = if (wifi && mobile) null else Networks(wifi, mobile)
-    return when {
-      // Without a destination left the app is blocked, never opened.
-      blocked && !limited || limited && sites.isEmpty() ->
-          AppRule(app, "block", skipExit = skipExit)
-      limited -> AppRule(app, "limit", sites, networks, skipExit)
-      networks != null || skipExit -> AppRule(app, "allow", emptyList(), networks, skipExit)
-      else -> null
-    }
-  }
-
-  /** Opens one destination: to a blocked app, only that one. */
-  fun allowing(site: String): Access =
-      when {
-        blocked && !limited ->
-            copy(wifi = true, mobile = true, limited = true, sites = listOf(site))
-        limited && site !in sites -> copy(sites = sites + site)
-        else -> this
-      }
-
-  val summary: String
-    get() {
-      val network =
-          when {
-            blocked -> return "Blocked"
-            wifi && mobile -> null
-            wifi -> "Wi-Fi only"
-            else -> "Mobile data only"
-          }
-      val destinations =
-          when {
-            !limited -> null
-            sites.size == 1 -> "1 destination"
-            else -> "${sites.size} destinations"
-          }
-      return listOfNotNull(network, destinations, if (skipExit) "Skips exit" else null)
-          .joinToString(" · ")
-          .ifEmpty { "Allowed" }
-    }
-}
-
-fun AppRule?.access(): Access =
-    when {
-      this == null -> Access()
-      mode == "block" -> Access(wifi = false, mobile = false, skipExit = skipExit)
-      else ->
-          Access(
-              networks?.wifi ?: true,
-              networks?.mobile ?: true,
-              skipExit,
-              mode == "limit",
-              sites,
-          )
-    }
-
-/** The document with one app's rule replaced, added or removed. */
-fun List<AppRule>.with(app: String, access: Access): RuleDocument {
-  val rule = access.rule(app)
-  return RuleDocument(
-      when {
-        rule == null -> filter { it.app != app }
-        any { it.app == app } -> map { if (it.app == app) rule else it }
-        else -> this + rule
-      }
-  )
-}
-
-/** Whether the app's rule now opens what this attempt was blocked for. */
-fun Attempt.opensNow(rule: AppRule?): Boolean {
-  val access = rule.access()
-  if (access.blocked || reason == "network" && !(access.wifi && access.mobile)) return false
-  return !access.limited || access.sites.any { it == site || domain.endsWith(".$it") }
+  private fun AppRule.blocked(): Boolean =
+      mode == "block" || networks?.let { !it.wifi && !it.mobile } == true
 }
 
 /** A connection change and its reason, kept on the device. */
@@ -396,7 +284,7 @@ data class BackupNetwork(
 @Serializable
 data class BackupDocument(
     val created: String = "",
-    val firewall: RuleDocument = RuleDocument(),
+    val firewall: RuleDocument? = null,
     val trusted: Trusted = Trusted(),
     val network: BackupNetwork = BackupNetwork(),
 )
@@ -414,12 +302,14 @@ data class RestorePreview(
         if (changed) add(Difference(what, from, if (from == to) "$to, changed" else to))
       }
       fun onOff(on: Boolean) = if (on) "On" else "Off"
-      compare(
-          "App Rules",
-          current.firewall.apps.size.toString(),
-          backup.firewall.apps.size.toString(),
-          current.firewall != backup.firewall,
-      )
+      if (current.firewall != null && backup.firewall != null) {
+        compare(
+            "App Rules",
+            current.firewall.apps.size.toString(),
+            backup.firewall.apps.size.toString(),
+            current.firewall != backup.firewall,
+        )
+      }
       fun names(networks: List<TrustedNetwork>) =
           networks.joinToString { it.name }.ifEmpty { "None" }
       compare(
@@ -458,46 +348,6 @@ data class RestorePreview(
     }
 }
 
-/** An answer about one app from this phone's own rules and blocked attempts. */
-data class Explanation(val app: AppInfo, val text: String, val attempt: Attempt?)
-
-fun FirewallState.explain(query: String, exitInUse: Boolean): Explanation? {
-  val words = query.lowercase(Locale.ENGLISH)
-  val app =
-      apps
-          .filter { it.name.length > 2 && it.name.lowercase(Locale.ENGLISH) in words }
-          .maxByOrNull { it.name.length } ?: return null
-  val access = access(app.id)
-  val attempts = attemptsOf(app.id)
-  val rule =
-      when {
-        !on -> "The firewall is off, so ${app.name} may connect to anything."
-        access.blocked -> "You blocked ${app.name} on both Wi-Fi and mobile data."
-        access.limited ->
-            "${app.name} is limited to ${access.sites.joinToString()}." +
-                (if (access.wifi && access.mobile) ""
-                else " It may use ${access.summary.substringBefore(" ·")}.")
-        !access.wifi -> "${app.name} may use mobile data only."
-        !access.mobile -> "${app.name} may use Wi-Fi only."
-        else -> "${app.name} is allowed."
-      }
-  val route = if (access.skipExit && exitInUse) " It skips the exit node." else ""
-  val last = attempts.maxByOrNull { it.last }
-  val tried =
-      when {
-        last == null -> " No attempt was blocked this week."
-        attempts.size == 1 ->
-            " It tried ${last.target} ${times(last.count)} this week and was stopped."
-        else ->
-            " It was stopped ${times(attempts.sumOf { it.count })} this week, last at ${last.target}."
-      }
-  return Explanation(app, rule + route + tried, last?.takeUnless { it.opensNow(rule(app.id)) })
-}
-
-fun times(count: Long): String = if (count == 1L) "once" else "$count times"
-
-fun tries(count: Long): String = if (count == 1L) "1 try" else "$count tries"
-
 /** A server address as the member may type it, or null when it is none. */
 fun serverUrl(text: String): String? {
   val trimmed = text.trim().trimEnd('/')
@@ -518,25 +368,3 @@ fun hostName(text: String): String =
         .replace(Regex("[^a-z0-9-]+"), "-")
         .trim('-')
         .take(63)
-
-/** What the member typed as a rule's site: a domain, an address or a CIDR, or null. */
-fun siteOf(text: String): String? {
-  val site =
-      text
-          .trim()
-          .lowercase(Locale.ENGLISH)
-          .removePrefix("https://")
-          .removePrefix("http://")
-          .removePrefix("*.")
-          .trimEnd('.')
-  val v4 = Regex("^(\\d{1,3}\\.){3}\\d{1,3}(/\\d{1,2})?$")
-  val v6 = Regex("^[0-9a-f:]*:[0-9a-f:.]*(/\\d{1,3})?$")
-  val label = "[a-z0-9_]([a-z0-9_-]{0,61}[a-z0-9_])?"
-  val domain = site.substringBefore('/')
-  return when {
-    v4.matches(site) -> if ('/' in site) site else "$site/32"
-    v6.matches(site) -> if ('/' in site) site else "$site/128"
-    Regex("^($label\\.)+[a-z][a-z0-9-]*$").matches(domain) -> domain
-    else -> null
-  }
-}

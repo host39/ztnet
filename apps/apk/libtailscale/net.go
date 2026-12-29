@@ -10,7 +10,6 @@ import (
 	"net/netip"
 	"runtime/debug"
 	"strings"
-	"syscall"
 
 	"github.com/tailscale/tailscale-android/libtailscale/ifaceparse"
 	rangescalc "github.com/tailscale/tailscale-android/libtailscale/ranges_calc"
@@ -32,11 +31,9 @@ var errVPNNotPrepared = errors.New("VPN service not prepared or was revoked")
 //	https://github.com/tailscale/tailscale/issues/2180
 var errMultipleUsers = errors.New("VPN cannot be created on this device due to an Android bug with multiple users")
 
-// VpnService contains the IPNService class from Android, the file descriptor, and whether the descriptor has been detached.
+// VpnService holds the active IPNService from Android.
 type VpnService struct {
-	service    IPNService
-	fd         int32
-	fdDetached bool
+	service IPNService
 }
 
 var vpnService = &VpnService{}
@@ -211,34 +208,26 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) (err error)
 		}
 		return fmt.Errorf("VpnService.Builder.establish: %v", err)
 	}
-	b.logger.Logf("updateTUN: established VPN")
-
 	if parcelFD == nil {
 		b.logger.Logf("updateTUN: could not establish VPN because builder.Establish returned a nil ParcelFileDescriptor")
 		return errVPNNotPrepared
 	}
 
-	// detachFd.
 	tunFD, err := parcelFD.Detach()
-	vpnService.fdDetached = true
-	vpnService.fd = tunFD
-
 	if err != nil {
 		return fmt.Errorf("detachFd: %v", err)
 	}
 	b.logger.Logf("updateTUN: detached FD")
 
-	// Create TUN device.
+	// The TUN constructor owns the detached descriptor, including on failure.
 	tunDev, _, err := tun.CreateUnmonitoredTUNFromFD(int(tunFD))
 	if err != nil {
-		closeFileDescriptor()
 		return err
 	}
 	b.logger.Logf("updateTUN: created TUN device")
 
 	b.devices.add(b.firewallWrap(tunDev, rcfg, dcfg)) // ZTNET firewall
 	b.logger.Logf("updateTUN: added TUN device")
-	vpnService.service.UpdateVpnStatus(true) // ZTNET: only clear the revoke notice for a usable TUN.
 
 	if b.devices.Up() {
 		b.logger.Logf("tunnel brought up")
@@ -246,16 +235,7 @@ func (b *backend) updateTUN(rcfg *router.Config, dcfg *dns.OSConfig) (err error)
 
 	b.lastCfg = rcfg
 	b.lastDNSCfg = dcfg
-	return nil
-}
-
-func closeFileDescriptor() error {
-	if vpnService.fd != -1 && vpnService.fdDetached {
-		err := syscall.Close(int(vpnService.fd))
-		vpnService.fd = -1
-		vpnService.fdDetached = false
-		return fmt.Errorf("error closing file descriptor: %w", err)
-	}
+	vpnService.service.UpdateVpnStatus(true) // ZTNET: clear takeover status only for a working TUN.
 	return nil
 }
 

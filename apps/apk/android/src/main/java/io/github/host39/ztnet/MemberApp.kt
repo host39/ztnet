@@ -37,7 +37,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.withResumed
-import com.tailscale.ipn.BuildConfig
 import com.tailscale.ipn.R
 import com.tailscale.ipn.ui.model.Ipn
 import com.tailscale.ipn.ui.notifier.Notifier
@@ -45,7 +44,7 @@ import com.tailscale.ipn.ui.view.InlineShareListSheet
 import com.tailscale.ipn.ui.view.PromptForMissingPermissions
 import com.tailscale.ipn.ui.view.TaildropBannerView
 import com.tailscale.ipn.ui.viewModel.MainViewModel
-import io.github.host39.ztnet.ui.Access
+import io.github.host39.ztnet.ui.AppRule
 import io.github.host39.ztnet.ui.Here
 import io.github.host39.ztnet.ui.Link
 import io.github.host39.ztnet.ui.LocalPalette
@@ -102,6 +101,16 @@ fun MemberApp(main: MainViewModel, onHealth: () -> Unit, onMoreSettings: () -> U
   val opener =
       rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
         if (it != null) member.readBackup(it)
+      }
+  val rulesSaver =
+      rememberLauncherForActivityResult(
+          ActivityResultContracts.CreateDocument("application/json")
+      ) {
+        if (it != null) member.exportFirewallRules(it)
+      }
+  val rulesOpener =
+      rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) {
+        if (it != null) member.importFirewallRules(it)
       }
   val located = remember { mutableStateOf<CompletableDeferred<Unit>?>(null) }
   val location =
@@ -173,7 +182,13 @@ fun MemberApp(main: MainViewModel, onHealth: () -> Unit, onMoreSettings: () -> U
 
       override fun setFirewall(on: Boolean) = member.setFirewall(on)
 
-      override fun setAccess(app: String, access: Access) = member.setAccess(app, access)
+      override fun saveFirewallRule(app: String, rule: AppRule?): Boolean =
+          member.saveFirewallRule(app, rule)
+
+      override fun exportFirewallRules() = rulesSaver.launch("zt-net-firewall-rules.json")
+
+      override fun importFirewallRules() =
+          rulesOpener.launch(arrayOf("application/json", "text/plain"))
 
       override suspend fun icon(app: String): ImageBitmap? = member.icon(app)
 
@@ -201,7 +216,7 @@ fun MemberApp(main: MainViewModel, onHealth: () -> Unit, onMoreSettings: () -> U
 
   LaunchedEffect(member) {
     lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
-      if (BuildConfig.HAS_FIREWALL) member.loadApps()
+      member.loadApps()
       while (true) {
         now = Now(Instant.now(), ZoneId.systemDefault())
         member.refresh()

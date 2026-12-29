@@ -18,7 +18,6 @@ import androidx.core.graphics.drawable.toBitmap
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.tailscale.ipn.App
-import com.tailscale.ipn.BuildConfig
 import com.tailscale.ipn.IPNService
 import com.tailscale.ipn.UninitializedApp
 import com.tailscale.ipn.mdm.MDMSettings
@@ -30,8 +29,8 @@ import com.tailscale.ipn.ui.util.InstalledAppsManager
 import com.tailscale.ipn.ui.util.set
 import com.tailscale.ipn.ui.viewModel.MainViewModel
 import com.tailscale.ipn.util.TSLog
-import io.github.host39.ztnet.ui.Access
 import io.github.host39.ztnet.ui.AppInfo
+import io.github.host39.ztnet.ui.AppRule
 import io.github.host39.ztnet.ui.Attempt
 import io.github.host39.ztnet.ui.ExitOption
 import io.github.host39.ztnet.ui.FirewallState
@@ -48,7 +47,6 @@ import io.github.host39.ztnet.ui.ThemeChoice
 import io.github.host39.ztnet.ui.Trusted
 import io.github.host39.ztnet.ui.TrustedNetwork
 import io.github.host39.ztnet.ui.hostName
-import io.github.host39.ztnet.ui.with
 import java.io.ByteArrayOutputStream
 import java.io.InputStream
 import java.util.concurrent.ConcurrentHashMap
@@ -70,6 +68,9 @@ import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonObject
 import libtailscale.Libtailscale
 import org.json.JSONObject
 
@@ -123,7 +124,7 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
       MutableStateFlow(
           Local(
               requestedAt = saved.getLong(REQUESTED_AT, 0),
-              firewallOnly = BuildConfig.HAS_FIREWALL && saved.getBoolean(FIREWALL_ONLY, false),
+              firewallOnly = Firewall.supported && saved.getBoolean(FIREWALL_ONLY, false),
               theme =
                   ThemeChoice.entries.find { it.name == saved.getString(THEME, null) }
                       ?: ThemeChoice.System,
@@ -225,7 +226,8 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
                 when {
                   unanswered && local.signedIn == null -> Phase.Loading
                   backend == Ipn.State.NeedsMachineAuth -> Phase.Waiting
-                  joined || local.firewallOnly && local.requestedAt == 0L -> Phase.Ready
+                  joined || Firewall.supported && local.firewallOnly && local.requestedAt == 0L ->
+                      Phase.Ready
                   local.requestedAt > 0 -> Phase.Waiting
                   else -> Phase.Join
                 },
@@ -274,11 +276,12 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
             dnsSuffix = name.substringAfter('.', ""),
             trusted = local.trusted,
             nameInBackground = local.nameInBackground,
-            firewall = local.firewall.copy(revoked = IPNService.vpnPermissionRevoked.value),
+            firewall = local.firewall,
             changes = ConnectionLog.changes.value,
             theme = local.theme,
             accent = local.accent,
             hideHints = local.hideHints,
+            vpnRevoked = IPNService.vpnPermissionRevoked.value ?: Firewall.wasRevoked(app),
         )
   }
 
@@ -297,7 +300,7 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
     ConnectionLog.load(app)
     val status: Status = json.decodeFromString(Firewall.status())
     // A saved document that does not load has no rules to read; the status says why.
-    val loaded = BuildConfig.HAS_FIREWALL && status.error.isEmpty()
+    val loaded = status.supported && status.error.isEmpty()
     val rules = if (loaded) rules() else RuleDocument()
     val attempts: List<Attempt> =
         if (loaded) json.decodeFromString(Libtailscale.firewallActivity()) else emptyList()
@@ -328,6 +331,7 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
 
   suspend fun loadApps() =
       withContext(Dispatchers.IO) {
+        if (!Firewall.supported) return@withContext
         // Android keeps the flag when an app of the system image is updated.
         val system =
             app.packageManager
@@ -505,19 +509,61 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
       }
 
   fun setFirewall(on: Boolean) = change {
+    check(Firewall.supported) { "Firewall Rules Are Available in ZTNET Full." }
+    if (on && rules().apps.isEmpty()) {
+      _message.value = "Add a Rule to Turn On the Firewall."
+      return@change
+    }
     Libtailscale.firewallSetOn(on)
     applyFirewall()
   }
 
-  fun setAccess(id: String, access: Access) = change {
-    Libtailscale.firewallSetRules(json.encodeToString(rules().apps.with(id, access)))
+  fun saveFirewallRule(id: String, rule: AppRule?): Boolean {
+    if (!Firewall.supported) return false
+    return try {
+      val current = rules().apps
+      val apps =
+          when {
+            rule == null -> current.filterNot { it.app == id }
+            current.any { it.app == id } -> current.map { if (it.app == id) rule else it }
+            else -> current + rule
+          }
+      Libtailscale.firewallSetRules(json.encodeToString(RuleDocument(apps)))
+      change(::applyFirewall)
+      true
+    } catch (e: Exception) {
+      failed(e)
+      false
+    }
+  }
+
+  @Serializable private data class FirewallBackup(val version: Int, val rules: JsonObject)
+
+  fun exportFirewallRules(to: Uri) = change {
+    check(Firewall.supported) { "Firewall Rules Are Available in ZTNET Full." }
+    val rules = Json.parseToJsonElement(Libtailscale.firewallRules()).jsonObject
+    val out = app.contentResolver.openOutputStream(to, "wt") ?: error("The file cannot be written")
+    out.use { it.write(json.encodeToString(FirewallBackup(1, rules)).toByteArray()) }
+    _message.value = "Firewall Rules Exported"
+  }
+
+  fun importFirewallRules(from: Uri) = change {
+    check(Firewall.supported) { "Firewall Rules Are Available in ZTNET Full." }
+    val input = app.contentResolver.openInputStream(from) ?: error("The file cannot be read")
+    val file = input.use { it.readBytes(BACKUP_LIMIT) }.decodeToString()
+    val backup = Json.decodeFromString<FirewallBackup>(file)
+    require(backup.version == 1) { "Unsupported Firewall Backup Version" }
+    require(backup.rules["apps"] is JsonArray) { "The Backup Must Include an App List." }
+    Libtailscale.firewallSetRules(backup.rules.toString())
     applyFirewall()
+    _message.value = "Firewall Rules Imported"
   }
 
   /**
    * Runs the VPN service when there are rules to enforce, and not only for a firewall that is off.
    */
   private fun applyFirewall() {
+    if (!Firewall.supported) return
     val running = json.decodeFromString<Status>(Firewall.status()).mode != "off"
     when {
       !Firewall.enabled() -> Firewall.stop(app)
@@ -617,7 +663,6 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
   }
 
   private companion object {
-    const val HIDE_HINTS = "hide-hints"
     const val TAG = "MemberViewModel"
     const val HOSTED = "https://controlplane.tailscale.com"
     const val JOIN_TIMEOUT_MS = 30_000L
@@ -627,5 +672,6 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
     const val FIREWALL_ONLY = "firewall-only"
     const val THEME = "theme"
     const val ACCENT = "accent"
+    const val HIDE_HINTS = "hide-hints"
   }
 }

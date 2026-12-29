@@ -3,6 +3,7 @@ import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
   alias(libs.plugins.android.application)
+  alias(libs.plugins.android.library) apply false
   alias(libs.plugins.kotlin.serialization)
   alias(libs.plugins.kotlin.compose)
   alias(libs.plugins.ktfmt)
@@ -14,6 +15,9 @@ repositories {
 }
 
 kotlin { compilerOptions { jvmTarget = JvmTarget.JVM_17 } }
+
+val ztnetVariants = listOf("plain", "headquarter", "full")
+val palladiumUi = findProject(":palladium-firewall-ui")
 
 android {
   ndkVersion = "23.1.7779620"
@@ -49,21 +53,25 @@ android {
 
   flavorDimensions += "version"
   productFlavors {
-    create("plain") {
-      dimension = "version"
-      buildConfigField("boolean", "HAS_FIREWALL", "false")
-    }
-    create("headquarter") {
-      dimension = "version"
-      buildConfigField("boolean", "HAS_FIREWALL", "false")
-    }
-    create("full") {
-      dimension = "version"
-      buildConfigField("boolean", "HAS_FIREWALL", "true")
+    for (variant in ztnetVariants) {
+      create(variant) {
+        dimension = "version"
+        if (variant == "full") minSdk = 29
+        buildConfigField("boolean", "HAS_FIREWALL", (variant == "full").toString())
+        manifestPlaceholders["ztnetControlProvider"] =
+            if (variant == "full") "io.github.host39.ztnet.FirewallProvider"
+            else "io.github.host39.ztnet.NetworkProvider"
+        manifestPlaceholders["ztnetName"] =
+            when (variant) {
+              "headquarter" -> "ZTNET With Headquarter"
+              "full" -> "ZTNET Full"
+              else -> "@string/app_name"
+            }
+      }
     }
   }
-  sourceSets.named("plain") { kotlin.directories += "src/networkOnly/java" }
-  sourceSets.named("headquarter") { kotlin.directories += "src/networkOnly/java" }
+  sourceSets.getByName("plain").kotlin.directories.add("src/networkOnly/java")
+  sourceSets.getByName("headquarter").kotlin.directories.add("src/networkOnly/java")
   namespace = "com.tailscale.ipn"
 
   buildTypes {
@@ -80,6 +88,10 @@ android {
       )
     }
   }
+}
+
+androidComponents {
+  beforeVariants(selector().withFlavor("version" to "full")) { it.enable = palladiumUi != null }
 }
 
 dependencies {
@@ -127,6 +139,7 @@ dependencies {
   add("fullImplementation", files("libs/libtailscale.aar"))
   add("plainImplementation", files("libs/libtailscale-network.aar"))
   add("headquarterImplementation", files("libs/libtailscale-network.aar"))
+  if (palladiumUi != null) add("fullImplementation", palladiumUi)
 
   // Integration tests.
   androidTestImplementation(platform(libs.androidx.compose.bom))

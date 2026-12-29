@@ -13,51 +13,16 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import com.tailscale.ipn.BuildConfig
 
 private const val SHOWN = 100
 
 @Composable
-fun ActivityScreen(state: MemberState, nav: Navigator, actions: MemberActions, now: Now) {
+fun ActivityScreen(state: MemberState, now: Now) {
   var filter by remember { mutableIntStateOf(0) }
-  val attempts =
-      state.firewall.attempts.filter { filter != 2 && (filter != 3 || now.isToday(it.last)) }
-  val changes =
-      state.changes.filter {
-        if (BuildConfig.HAS_FIREWALL) filter != 1 && (filter != 3 || now.isToday(it.at))
-        else filter != 1 || now.isToday(it.at)
-      }
+  val changes = state.changes.filter { filter == 0 || now.isToday(it.at) }
   Page {
-    Title("Activity")
-    val choices =
-        if (BuildConfig.HAS_FIREWALL) listOf("All", "Blocked", "Connection", "Today")
-        else listOf("All", "Today")
-    Chips(choices, filter) { filter = it }
-    if (attempts.isNotEmpty()) {
-      Card {
-        attempts.take(SHOWN).forEachIndexed { index, attempt ->
-          if (index > 0) Line()
-          AttemptRow(
-              state.firewall.name(attempt.app),
-              false,
-              listOfNotNull(
-                      now.clock(attempt.last),
-                      attempt.why,
-                      if (attempt.count > 1) tries(attempt.count) else null,
-                  )
-                  .joinToString(" · "),
-              attempt,
-              state,
-              nav,
-              actions,
-              attempt.target,
-          )
-        }
-      }
-      if (attempts.size > SHOWN) {
-        Words("${attempts.size - SHOWN} older attempts are not shown", Look.note)
-      }
-    }
+    Title("Connection Activity")
+    Chips(listOf("All", "Today"), filter) { filter = it }
     if (changes.isNotEmpty()) {
       Card {
         changes.take(SHOWN).forEachIndexed { index, change ->
@@ -65,22 +30,10 @@ fun ActivityScreen(state: MemberState, nav: Navigator, actions: MemberActions, n
           ChangeRow(change, now)
         }
       }
+    } else {
+      Card { Words("No Connection Changes", Look.note, Modifier.padding(16.dp)) }
     }
-    if (attempts.isEmpty() && changes.isEmpty()) {
-      Card {
-        Words(
-            when {
-              filter != 0 -> "Nothing like this"
-              BuildConfig.HAS_FIREWALL ->
-                  "Nothing yet. Blocked attempts and connection changes show up here."
-              else -> "Nothing yet. Connection changes show up here."
-            },
-            Look.note,
-            Modifier.padding(16.dp),
-        )
-      }
-    }
-    Note("This list stays on this phone. Allowed traffic is not recorded.", Glyphs.Lock)
+    Note("Connection Activity Stays on This Phone.", Glyphs.Lock)
   }
 }
 
