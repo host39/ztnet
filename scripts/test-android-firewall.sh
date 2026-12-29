@@ -259,6 +259,15 @@ done
 tap "Home"
 shows "Not Joined"
 screenshot home
+tap "Search"
+adb shell input text Trusted%sNetworks
+tap "Page"
+shows "Pause Tunnel"
+shows "Exit Node Off"
+scroll_to "When enabled, the local firewall stays on while the tunnel pauses."
+screenshot trusted-networks
+tap "Back"
+tap "Back"
 tap "Account Menu"
 tap "Settings"
 shows "Appearance"

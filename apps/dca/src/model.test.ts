@@ -114,7 +114,8 @@ describe("the connection", () => {
   test("what Pause At Home does", () => {
     const home = { name: "Home", check: "192.0.2.1:443", pin: "" };
     const trusted = { enabled: true, exit_only: false, paused: "", networks: [home] };
-    expect(pauseNote(trusted)).toBe("Pauses on Home");
+    expect(pauseNote(trusted)).toBe("Pauses the private network tunnel on Home");
+    expect(pauseNote({ ...trusted, exit_only: true })).toBe("Turns the exit node off on Home");
     expect(pauseNote({ ...trusted, paused: "Home" })).toBe(
       "Paused until you leave Home. Turn this off to connect here"
     );
