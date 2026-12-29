@@ -158,6 +158,23 @@ holds "another platform's file is refused" "$(refused --yes "$work/android")" "m
 jq '.firewall.apps[0].sites = ["not a site"]' "$work/backup" > "$work/bad-rule"
 holds "a file with one bad rule is refused" "$(refused --yes "$work/bad-rule")" "neither a domain"
 
+jq 'del(.firewall) | .network.accept_dns = false' "$work/backup" > "$work/without-firewall"
+before_rules=$(rules)
+"$helper" restore --yes "$work/without-firewall" > /dev/null
+same "an omitted firewall leaves existing rules alone" "$(rules)" "$before_rules"
+same "the other settings are restored" "$(jq -r '.prefs.CorpDNS' "$work/tailscaled.json")" false
+
+# The live service must supply an explicit list. Otherwise a faulty reply could become a
+# backup that clears the rules when restored.
+cp "$work/firewall.json" "$work/saved-firewall.json"
+jq 'del(.apps)' "$work/saved-firewall.json" > "$work/firewall.json"
+if out=$("$helper" backup "$work/bad-export" 2>&1); then die "malformed rules were backed up"; fi
+holds "a malformed rules reply cannot become a backup" "$out" "no list of firewall rules"
+[[ ! -e "$work/bad-export" ]] || die "the malformed rules left a backup file"
+holds "a malformed rules reply also prevents restore" "$(refused --yes "$work/backup")" \
+  "no list of firewall rules"
+mv "$work/saved-firewall.json" "$work/firewall.json"
+
 wipe
 touch "$work/tailscaled.json.refuse"
 holds "a restore that fails halfway is undone" "$(refused --yes "$work/backup")" \

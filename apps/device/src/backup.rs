@@ -97,11 +97,8 @@ fn parse(text: &str) -> Result<Backup, String> {
     if value["platform"] != PLATFORM {
         return Err(format!("made on {}, not {PLATFORM}", value["platform"]));
     }
-    // Everywhere else a document without the list means no rules; here it would remove them all.
-    if (!cfg!(target_os = "linux") || value.get("firewall").is_some())
-        && !value["firewall"]["apps"].is_array()
-    {
-        return Err("it has no list of firewall rules".into());
+    if !cfg!(target_os = "linux") || value.get("firewall").is_some() {
+        require_firewall_apps(&value["firewall"])?;
     }
     let backup: Backup = serde_json::from_value(value).map_err(|error| error.to_string())?;
     if let Some(rules) = &backup.firewall {
@@ -113,6 +110,14 @@ fn parse(text: &str) -> Result<Backup, String> {
     backup.trusted.validate()?;
     backup.network.validate()?;
     Ok(backup)
+}
+
+fn require_firewall_apps(rules: &Value) -> Result<(), String> {
+    // Rules defaults a missing apps field to empty, which a restore uses to clear the rules.
+    if !rules["apps"].is_array() {
+        return Err("it has no list of firewall rules".into());
+    }
+    Ok(())
 }
 
 impl Trusted {
@@ -433,8 +438,18 @@ fn private(path: &Path) -> io::Result<File> {
 fn firewall_rules(device: &impl Device) -> Result<Option<Rules>, String> {
     device
         .optional_firewall(Request::Rules)?
-        .map(|rules| serde_json::from_value(rules).map_err(|error| error.to_string()))
+        .map(|rules| {
+            read_firewall_rules(rules)
+                .map_err(|error| format!("cannot read the current firewall rules: {error}"))
+        })
         .transpose()
+}
+
+fn read_firewall_rules(value: Value) -> Result<Rules, String> {
+    require_firewall_apps(&value)?;
+    let rules: Rules = serde_json::from_value(value).map_err(|error| error.to_string())?;
+    rules.validate().map_err(|error| error.to_string())?;
+    Ok(rules)
 }
 
 /// A backup of rules that could not be read would hold none, and restoring it would remove them
@@ -830,15 +845,41 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn keeps_palladium_exclusion_rules_in_a_backup() {
+    fn keeps_palladium_site_rules_in_a_backup() {
+        let result = json!({"apps": [
+            {"app": "org.example.Chat", "mode": "except", "sites": ["chat.example", "fd00::/8"]},
+            {"app": "org.example.Sync", "mode": "limit", "sites": ["192.168.10.0/24"], "skip_exit": true}
+        ]});
+        let rules = read_firewall_rules(result.clone()).expect("Palladium rules response");
         let mut document = valid();
-        document["firewall"]["apps"] = json!([
-            {"app": "org.example.Chat", "mode": "except", "sites": ["chat.example"]}
-        ]);
+        document["firewall"] = result;
         let backup = parse(&document.to_string()).expect("Palladium document");
+        assert_eq!(backup.firewall.as_ref(), Some(&rules));
         assert_eq!(serde_json::to_value(&backup).expect("json"), document);
         document["firewall"]["apps"][0]["sites"] = json!([]);
         assert!(parse(&document.to_string()).is_err());
+    }
+
+    #[test]
+    fn current_firewall_rules_require_an_explicit_valid_list() {
+        for value in [
+            Value::Null,
+            json!({}),
+            json!({"apps": null}),
+            json!({"apps": [{"app": "org.example.Chat", "mode": "limit", "sites": ["bad site"]}]}),
+            json!({"apps": [
+                {"app": "org.example.Chat", "mode": "allow"},
+                {"app": "org.example.Chat", "mode": "block"}
+            ]}),
+        ] {
+            assert!(read_firewall_rules(value.clone()).is_err(), "{value}");
+        }
+        assert!(
+            read_firewall_rules(json!({"apps": []}))
+                .expect("an explicit empty list")
+                .apps
+                .is_empty()
+        );
     }
 
     fn tailscaled(state: &str) -> Tailscaled {
