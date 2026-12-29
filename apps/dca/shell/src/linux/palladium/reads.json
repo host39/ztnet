@@ -55,7 +55,7 @@
           },
           "runtime": "podman",
           "owner_uid": 1002,
-          "incarnation": "instance-8",
+          "incarnation": null,
           "display_name": "worker",
           "coverage": "offline"
         }
