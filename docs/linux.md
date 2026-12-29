@@ -18,6 +18,8 @@ The package supports `amd64` and `arm64`. It creates the `ztnet` group, adds the
 
 Install [Palladium](https://github.com/atb00ker/palladium) separately to restrict network access by application. The Linux ZTNET package provides private networking without a firewall service. Backups include Palladium's rules when its service is running.
 
+In **Settings → Optional Integrations → Containers**, the desktop reads container policy from Palladium's local version 2 API. This view requires `policy.read` and a service that supplies status revisions. Host status also requires `status.read`. Compare the target IDs when names repeat. A saved rule or pending change does not mean Palladium enforces it. The view is read-only and shows offline rules even when inventory is unavailable. Use **Rules** for application edits.
+
 Upgrading removes the retired ZTNET firewall table. If you kept custom rules, copy `/etc/ztnet/firewall.json` before purging ZTNET. After starting the Palladium firewall service, use Palladium's import tools or review and apply the old rule document with `sudo palladium-firewalld set /etc/ztnet/firewall.json`. Palladium keeps its own rule file. Review the rules before replacing any rules you already saved in Palladium.
 
 ## Setup

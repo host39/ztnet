@@ -1,6 +1,7 @@
 //! Explicit reads against the proposed Palladium v2 socket. Unversioned callers remain on v1.
 
 mod activity;
+mod containers;
 
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::num::NonZeroU16;
@@ -29,6 +30,8 @@ enum Operation {
     Status {},
     Rules {},
     Workloads {},
+    /// Desktop projection only. Never sent to Palladium.
+    Containers {},
     Activity {
         #[serde(skip_serializing_if = "Option::is_none")]
         filter: Option<activity::Filter>,
@@ -69,6 +72,10 @@ struct Capabilities {
     )]
     operations: Option<Vec<String>>,
     revisions: Revisions,
+    // Since Palladium #157, a policy-only caller may cross-check this stamp
+    // without access to the host status itself.
+    #[serde(skip)]
+    policy_status_revision: Option<String>,
     cache: Cache,
     #[serde(skip_serializing_if = "Option::is_none")]
     workload_kinds: Option<Vec<Kind>>,
@@ -304,6 +311,16 @@ impl Capabilities {
     fn authorize(&self, op: &Operation) -> Result<(), Value> {
         let (name, grant) = match op {
             Operation::Capabilities {} => return Ok(()),
+            Operation::Containers {} => {
+                self.authorize(&Operation::Rules {})?;
+                self.authorize(&Operation::Workloads {})?;
+                if self.operations.is_none() {
+                    return Err(
+                        json!({"code":"unsupported","message":"Palladium did not advertise its reads."}),
+                    );
+                }
+                return Ok(());
+            }
             Operation::Status {} => ("status", "status.read"),
             Operation::Rules {} => ("rules", "policy.read"),
             Operation::Workloads {} => ("workloads", "policy.read"),
@@ -342,7 +359,7 @@ impl Capabilities {
             access.revisions.activity_sequence = None;
         }
         if !access.has("status.read") {
-            access.revisions.status_revision = None;
+            access.policy_status_revision = access.revisions.status_revision.take();
         }
         if !access.has("policy.read") {
             access.revisions.rules_revision = None;
@@ -360,6 +377,51 @@ impl Capabilities {
             return Err(invalid());
         }
         Ok(access)
+    }
+
+    fn policy(&self, stream: impl Read + Write) -> Result<Snapshot<Policy>, Value> {
+        let mut policy: Snapshot<Policy> = ask(stream, &Operation::Rules {})?;
+        if !policy.data.rules.iter().all(Rule::valid) {
+            return Err(invalid());
+        }
+        if !self.has("destinations.read") {
+            for rule in &mut policy.data.rules {
+                rule.sites = None;
+                rule.effective_sites = None;
+            }
+        }
+        Ok(policy)
+    }
+
+    fn inventory(&self, stream: impl Read + Write) -> Result<Snapshot<Inventory>, Value> {
+        let inventory: Snapshot<Inventory> = ask(stream, &Operation::Workloads {})?;
+        let revisioned = inventory.data.inventory_revision.is_some();
+        if !inventory
+            .data
+            .workloads
+            .iter()
+            .all(|row| row.valid(revisioned))
+        {
+            return Err(invalid());
+        }
+        Ok(inventory)
+    }
+
+    fn check_policy(&self, policy: &Policy, current: &Self) -> Result<(), Value> {
+        self.check_inventory(&policy.inventory_revision, current, || {
+            policy.rules.iter().any(|rule| {
+                matches!(rule.target.kind, Kind::Container) && rule.coverage != "offline"
+            })
+        })
+    }
+
+    fn check_workloads(&self, inventory: &Inventory, current: &Self) -> Result<(), Value> {
+        self.check_inventory(&inventory.inventory_revision, current, || {
+            inventory
+                .workloads
+                .iter()
+                .any(|row| matches!(row.target.kind, Kind::Container))
+        })
     }
 
     fn check_inventory(
@@ -385,14 +447,19 @@ impl Capabilities {
             && current.cache == self.cache
     }
 
+    fn verify<T>(&self, snapshot: &Snapshot<T>, current: &Self) -> Result<(), Value> {
+        if !self.same_access(current) || !self.matches(snapshot) || !current.matches(snapshot) {
+            return Err(stale());
+        }
+        Ok(())
+    }
+
     fn deliver<T: Serialize>(
         &self,
         mut snapshot: Snapshot<T>,
         current: Self,
     ) -> Result<Value, Value> {
-        if !self.same_access(&current) || !self.matches(&snapshot) || !current.matches(&snapshot) {
-            return Err(stale());
-        }
+        self.verify(&snapshot, &current)?;
         // Some daemons send both markers on every snapshot, even for single-grant callers.
         snapshot.rules_revision = current.revisions.rules_revision;
         snapshot.status_revision = current.revisions.status_revision;
@@ -465,44 +532,17 @@ impl Client {
                 }
                 access.deliver(status, current)
             }
+            Operation::Containers {} => containers::read(access, open),
             Operation::Rules {} => {
-                let mut policy: Snapshot<Policy> = ask(open()?, &op)?;
-                if !policy.data.rules.iter().all(Rule::valid) {
-                    return Err(invalid());
-                }
-                if !access.has("destinations.read") {
-                    for rule in &mut policy.data.rules {
-                        rule.sites = None;
-                        rule.effective_sites = None;
-                    }
-                }
+                let policy = access.policy(open()?)?;
                 let current = Capabilities::fetch(open()?)?;
-                access.check_inventory(&policy.data.inventory_revision, &current, || {
-                    policy.data.rules.iter().any(|rule| {
-                        matches!(rule.target.kind, Kind::Container) && rule.coverage != "offline"
-                    })
-                })?;
+                access.check_policy(&policy.data, &current)?;
                 access.deliver(policy, current)
             }
             Operation::Workloads {} => {
-                let inventory: Snapshot<Inventory> = ask(open()?, &op)?;
-                let revision = &inventory.data.inventory_revision;
-                if !inventory
-                    .data
-                    .workloads
-                    .iter()
-                    .all(|row| row.valid(revision.is_some()))
-                {
-                    return Err(invalid());
-                }
+                let inventory = access.inventory(open()?)?;
                 let current = Capabilities::fetch(open()?)?;
-                access.check_inventory(revision, &current, || {
-                    inventory
-                        .data
-                        .workloads
-                        .iter()
-                        .any(|row| matches!(row.target.kind, Kind::Container))
-                })?;
+                access.check_workloads(&inventory.data, &current)?;
                 access.deliver(inventory, current)
             }
             Operation::Activity { .. } | Operation::ActivityChanges { .. } => Err(invalid()),

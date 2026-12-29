@@ -364,6 +364,9 @@ main {
 .help section > .row:first-of-type {
   border-top: 0;
 }
+.row bdi {
+  overflow-wrap: anywhere;
+}
 .row .title,
 strong {
   font-weight: 600;
