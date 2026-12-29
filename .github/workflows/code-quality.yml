@@ -379,7 +379,7 @@ jobs:
     env:
       # The Headquarter commit whose agent the package check installs. Headquarter has no
       # release yet; once it has, apps/linux/headquarter-agent.pin names it.
-      HEADQUARTER_COMMIT: c66ea0953c1486017173b6a6db56dcaecbfeb31d
+      HEADQUARTER_COMMIT: cfca039bc73aa33813011c3d191d52fcdd0bbbee
       TARGET: ${{ matrix.target }}
     steps:
       - name: Require a successful scope check
