@@ -20,12 +20,12 @@ DropCapability=all
 AddCapability=NET_ADMIN DAC_OVERRIDE
 Sysctl=net.ipv4.conf.all.src_valid_mark=1 net.ipv4.ip_forward=1
 Network=exit-proton.network
-DNS=9.9.9.9
 Environment=ENVIRONMENT=production
 # The API stays inside this network namespace: not on the LAN, not on the tailnet.
 Environment=HOST=127.0.0.1
 Environment=PROTONPACK_SERVER=false
 Environment=PROTONPACK_TUNNEL=true
+Environment=PROTONPACK_TAILSCALE_EXIT=true
 Environment=PROTONPACK_COUNTRY=%i
 Environment=PROTONPACK_ADMIN_TOKEN_FILE=/run/secrets/admin-token
 Volume=/etc/ztnet-exit/admin-token:/run/secrets/admin-token:ro

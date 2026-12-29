@@ -45,7 +45,7 @@ The country is a two-letter code in lower case, here `ch`; the node is named aft
 
 ```sh
 cd apps/exit
-sudo install -m 0644 exit-node.sh /etc/ztnet-exit/
+sudo install -m 0644 exit-node.sh tunnel-resolv.conf /etc/ztnet-exit/
 echo TS_LOGIN_SERVER=https://headscale.example.com | sudo tee /etc/ztnet-exit/env
 sudo install -D -m 0644 -t /etc/containers/systemd quadlet/*
 sudo ln -s exit-proton@.container /etc/containers/systemd/exit-proton@ch.container
@@ -75,7 +75,7 @@ Each country is its own exit node, so members choose a country by choosing the e
 
 ## When the Tunnel Is Down
 
-- Traffic waits in the tunnel interface; it never falls back to the lab's own uplink. If the interface itself is gone, a firewall rule in the container drops the traffic. The rule covers what the exit forwards, not the DNS questions that it answers itself for devices: without the interface those can leave through the lab's own line until the exit is withdrawn.
+- Traffic waits in the tunnel interface; it never falls back to the lab's own uplink. If the interface itself is gone, a firewall rule in the container drops the traffic. The Proton Pack firewall allows forwarded IPv4 traffic only through `proton0`. The Tailscale sidecar uses Proton's DNS resolver at `10.2.0.1`, so DNS queries it answers for the tailnet also stop when the tunnel drops. The broker uses its own marked DNS path for Proton control requests.
 - About three minutes after Proton's last answer the exit is withdrawn, and it is offered again once the tunnel is back. A device that still has it selected has no internet until then, or until it picks another exit.
 - The exit joins the tailnet only after Proton first connects.
 - Both containers come back by themselves after a crash or a reboot. On Docker, run `docker compose up -d` after stopping `protonvpn` by hand: Docker does not start the Tailscale container again while the network it joins is gone.

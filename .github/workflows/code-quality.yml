@@ -670,7 +670,7 @@ jobs:
         engine: [docker, podman]
     env:
       # The proton-pack commit whose image the recipe runs; it has no published image.
-      PROTON_PACK_COMMIT: 1ebcdab0c1c90e594bd7b264161e78865f29593a5e39c7799a432a98ed606028
+      PROTON_PACK_COMMIT: 073d8346cdf55a58aff9ac9ea459c7356ce263c9a9e69ab1107e89c1b8e8d880
     steps:
       - name: Require a successful scope check
         if: needs.scope.result != 'success'
