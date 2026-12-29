@@ -1,17 +1,62 @@
 //! Connection to the optional Palladium service on Linux. The socket enforces its own group.
 
+use std::ffi::CString;
+use std::fs;
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
 use std::path::Path;
 use std::time::Duration;
 
+use nix::errno::Errno;
 use nix::sys::socket::{getsockopt, sockopt::PeerCredentials};
+use nix::unistd::{Group, Uid, User, getgrouplist};
 use serde_json::Value;
 
 use crate::control::{MAX_REQUEST, Request, Response};
 
 const SOCKET: &str = "/run/palladium/firewall.sock";
 const TIMEOUT: Option<Duration> = Some(Duration::from_secs(12));
+
+/// The desktop helper runs as root for network operations. Its caller must
+/// still qualify for the separate Palladium socket's rules.
+pub fn desktop_may_use() -> bool {
+    let peer = match getsockopt(&io::stdin(), PeerCredentials) {
+        Ok(peer) => peer,
+        Err(Errno::ENOTSOCK) => return Uid::current().is_root(),
+        Err(_) => return false,
+    };
+    let uid = Uid::from_raw(peer.uid());
+    if uid.is_root() {
+        return true;
+    }
+    let Ok(Some(group)) = Group::from_name("palladium") else {
+        return false;
+    };
+    let Ok(Some(user)) = User::from_uid(uid) else {
+        return false;
+    };
+    let Ok(name) = CString::new(user.name) else {
+        return false;
+    };
+    getgrouplist(&name, user.gid).is_ok_and(|groups| groups.contains(&group.gid))
+        && (peer.gid() == group.gid.as_raw()
+            || process_has_group(peer.pid(), uid.as_raw(), group.gid.as_raw()))
+}
+
+/// Match the connecting account with the effective UID reported by procfs
+/// before using the process's active supplementary groups.
+fn process_has_group(pid: i32, uid: u32, group: u32) -> bool {
+    let Ok(status) = fs::read_to_string(format!("/proc/{pid}/status")) else {
+        return false;
+    };
+    let fields = |label| status.lines().find_map(|line| line.strip_prefix(label));
+    let owner = fields("Uid:").and_then(|line| line.split_whitespace().nth(1));
+    owner.and_then(|text| text.parse().ok()) == Some(uid)
+        && fields("Groups:").is_some_and(|line| {
+            line.split_whitespace()
+                .any(|text| text.parse().ok() == Some(group))
+        })
+}
 
 /// `None` means the optional service is not running. Authentication and other failures are errors.
 fn connect(path: &Path) -> Result<Option<UnixStream>, String> {

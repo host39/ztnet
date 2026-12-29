@@ -183,6 +183,25 @@ same "the exit node paused at home is in the backup" \
   "$("$helper" backup - | jq -r .network.exit_node)" exit.tailnet.example
 holds "the mode does not change while paused" "$(refused --yes "$work/empty")" "paused right now"
 
+# Exercise the same accepted UNIX socket that systemd passes to the root helper.
+# Use a private bind-mounted group file so the fixture never edits host accounts.
+getent group | grep -v '^palladium:' > "$work/group"
+mount --bind "$work/group" /etc/group
+printf '#!/bin/sh\nexit 0\n' > "$work/network-command"
+chmod 755 "$work/network-command"
+before_rules=$(rules)
+ZTNET_COMMAND="$work/network-command" python3 -I "$ROOT/scripts/test-backup-peer.py" "$helper" /run/ztnet-peer.sock deny
+echo "ok: a non-member's desktop backup omits Palladium"
+same "a non-member's desktop restore leaves Palladium alone" "$(rules)" "$before_rules"
+ZTNET_COMMAND="$work/network-command" python3 -I "$ROOT/scripts/test-backup-peer.py" "$helper" /run/ztnet-peer.sock revoked
+same "an old session with revoked membership cannot restore Palladium" "$(rules)" "$before_rules"
+printf 'palladium:x:4279:nobody\n' >> "$work/group"
+ZTNET_COMMAND="$work/network-command" python3 -I "$ROOT/scripts/test-backup-peer.py" "$helper" /run/ztnet-peer.sock pending
+same "without the active group a member's restore cannot change Palladium" "$(rules)" "$before_rules"
+ZTNET_COMMAND="$work/network-command" python3 -I "$ROOT/scripts/test-backup-peer.py" "$helper" /run/ztnet-peer.sock allow
+echo "ok: a Palladium member's desktop backup includes its rules"
+umount /etc/group
+
 # The old files still restore the network when Palladium is absent.
 kill "$palladium"
 wait "$palladium" 2>/dev/null || true
@@ -192,7 +211,7 @@ same "a network-only backup omits the firewall section" "$(jq 'has("firewall")' 
 rm -- "$work/state/trusted-state"
 device '{"ControlURL":"https://headscale.example.lan"}' Running
 out=$("$helper" restore --yes "$work/backup")
-holds "restore skips missing Palladium" "$out" "Firewall rules: Palladium's service is off or missing."
+holds "restore skips missing Palladium" "$out" "Firewall rules: Palladium is unavailable to this session."
 same "restore still restores the network" "$(jq -r '.prefs.ExitNodeID' "$work/tailscaled.json")" n2
 
 echo "all passed"

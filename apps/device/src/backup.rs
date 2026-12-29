@@ -566,7 +566,7 @@ impl Plan {
         }
         let (settings, mut skipped) = tailscaled.change(&wanted.network, &now.network);
         if wanted.firewall.is_some() && now.firewall.is_none() {
-            skipped.push("Firewall rules: Palladium's service is off or missing.".into());
+            skipped.push("Firewall rules: Palladium is unavailable to this session.".into());
         }
         Ok(Self {
             preview: Preview {
