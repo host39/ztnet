@@ -77,6 +77,8 @@ pub fn filters(policy: &Policy, routes: &Routes, programs: &Programs) -> Vec<Pla
                 }
                 let reason = match app.mode {
                     Mode::Limit => Reason::Sites,
+                    #[cfg(target_os = "linux")]
+                    Mode::Except => Reason::Except,
                     Mode::Allow | Mode::Block => Reason::App,
                 };
                 planned.push(Planned {

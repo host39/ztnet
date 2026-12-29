@@ -10,12 +10,12 @@ The member's window and system tray menu on Linux (#12), Windows (#34) and macOS
 | Home | The on/off switch, Pause At Home once a network is trusted, with the reason for the current state, the device's own address, exit node, trusted networks and a firewall summary. No other device is shown |
 | Exit Node | None, or an exit node the administrator allows, with its latency |
 | Trusted Networks | The networks where ZTNET pauses, or only turns the exit node off ([trusted-networks.md](trusted-networks.md)) |
-| Firewall | The switch, a rule for each app, its sites and Skip Exit Node ([firewall.md](https://github.com/atb00ker/palladium/blob/main/docs/firewall.md)); [user and system apps](#user-and-system-apps) and [programs by path](#programs-by-path) |
-| Activity | Blocked attempts of the last seven days with Allow, and the latest 100 connection changes. Allowed traffic is not recorded ([ADR-004](adr/004-no-traffic-logs.md)) |
-| Settings | Local network access, DNS, theme and accent, start on login, tray icon, Back Up and Restore ([backup.md](backup.md)), device name, leaving the network |
+| Firewall in Settings | Connects to an installed Palladium service for application rules, sites and Skip Exit Node ([firewall.md](https://github.com/atb00ker/palladium/blob/main/docs/firewall.md)); [user and system apps](#user-and-system-apps) and [programs by path](#programs-by-path) |
+| Activity | Recent ZTNET connection changes. The Firewall area in Settings shows Palladium’s blocked events ([ADR-004](adr/004-no-traffic-logs.md)) |
+| Settings | Local network access, DNS, theme and accent, start on login, tray icon, optional Headquarter and Palladium integrations, Hide Optional Integration Hints, Back Up and Restore ([backup.md](backup.md)), device name, leaving the network |
 | Search | Pages, apps, sites and settings; for an app also why it is blocked, answered from the device's own rules and attempts |
 
-The tray menu has the on/off switch, Pause At Home, the device's address, the exit nodes, and the way to Trusted Networks, Firewall and Settings. Closing the window keeps the app in the tray; without a tray icon it ends the app. The network and the firewall run without the app either way.
+The tray menu has the on/off switch, Pause At Home, the device's address, the exit nodes, and shortcuts to Trusted Networks and Settings. Palladium rules and blocked activity are in Settings. Closing the window keeps the app in the tray; without a tray icon it ends the app. The network and the firewall run without the app either way.
 
 | Shortcut | Does |
 | --- | --- |
@@ -47,7 +47,7 @@ The app runs as the member, without extra rights. It talks to two local sockets 
 
 | Socket | Behind it |
 | --- | --- |
-| `/run/palladium/firewall.sock` | The firewall helper ([firewall.md](https://github.com/atb00ker/palladium/blob/main/docs/firewall.md#local-api)) |
+| `/run/palladium/firewall.sock` | The optional Palladium firewall service |
 | `/run/ztnet-desktop.sock` | systemd starts one `ztnet-firewalld desktop` for each connection. It asks tailscaled's local API, and runs the `ztnet` command for the switch and trusted networks, so the window and the command line decide the same way |
 
 Being in the `ztnet` group therefore means managing this device's network and firewall, as with `sudo ztnet`. The group's members can sign the device out and choose its server; they get no key, no other command and no other file.

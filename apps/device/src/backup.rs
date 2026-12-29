@@ -751,6 +751,8 @@ fn describe(rule: &AppRule) -> String {
         Mode::Allow => "Allow Everything".into(),
         Mode::Block => "Block Everything".into(),
         Mode::Limit => format!("Only These Sites ({})", rule.sites.join(", ")),
+        #[cfg(target_os = "linux")]
+        Mode::Except => format!("Everything Except These Sites ({})", rule.sites.join(", ")),
     };
     if rule.skip_exit {
         format!("{mode}, outside the exit node")
@@ -823,6 +825,19 @@ mod tests {
         assert!(differences(&with_firewall, &without_firewall).is_empty());
         assert!(differences(&without_firewall, &with_firewall).is_empty());
         document["firewall"] = Value::Null;
+        assert!(parse(&document.to_string()).is_err());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn keeps_palladium_exclusion_rules_in_a_backup() {
+        let mut document = valid();
+        document["firewall"]["apps"] = json!([
+            {"app": "org.example.Chat", "mode": "except", "sites": ["chat.example"]}
+        ]);
+        let backup = parse(&document.to_string()).expect("Palladium document");
+        assert_eq!(serde_json::to_value(&backup).expect("json"), document);
+        document["firewall"]["apps"][0]["sites"] = json!([]);
         assert!(parse(&document.to_string()).is_err());
     }
 

@@ -61,6 +61,26 @@ impl Policy {
                 reason: Some(Reason::App),
                 exit,
             },
+            #[cfg(target_os = "linux")]
+            Mode::Except => {
+                let listed = app
+                    .networks
+                    .iter()
+                    .any(|network| network.contains(connection.destination))
+                    || connection
+                        .domain
+                        .as_deref()
+                        .is_some_and(|name| app.lists(name));
+                if listed {
+                    Verdict {
+                        allow: false,
+                        reason: Some(Reason::Except),
+                        exit,
+                    }
+                } else {
+                    allow(exit)
+                }
+            }
             Mode::Limit => {
                 let listed = app
                     .networks

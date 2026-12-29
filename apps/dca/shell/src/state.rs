@@ -73,14 +73,40 @@ fn read() -> Value {
         Ok(firewall) => (firewall, json!("")),
         Err(error) => (Value::Null, json!(error)),
     };
+    #[cfg(target_os = "linux")]
+    {
+        let installed = |path: &str| std::path::Path::new(path).is_file();
+        state["palladium_installed"] =
+            json!(installed("/usr/bin/palladium-firewalld") || !state["firewall"].is_null());
+        state["headquarter_installed"] = json!(
+            installed("/usr/bin/headquarter-agent") || installed("/usr/sbin/headquarter-agent")
+        );
+    }
     state
 }
 
-#[cfg(not(target_os = "macos"))]
+#[cfg(windows)]
 fn firewall() -> Result<Value, String> {
     let ask = |op: &str| helper::firewall(&json!({ "op": op }));
     let status = ask("status")?;
     Ok(json!({ "status": status, "rules": ask("rules")?, "activity": ask("activity")? }))
+}
+
+#[cfg(target_os = "linux")]
+fn firewall() -> Result<Value, String> {
+    let ask = |op: &str| helper::firewall(&json!({ "op": op }));
+    let status = ask("status")?;
+    let rules = ask("rules")?;
+    let activity = helper::firewall(&json!({ "op": "activity", "filter": { "kind": "blocked" } }))
+        .or_else(|_| ask("activity"));
+    let (activity, activity_error) = match activity {
+        Ok(Value::Array(entries)) => (Value::Array(entries), Value::Null),
+        Ok(mut answer) => (answer["entries"].take(), Value::Null),
+        Err(error) => (json!([]), json!(error)),
+    };
+    Ok(
+        json!({ "status": status, "rules": rules, "activity": activity, "activity_error": activity_error }),
+    )
 }
 
 /// macOS has none, and the page shows none.

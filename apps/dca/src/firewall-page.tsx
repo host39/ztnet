@@ -36,7 +36,7 @@ import {
   Switch,
 } from "@app/parts";
 import type { App, Attempt } from "@app/state";
-import { hasFirewall, onWindows } from "@app/system";
+import { onWindows } from "@app/system";
 import { invoke } from "@tauri-apps/api/core";
 import { useState } from "react";
 
@@ -62,7 +62,7 @@ function modeOf(network: boolean, firewall: boolean): Mode | null {
   return firewall ? "firewall" : null;
 }
 
-export function FirewallPage() {
+export function FirewallPage({ embedded = false }: { embedded?: boolean }) {
   const { state, apps, app: chosen, openRule, show, setMode, tell } = useApp();
   const [group, setGroup] = useState<(typeof groups)[number][0]>("user");
   const [filter, setFilter] = useState<(typeof filters)[number]>("Any Access");
@@ -94,23 +94,36 @@ export function FirewallPage() {
     : null;
   return (
     <>
-      <PageHead title="Firewall" note="Works with or without the private network">
-        <Segments
-          label="Mode"
-          options={modes}
-          value={modeOf(running, wall.status.on)}
-          onChange={setMode}
-          disabled={!state.firewall}
-        />
-        <Button
-          kind="primary"
-          icon="plus"
-          onClick={() => show("add-rule")}
-          disabled={!state.firewall}
-        >
-          Add App
-        </Button>
-      </PageHead>
+      {embedded ? (
+        <div className="filters">
+          <Switch
+            label="Enforce Firewall Rules"
+            on={wall.status.on}
+            onChange={(on) => tell({ op: "switch", on })}
+          />
+          <Button kind="primary" icon="plus" onClick={() => show("add-rule")}>
+            Add Application
+          </Button>
+        </div>
+      ) : (
+        <PageHead title="Firewall" note="Works with or without the private network">
+          <Segments
+            label="Mode"
+            options={modes}
+            value={modeOf(running, wall.status.on)}
+            onChange={setMode}
+            disabled={!state.firewall}
+          />
+          <Button
+            kind="primary"
+            icon="plus"
+            onClick={() => show("add-rule")}
+            disabled={!state.firewall}
+          >
+            Add App
+          </Button>
+        </PageHead>
+      )}
       {state.firewall_error && <Notice tone="danger">{state.firewall_error}</Notice>}
       {firewallWarning(wall) && <Notice tone="danger">{firewallWarning(wall)}</Notice>}
       {state.firewall && !wall.status.on && (
@@ -163,8 +176,10 @@ export function FirewallPage() {
                     )}
                   </td>
                   <td>
-                    {access.limited ? (
-                      <Pill tone="accent">Limited ({access.sites.length})</Pill>
+                    {access.limited || access.excludes ? (
+                      <Pill tone="accent">
+                        {access.excludes ? "Exclusions" : "Limited"} ({access.sites.length})
+                      </Pill>
                     ) : (
                       <span className="note">{access.allowed ? "Any" : "None"}</span>
                     )}
@@ -225,6 +240,25 @@ function RulePanel({ app, onClose }: { app: App; onClose: () => void }) {
     setDraft(false);
     setAdding(false);
   };
+  if (access.excludes) {
+    return (
+      <section className="card panel" aria-label={`${app.name} Rule`}>
+        <header>
+          <AppIcon app={app} />
+          <h2 className="grow">{app.name}</h2>
+          <IconButton icon="close" label="Close" onClick={onClose} />
+        </header>
+        <Row title="Everything Except These Sites" note="Edit this rule in Palladium." />
+        <ul className="sites">
+          {access.sites.map((site) => (
+            <li className="mono" key={site}>
+              {site}
+            </li>
+          ))}
+        </ul>
+      </section>
+    );
+  }
   return (
     <section className="card panel" aria-label={`${app.name} Rule`}>
       <header>
@@ -253,7 +287,7 @@ function RulePanel({ app, onClose }: { app: App; onClose: () => void }) {
               <Button
                 icon="copy"
                 onClick={() =>
-                  copy(`ztnet firewall run ${quote(app.id)} -- ${quote(app.id)}`, "Command")
+                  copy(`palladium-firewalld run ${quote(app.id)} -- ${quote(app.id)}`, "Command")
                 }
               >
                 Copy Command
@@ -388,6 +422,7 @@ function AddSite({ onAdd, onCancel }: { onAdd: (site: string) => void; onCancel:
 export function AllowButton({ attempt }: { attempt: Attempt }) {
   const { state, setAccess } = useApp();
   const rule = wallOf(state).rules.apps.find((one) => one.app === attempt.app);
+  if (rule?.mode === "except") return <span className="note">Managed In Palladium</span>;
   if (opensNow(attempt, rule)) return <Pill tone="good">Allowed Now</Pill>;
   return (
     <Button onClick={() => setAccess(attempt.app, allowing(accessOf(rule), attemptSite(attempt)))}>
@@ -484,7 +519,7 @@ export function AddRule({ onClose }: { onClose: () => void }) {
   );
 }
 
-export function ActivityPage() {
+export function ActivityPage({ embedded = false }: { embedded?: boolean }) {
   const { state, apps, now } = useApp();
   const [app, setApp] = useState("");
   const wall = wallOf(state);
@@ -492,7 +527,7 @@ export function ActivityPage() {
     .filter((attempt) => app === "" || attempt.app === app)
     .toSorted((one, other) => other.last - one.last);
   const named = [...new Set(wall.activity.map((attempt) => attempt.app))];
-  if (!hasFirewall) {
+  if (!embedded && !onWindows) {
     return (
       <>
         <PageHead title="Activity" note="Changes to your connection. Traffic is not recorded." />
@@ -502,11 +537,13 @@ export function ActivityPage() {
   }
   return (
     <>
-      <PageHead
-        title="Activity"
-        note="Blocked attempts from apps with rules, and changes to your connection. Allowed traffic is not recorded."
-      />
-      <div className="columns">
+      {!embedded && (
+        <PageHead
+          title="Activity"
+          note="Blocked attempts from apps with rules, and changes to your connection."
+        />
+      )}
+      <div className={embedded ? "" : "columns"}>
         <Card
           title="Blocked Attempts"
           side={
@@ -533,7 +570,9 @@ export function ActivityPage() {
             </thead>
             <tbody>
               {attempts.map((attempt) => (
-                <tr key={`${attempt.app} ${attempt.destination} ${attempt.reason}`}>
+                <tr
+                  key={`${attempt.app} ${attempt.destination} ${attempt.domain ?? ""} ${attempt.reason}`}
+                >
                   <td className="note">{clock(attempt.last, now)}</td>
                   <td>
                     <strong>{appName(apps, attempt.app)}</strong>
@@ -550,7 +589,7 @@ export function ActivityPage() {
           </table>
           {attempts.length === 0 && <p className="empty">Nothing was blocked this week</p>}
         </Card>
-        <Changes />
+        {!embedded && <Changes />}
       </div>
     </>
   );

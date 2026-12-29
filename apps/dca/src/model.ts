@@ -108,7 +108,13 @@ export function linkReason(state: State, now: Date): string {
 }
 
 /** What an app may do, as the switches of its rule show it. */
-export type Access = { allowed: boolean; skipExit: boolean; limited: boolean; sites: string[] };
+export type Access = {
+  allowed: boolean;
+  skipExit: boolean;
+  limited: boolean;
+  sites: string[];
+  excludes?: boolean;
+};
 
 export const open: Access = { allowed: true, skipExit: false, limited: false, sites: [] };
 
@@ -118,6 +124,7 @@ export function accessOf(rule: AppRule | undefined): Access {
     allowed: rule.mode !== "block",
     skipExit: rule.skip_exit ?? false,
     limited: rule.mode === "limit",
+    ...(rule.mode === "except" ? { excludes: true } : {}),
     sites: rule.sites ?? [],
   };
 }
@@ -155,7 +162,11 @@ export function attemptSite(attempt: Attempt): string {
 }
 
 export const whyBlocked = (attempt: Attempt) =>
-  attempt.reason === "app" ? "App is blocked" : "Not in its destinations";
+  attempt.reason === "app"
+    ? "App is blocked"
+    : attempt.reason === "except"
+      ? "Excluded destination"
+      : "Not in its destinations";
 
 /** Whether the app's rule now opens what this attempt was blocked for. */
 export function opensNow(attempt: Attempt, rule: AppRule | undefined): boolean {

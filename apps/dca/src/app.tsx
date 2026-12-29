@@ -8,7 +8,7 @@ import { Button, IconButton, Pill, Row } from "@app/parts";
 import { Help, Search } from "@app/search";
 import { Join, Leave, Settings } from "@app/settings";
 import { type App, firewall, type NetworkRequest, network, type State } from "@app/state";
-import { hasFirewall, held, onMac, systemName } from "@app/system";
+import { hasFirewall, held, onLinux, onMac, onWindows, systemName } from "@app/system";
 import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -20,7 +20,7 @@ const everyPage: [Exclude<Page, "settings">, string, IconName, string][] = [
   ["firewall", "Firewall", "shield", "f"],
   ["activity", "Activity", "pulse", "a"],
 ];
-const pages = everyPage.filter(([page]) => hasFirewall || page !== "firewall");
+const pages = everyPage.filter(([page]) => onWindows || page !== "firewall");
 
 export function AppView() {
   const [state, setState] = useState<State | null>(null);
@@ -94,7 +94,7 @@ export function AppView() {
       app: rule,
       openRule: (app) => {
         setRule(app);
-        setPage("firewall");
+        setPage(onLinux ? "settings" : "firewall");
       },
       ask,
       tell,
@@ -136,7 +136,7 @@ export function AppView() {
         {page === "home" && <Home />}
         {page === "exits" && <ExitNodes />}
         {page === "trusted" && <TrustedNetworks />}
-        {page === "firewall" && <FirewallPage />}
+        {page === "firewall" && onWindows && <FirewallPage />}
         {page === "activity" && <ActivityPage />}
         {page === "settings" && <Settings />}
       </main>

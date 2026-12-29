@@ -3,7 +3,7 @@ import { AllowButton } from "@app/firewall-page";
 import { Icon, type IconName } from "@app/icons";
 import { appName, explain, listApps, plural, targetOf } from "@app/model";
 import { Button, Dialog } from "@app/parts";
-import { hasFirewall, held, trayName } from "@app/system";
+import { hasFirewall, held, onWindows, trayName } from "@app/system";
 import { Fragment, useEffect, useRef, useState } from "react";
 
 type Hit = { key: string; icon: IconName; title: string; where: string; open: () => void };
@@ -18,10 +18,10 @@ const everyPage: [Page, string, IconName, string][] = [
     "settings",
     "Settings",
     "settings",
-    `theme accent colour backup restore dns device name login ${trayName}`,
+    `theme accent colour backup restore dns device name login ${trayName} optional palladium`,
   ],
 ];
-const pages = everyPage.filter(([page]) => hasFirewall || page !== "firewall");
+const pages = everyPage.filter(([page]) => onWindows || page !== "firewall");
 
 export function Search({ onClose }: { onClose: () => void }) {
   const { state, apps, go, openRule, show } = useApp();
@@ -148,7 +148,7 @@ const shortcuts = [
   ["Go To Home", ["G", "H"]],
   ["Go To Exit Nodes", ["G", "E"]],
   ["Go To Trusted Networks", ["G", "T"]],
-  ...(hasFirewall ? ([["Go To Firewall", ["G", "F"]]] as const) : []),
+  ...(onWindows ? ([["Go To Firewall", ["G", "F"]]] as const) : []),
   ["Go To Activity", ["G", "A"]],
   ["Open Settings", [`${held} ,`]],
   ["Close A Pop-Up", ["Esc"]],
