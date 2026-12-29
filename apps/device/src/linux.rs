@@ -22,16 +22,20 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
     match words.as_slice() {
         // systemd starts one for each connection to `/run/ztnet-desktop.sock`, which only root and
         // the `ztnet` group can open.
-        ["desktop"] => desktop::serve(&Command),
+        ["desktop"] => desktop::serve(&Command { from_desktop: true }),
         ["backup" | "restore", ..] => {
             if !nix::unistd::Uid::effective().is_root() {
                 return Err("run as root".into());
             }
-            let document = || backup::document(&Command);
+            let command = Command {
+                from_desktop: false,
+            };
+            let document = || backup::document(&command);
             backup::run(arguments, document, |text| {
-                let plan = Plan::new(text, &Command)?;
+                let plan = Plan::new(text, &command)?;
                 let preview = plan.preview.clone();
-                Ok((preview, move || plan.apply(&Command)))
+                let command = &command;
+                Ok((preview, move || plan.apply(command)))
             })
         }
         _ => Err("Expected desktop, backup, or restore.".into()),
@@ -80,7 +84,9 @@ pub fn create_private(path: &str) -> io::Result<File> {
 
 /// This device through the `ztnet` command, which owns the on/off switch and the trusted
 /// networks.
-struct Command;
+struct Command {
+    from_desktop: bool,
+}
 
 impl Device for Command {
     fn firewall(&self, request: Request) -> Result<Value, String> {
@@ -89,6 +95,9 @@ impl Device for Command {
     }
 
     fn optional_firewall(&self, request: Request) -> Result<Option<Value>, String> {
+        if self.from_desktop && !palladium::desktop_may_use() {
+            return Ok(None);
+        }
         palladium::request(&request)
     }
 

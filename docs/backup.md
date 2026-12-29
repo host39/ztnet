@@ -34,7 +34,7 @@ What this network does not have is skipped and named: an exit node that is gone,
 | `sudo ztnet restore <file>` | Shows the changes, asks, and restores |
 | `sudo ztnet restore --yes <file>` | Restores without asking; needed without a terminal, and with `-` for standard input |
 
-The desktop app has Back Up and Restore in Settings ([desktop.md](desktop.md)) and lists what will change before it changes anything.
+Back Up and Restore in Settings shows what will change before applying it. Desktop backups and restores include the firewall section only for a member of the Palladium group. [Desktop guide](desktop.md)
 
 With Palladium stopped or absent, the Linux backup omits `firewall` and restore skips that section. A backup without a firewall section leaves Palladium’s settings alone. For a firewall change prepared over SSH, use `sudo palladium-firewalld confirm` within 60 seconds to keep it. The other settings stay.
 
