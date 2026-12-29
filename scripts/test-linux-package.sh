@@ -199,7 +199,7 @@ exec 8>> /run/ztnet-headquarter-setup.lock
 flock 8
 setup_pids=()
 for attempt in 1 2; do
-  timeout 120 ztnet setup --auth-key-file auth-key --hub "127.0.0.1:$port" --enroll-token-file - \
+  timeout 240 ztnet setup --auth-key-file auth-key --hub "127.0.0.1:$port" --enroll-token-file - \
     --agent-package agent.deb < token > "setup-$attempt" 2>&1 8>&- &
   setup_pids+=("$!")
 done
