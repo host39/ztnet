@@ -47,9 +47,9 @@ Secrets are never arguments, so they stay out of shell history and process lists
 Setup runs these steps, stopping at the first failure:
 
 1. **Network.** `tailscale up --auth-key=file:<path> [--login-server=<url>]`, so the key never appears in `tailscale`'s arguments either, then `tailscale set --exit-node-allow-lan-access=true`, so the LAN stays reachable while an exit node is in use ([docs/access.md](access.md)). The network comes first because the hub may be reachable only over it.
-2. **Agent package**, only with `--hub`. It downloads `headquarter-agent_<version>_<arch>.deb` of the pinned release from Headquarter's GitHub release (or takes `--agent-package`), checks its SHA-256 against the pin for this machine's architecture and installs it with `apt-get`, which brings its dependencies.
+2. **Agent package**, only with `--hub`. It downloads `headquarter-agent_<version>_<arch>.deb` of the pinned release from Headquarter's GitHub release (or takes `--agent-package`), checks its SHA-256 against the pin for this machine's architecture, verifies the package name, version and architecture, and installs it with `apt-get`, which brings its dependencies. If dpkg reports the matching version and architecture as installed, setup reuses it without a download. An explicit `--agent-package` still goes through verification.
 3. **Agent config.** Writes `/etc/headquarter-agent/config.json` with the hub (`0640 root:headquarter-agent`), or keeps an existing one.
-4. **Enrollment.** Runs `headquarter-agent enroll` as the agent's own user with the token on standard input, so the device key and state belong to the agent. An agent that is already enrolled is left as it is.
+4. **Enrollment.** Checks enrollment using the agent's own status command. Setup keeps existing enrollment, including a custom state directory. If status cannot be read, setup reports the problem before enrolling. For a fresh agent it runs `headquarter-agent enroll` as the agent's own user with the token on standard input.
 5. **Service.** `systemctl enable --now headquarter-agent`.
 
 Running setup again with the same options is safe: `tailscale up` with unchanged settings changes nothing, and the agent keeps its config and enrollment.
@@ -64,7 +64,7 @@ The bundled agent is Headquarter's released package, unchanged, so it offers eve
 
 `apps/linux/headquarter-agent.pin` names the version and each architecture's SHA-256 (`amd64`, `arm64`, `armhf`), taken from the `release.json` of that Headquarter release. Before 1.0.0 there is no compatibility between releases: a ZTNET release bundles exactly one agent release, and moving to a newer agent is a change to this file.
 
-Headquarter has not published a release yet, so the pin is empty and `ztnet setup --hub` stops with "this ZTNET package names no Headquarter agent release yet". Setup without `--hub` works.
+Headquarter has not published a release yet, so the pin is empty and `ztnet setup --hub` stops with "this ZTNET package names no Headquarter agent release yet". Network setup runs first. An empty or invalid agent pin does not prevent setup without `--hub`.
 
 ## Building and Checking
 

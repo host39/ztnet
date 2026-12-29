@@ -130,6 +130,36 @@ fi
 grep -q "go together" error || die "unexpected error: $(cat error)"
 check "--hub without a token is refused"
 
+installed_pin=/usr/share/ztnet/headquarter-agent.pin
+cp "$installed_pin" release.pin
+printf 'version=\n' > "$installed_pin"
+printf 'unused-token\n' > unused-token
+if ztnet setup --auth-key-file auth-key --hub 127.0.0.1:1 --enroll-token-file unused-token 2>error; then
+  die "setup accepted an empty release pin"
+fi
+grep -q "names no Headquarter agent release" error || die "unexpected error: $(cat error)"
+printf 'version=%s\nsha256_%s=invalid\n' "$version" "$arch" > "$installed_pin"
+if ztnet setup --auth-key-file auth-key --hub 127.0.0.1:1 --enroll-token-file unused-token 2>error; then
+  die "setup accepted an invalid checksum"
+fi
+grep -q "no Headquarter agent for $arch" error || die "unexpected error: $(cat error)"
+ztnet setup --auth-key-file auth-key > network-only
+grep -q "joined the network" network-only || die "the network setup depends on the agent pin"
+! installed headquarter-agent || die "setup with invalid release metadata installed an agent"
+cp release.pin "$installed_pin"
+check "a missing or invalid agent pin leaves network-only setup available"
+
+printf 'version=%s\nsha256_%s=%s\n' "99.$version" "$arch" \
+  "$(sha256sum agent.deb | cut -d' ' -f1)" > "$installed_pin"
+if ztnet setup --auth-key-file auth-key --hub 127.0.0.1:1 --enroll-token-file unused-token \
+  --agent-package agent.deb 2>error; then
+  die "setup accepted a release/package version mismatch"
+fi
+grep -q "package metadata does not match" error || die "unexpected error: $(cat error)"
+! installed headquarter-agent || die "the incompatible agent was installed"
+cp release.pin "$installed_pin"
+check "a version mismatch is refused even when the package checksum matches"
+
 cp agent.deb tampered.deb
 printf 'x' >> tampered.deb
 openssl genpkey -algorithm ed25519 -out hub.key 2>/dev/null
@@ -180,10 +210,50 @@ for field in ("logs.journal", "net.tailnet"):
 PYTHON
 check "setup with --hub installs, configures and enrolls the pinned agent; logs.journal and net.tailnet are offered"
 
-ztnet setup --auth-key-file auth-key --hub "127.0.0.1:$port" --enroll-token-file token \
-  --agent-package agent.deb > again
+mkdir -p no-download
+printf '#!/bin/sh\ntouch "%s/download-attempted"\nexit 1\n' "$work" > no-download/curl
+chmod 0755 no-download/curl
+PATH="$work/no-download:$PATH" ztnet setup --auth-key-file auth-key \
+  --hub "127.0.0.1:$port" --enroll-token-file token > again
+grep -q "reusing the installed Headquarter agent" again || die "a second setup did not reuse the agent"
 grep -q "already enrolled" again || die "a second setup enrolled again"
-check "a second setup keeps the enrollment"
+[[ ! -e download-attempted ]] || die "a second setup tried to download the agent"
+check "a second setup reuses the installed pinned agent and keeps its enrollment"
+
+if ztnet setup --auth-key-file auth-key --hub "127.0.0.1:$port" --enroll-token-file unused-token \
+  --agent-package tampered.deb 2>error; then
+  die "an existing installation bypassed verification of an explicit package"
+fi
+grep -q "does not match the pinned release" error || die "unexpected error: $(cat error)"
+check "an explicit package is verified even when the pinned version is installed"
+
+agent_state=/var/lib/headquarter-agent
+custom_state=/var/lib/headquarter-agent-custom
+agent_config=/etc/headquarter-agent/config.json
+expected_status=$(runuser -u headquarter-agent -- headquarter-agent status)
+mv "$agent_state" "$custom_state"
+printf '{ "hub": "127.0.0.1:%s", "state": "%s" }\n' "$port" "$custom_state" > "$agent_config"
+PATH="$work/no-download:$PATH" ztnet setup --auth-key-file auth-key \
+  --hub "127.0.0.1:$port" --enroll-token-file unused-token > custom
+grep -q "already enrolled" custom || die "setup did not recognize the custom state directory"
+[[ "$(runuser -u headquarter-agent -- headquarter-agent status)" == "$expected_status" ]] ||
+  die "setup altered the existing enrollment"
+check "a customized standalone enrollment is reused"
+
+mv "$custom_state/state.json" "$custom_state/saved-state.json"
+printf 'invalid\n' > "$custom_state/state.json"
+chown headquarter-agent:headquarter-agent "$custom_state/state.json"
+if ztnet setup --auth-key-file auth-key --hub "127.0.0.1:$port" --enroll-token-file unused-token \
+  > broken 2>error; then
+  die "setup accepted a broken enrollment state"
+fi
+grep -q "cannot read the Headquarter agent enrollment" error || die "unexpected error: $(cat error)"
+! grep -q "already enrolled" broken || die "setup reported a broken enrollment as reusable"
+mv "$custom_state/saved-state.json" "$custom_state/state.json"
+[[ "$(runuser -u headquarter-agent -- headquarter-agent status)" == "$expected_status" ]] ||
+  die "setup altered the key after a status failure"
+check "a broken enrollment is reported without trying to reenroll"
+
 
 apt-get purge -qq --yes ztnet >/dev/null
 ! installed ztnet || die "ztnet is still installed"
