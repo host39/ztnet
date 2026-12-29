@@ -5,8 +5,9 @@
 # - the package brings the desktop socket and ztnet group without installing a firewall;
 # - without --hub nothing of Headquarter is installed;
 # - an agent package that does not match the pin is refused;
-# - with --hub the agent is installed, configured and enrolled against a stand-in hub, and its
-#   device policy offers `logs.journal` and `net.tailnet`.
+# - concurrent setup with --hub installs, configures and enrolls the agent once against a
+#   stand-in hub, while network-only setup bypasses the agent lock;
+# - the device policy offers `logs.journal` and `net.tailnet`.
 #
 #   scripts/test-linux-package.sh <headquarter-agent.deb> <ztnet-firewalld> [image]
 #
@@ -184,8 +185,40 @@ for _ in $(seq 50); do
   (exec 3<>"/dev/tcp/127.0.0.1/$port") 2>/dev/null && break
   sleep 0.1
 done
-ztnet setup --auth-key-file auth-key --hub "127.0.0.1:$port" --enroll-token-file - \
-  --agent-package agent.deb < token || die "setup with --hub failed; hub: $(cat hub.log)"
+# Let both network setups finish while the agent lock is held.
+exec 8>> /run/ztnet-headquarter-setup.lock
+flock 8
+setup_pids=()
+for attempt in 1 2; do
+  timeout 120 ztnet setup --auth-key-file auth-key --hub "127.0.0.1:$port" --enroll-token-file - \
+    --agent-package agent.deb < token > "setup-$attempt" 2>&1 8>&- &
+  setup_pids+=("$!")
+done
+for _ in $(seq 50); do
+  if grep -q "joined the network" setup-1 && grep -q "joined the network" setup-2 &&
+    [[ "$(stat -c '%a %U' /run/ztnet-headquarter-setup.lock)" == "600 root" ]]; then
+    break
+  fi
+  sleep 0.1
+done
+if ! grep -q "joined the network" setup-1 || ! grep -q "joined the network" setup-2; then
+  die "the concurrent setups did not reach the agent lock"
+fi
+[[ "$(stat -c '%a %U' /run/ztnet-headquarter-setup.lock)" == "600 root" ]] ||
+  die "the agent setup lock is not private to root"
+timeout 10 ztnet setup --auth-key-file auth-key 8>&- > network-only ||
+  die "the agent lock blocked network-only setup"
+! installed headquarter-agent || die "setup installed the agent while its lock was held"
+flock --unlock 8
+exec 8>&-
+for pid in "${setup_pids[@]}"; do
+  wait "$pid" || die "concurrent setup failed: $(cat setup-1 setup-2 hub.log)"
+done
+[[ "$(grep -c "already enrolled" < <(cat setup-1 setup-2))" == 1 ]] ||
+  die "one concurrent setup should keep the existing enrollment: $(cat setup-1 setup-2)"
+[[ "$(grep -cFx "hub: enrollment request" hub.log)" == 1 ]] ||
+  die "expected a single enrollment request: $(cat hub.log)"
+check "concurrent fresh setups enroll once, and the agent lock is ignored by network-only setup"
 [[ "$(dpkg-query --show --showformat='${Version}' headquarter-agent)" == "$version" ]] ||
   die "the agent is not installed"
 [[ "$(stat -c '%a %U %G' /etc/headquarter-agent/config.json)" == "640 root headquarter-agent" ]] ||
