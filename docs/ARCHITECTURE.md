@@ -114,7 +114,7 @@ The records hold the reasons and rejected options. The date is the one the recor
 | [009](adr/009-windows-app-and-firewall.md) | Windows Filtering Platform from user space | No driver signing needed | Callout driver, Windows Firewall rules, own DNS proxy | Not dated |
 | [010](adr/010-macos-app.md) | macOS without firewall, service or root | No developer account | Launch daemon, pf | 2026-12-23 |
 
-[#129](https://github.com/host39/ztnet/issues/129) plans a record for the core and three optional agents, and changes to 003, 004, 007 and the firewall part of 009. Until then those records describe the code as above.
+| [011](adr/011-core-and-optional-agents.md) | Independent core and optional agents | Each component works alone | Bundled firewall in the core | 2026-12-29 |
 
 ## Risks
 

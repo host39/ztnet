@@ -4,6 +4,8 @@
 
 Accepted (#31). The owner answered the open questions on 2026-12-19; the remaining defaults below may still be changed by the owner. Linux is built in #32 ([docs/firewall.md](../firewall.md)), Android in #33 ([docs/firewall-android.md](../firewall-android.md)).
 
+[ADR-011](011-core-and-optional-agents.md) assigns Linux and Android firewall ownership to Palladium. This record describes the ZTNET implementation during the migration.
+
 ## Context
 
 The requirements ask for a firewall that works with the private network, without it, or not at all: per app, block Wi-Fi or mobile data, limit an app to chosen destinations, see its connection attempts, and let an app skip the exit node. A member picks rules in ZTNET and never touches UFW, nftables, iptables or system firewall settings. Android comes first, desktop only where the platform honors the behavior.

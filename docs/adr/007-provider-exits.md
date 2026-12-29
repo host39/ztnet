@@ -4,6 +4,8 @@
 
 Accepted (#14). The owner decided on 2026-12-20: ProtonVPN through a proton-pack container in the lab that is also a tailnet exit node, mostly configuration; Mullvad is out of scope for now; the client-side option is not chosen. A desktop that runs Proton's own app or CLI is an optional path, recorded but not built.
 
+[ADR-011](011-core-and-optional-agents.md) adds one Proton choice in ZTNET. On Linux it can use the official Proton CLI or Proton Pack when available. The lab exit remains an option and remains the Android default while [#138](https://github.com/host39/ztnet/issues/138) evaluates direct phone connectivity. The deployed lab configuration is described below.
+
 ## Context
 
 The requirements ask for an optional exit provider for internet traffic that keeps tailnet routes working, with Mullvad and ProtonVPN as the candidates, country or fastest server choice if it proves viable, and providers modeled as "virtual exits", not enrolled tailnet devices. IVPN is not committed scope. [ADR-001](001-upstream-and-headscale-compatibility.md) keeps ZTNET a thin layer over upstream Tailscale, [ADR-004](004-no-traffic-logs.md) rules out traffic logs, and [ADR-005](005-openwrt-router-component.md) leaves exit use out of the router binary.
@@ -35,9 +37,9 @@ The requirements ask for an optional exit provider for internet traffic that kee
 ## Decision
 
 - **ProtonVPN through a lab exit node (option A).** One proton-pack container in tunnel mode on the lab's container network, with upstream `tailscaled` joining its network namespace and advertising an exit node (`tag:exit`, approved by the policy from #6). A member picks it like any exit node; traffic goes to the lab device first and then out through ProtonVPN. LAN access stays on (#6) and tailnet traffic never uses the exit. Country choice means one exit node per country (for example `exit-proton-de`); proton-pack picks the fastest server and can rotate it. Works the same on hosted Tailscale and Headscale and on every client, routers included once they can use exits. It ships as Quadlet files for Podman and a Compose file for Docker in [`apps/exit`](../../apps/exit), with its [guide](../exit-proton.md) and test (#47).
-- **No provider code in ZTNET.** Nothing changes in the Android app, the Linux package or the router package.
+- **The lab exit needs no provider code in ZTNET.** The optional desktop integration uses the official Proton CLI or Proton Pack through one Proton entry. See [#136](https://github.com/host39/ztnet/issues/136) and [#137](https://github.com/host39/ztnet/issues/137).
 - **Mullvad is out of scope for now.** The findings above stay for later: on hosted Tailscale the add-on needs no ZTNET code and the inherited Android screens already show it; the same exit node pattern works with a Mullvad WireGuard config.
-- **Client-side provider exits (option B) are not chosen.** They would be the only way to avoid the lab uplink without a control server that lists provider peers, but they patch upstream's engine on Android and routing on Linux.
+- **Direct provider exits on Android are under research.** The phone can use the lab exit today. [#138](https://github.com/host39/ztnet/issues/138) evaluates a direct route while keeping LAN and private addresses reachable.
 - **Desktop with Proton's app or CLI (option C) is optional and unbuilt.** A Linux desktop that already has Proton installed may use it directly, without the exit node; ZTNET does not wrap it until coexistence with `tailscaled` (kill switch, DNS, routing) is tested. Recorded under Follow-Ups.
 - **No ZTNET fork of Headscale.** If Headscale ships WireGuard-only peers (juanfont/headscale#1545), revisit: a control server that lists Proton servers as peers, with proton-pack registering each device's key, would give real virtual exits.
 - **Routers: ProtonVPN on one interface through proton-pack's OpenWrt package** (see Small OpenWrt Routers below). The `ztnet` router binary still gets no exit support (ADR-005).

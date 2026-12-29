@@ -4,6 +4,8 @@
 
 Accepted (#34). The owner approved Windows on 2026-12-23. The defaults listed at the end may still be changed by the owner. How it is used: [docs/windows.md](../windows.md).
 
+[ADR-011](011-core-and-optional-agents.md) records the future Windows firewall handoff to Palladium. [#140](https://github.com/host39/ztnet/issues/140) awaits the owner. This record continues to describe the current Windows service.
+
 ## Context
 
 [ADR-003](003-firewall-enforcement.md) settled one rule model for every platform and parked Windows. The member's window already exists for Linux ([desktop.md](../desktop.md)) as a Tauri app that talks to a local service. Windows needs the same rules, the same screens and the same failure behavior: what is blocked stays blocked when ZTNET's own code stops.

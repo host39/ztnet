@@ -12,3 +12,4 @@
 | [008](008-pause-on-trusted-networks.md) | Pause on trusted networks (or only the exit node off at home) on Android and Linux, router check by TLS key pin, one shared decision, wake-ups only while paused |
 | [009](009-windows-app-and-firewall.md) | Windows: one service with persistent filters in the Windows Filtering Platform, no driver, the official Tailscale app for the network, the Linux window, an unsigned installer |
 | [010](010-macos-app.md) | macOS: the Linux window without the firewall, no service and nothing as root, the official Tailscale app for the network, a disk image without a developer account |
+| [011](011-core-and-optional-agents.md) | Independent ZTNET core, Palladium firewall, Headquarter reporting and Proton Pack. Linux and Android migrate first, and the Windows migration awaits the owner. |

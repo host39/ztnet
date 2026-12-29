@@ -16,6 +16,8 @@
 
 ZTNET is a simple private network for a homelab, built as a thin layer over the official Tailscale clients. It works with hosted Tailscale and with a self-hosted Headscale server. We keep in sync with every upstream stable release and add only small changes of our own on top. Why and how: [ADR-001](docs/adr/001-upstream-and-headscale-compatibility.md).
 
+ZTNET can work with Palladium, Headquarter and Proton Pack. [ADR-011](docs/adr/011-core-and-optional-agents.md) describes the integrations and platform migration. The paths below describe the current checkout.
+
 ## Repository Layout
 
 | Path | What it is |
