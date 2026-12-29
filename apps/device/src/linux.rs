@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::backup::{self, Home, Plan};
 use crate::control::Request;
-use crate::device::{Device, Here};
+use crate::device::{Device, FirewallRulesUse, Here};
 use crate::{desktop, palladium};
 
 pub const PLATFORM: &str = "linux";
@@ -99,6 +99,13 @@ impl Device for Command {
             return Ok(None);
         }
         palladium::request(&request)
+    }
+
+    fn backup_firewall_rules(&self, usage: FirewallRulesUse) -> Result<Option<Value>, String> {
+        if self.from_desktop && !palladium::desktop_may_use() {
+            return Ok(None);
+        }
+        palladium::backup_rules(usage)
     }
 
     fn connect(&self, on: bool) -> Result<(), String> {

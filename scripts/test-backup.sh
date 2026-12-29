@@ -175,6 +175,33 @@ holds "a malformed rules reply also prevents restore" "$(refused --yes "$work/ba
   "no list of firewall rules"
 mv "$work/saved-firewall.json" "$work/firewall.json"
 
+# A versioned service can export legacy policy without dropping newer fields.
+before_rules=$(rules)
+jq '{version: 2, policy: ., containers: []}' "$work/firewall.json" > "$work/export.json"
+"$helper" backup "$work/legacy-projection" > /dev/null
+same "the rules export preserves a legacy policy" "$(jq -cS '.firewall' "$work/legacy-projection")" \
+  "$before_rules"
+holds "versioned restore waits for session-bound validation and confirmation" \
+  "$(refused --yes "$work/backup")" "requires a versioned confirmation session"
+for policy in '.policy.version = 2' '.containers = [{"id":"container:example","rule":{"mode":"block"}}]'; do
+  jq "{version: 2, policy: ., containers: []} | $policy" "$work/firewall.json" > "$work/export.json"
+  if out=$("$helper" backup "$work/lossy-export" 2>&1); then die "a lossy backup was accepted"; fi
+  holds "the newer policy cannot become a legacy backup" "$out" "cannot preserve the current Palladium policy"
+  [[ ! -e "$work/lossy-export" ]] || die "the incomplete backup was written"
+  holds "the newer live policy cannot be replaced from a legacy backup" \
+    "$(refused --yes "$work/backup")" "cannot preserve the current Palladium policy"
+done
+jq '.network.accept_dns = true' "$work/without-firewall" > "$work/restore-network"
+"$helper" restore --yes "$work/restore-network" > /dev/null
+same "the newer policy does not stop a network-only restore" "$(jq -r '.prefs.CorpDNS' "$work/tailscaled.json")" true
+same "the network-only restore does not change policy" "$(rules)" "$before_rules"
+jq '{version: 2, policy: {}, containers: []}' "$work/firewall.json" > "$work/export.json"
+holds "a versioned export still requires an explicit app list" "$(refused --yes "$work/backup")" "invalid rules export data"
+printf '["policy.read"]' > "$work/grants.json"
+holds "an export operation does not substitute for a destination-read grant" \
+  "$(refused --yes "$work/backup")" "did not authorize rules export"
+rm "$work/export.json" "$work/grants.json"
+
 wipe
 touch "$work/tailscaled.json.refuse"
 holds "a restore that fails halfway is undone" "$(refused --yes "$work/backup")" \
