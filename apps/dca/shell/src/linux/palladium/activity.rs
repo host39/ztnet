@@ -212,6 +212,9 @@ impl Traversal {
                 let max = limit.map_or(DEFAULT_PAGE, |value| value.get());
                 if entries.len() > usize::from(max)
                     || (older_cursor.is_some() && (entries.is_empty() || older_cursor == before))
+                    || (before.is_some()
+                        && response.changes_cursor.is_some()
+                        && response.changes_cursor != self.changes)
                 {
                     return Err(invalid());
                 }
@@ -247,7 +250,17 @@ impl Traversal {
                 event.domain = None;
             }
         }
-        self.changes.clone_from(&response.changes_cursor);
+        // Palladium issues the delta cursor with the first page. Older pages
+        // describe the same snapshot and can return null for this field.
+        if !matches!(
+            op,
+            Operation::Activity {
+                before: Some(_),
+                ..
+            }
+        ) {
+            self.changes.clone_from(&response.changes_cursor);
+        }
         Ok(json!(response))
     }
 }
