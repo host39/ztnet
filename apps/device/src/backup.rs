@@ -14,7 +14,7 @@ use serde_json::{Value, json};
 
 use crate::cli::{complain, say, timestamp};
 use crate::control::{Changed, Damage, Request, Status};
-use crate::device::Device;
+use crate::device::{Device, FirewallRulesUse};
 use crate::platform::{self, PLATFORM};
 use crate::rules::{AppRule, Mode, Rules};
 use crate::tailscaled::local_api;
@@ -435,9 +435,9 @@ fn private(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-fn firewall_rules(device: &impl Device) -> Result<Option<Rules>, String> {
+fn firewall_rules(device: &impl Device, usage: FirewallRulesUse) -> Result<Option<Rules>, String> {
     device
-        .optional_firewall(Request::Rules)?
+        .backup_firewall_rules(usage)?
         .map(|rules| {
             read_firewall_rules(rules)
                 .map_err(|error| format!("cannot read the current firewall rules: {error}"))
@@ -478,7 +478,7 @@ fn replace_firewall(rules: &Rules, device: &impl Device) -> Result<Option<u64>, 
 fn current(
     files: &TrustedFiles,
     tailscaled: &Tailscaled,
-    device: &impl Device,
+    firewall: Option<Rules>,
 ) -> Result<Backup, String> {
     let trusted = files.read()?;
     let exit_paused = trusted.home == Home::Exit && !files.paused()?.is_empty();
@@ -490,7 +490,7 @@ fn current(
         version: VERSION,
         platform: PLATFORM.into(),
         created: timestamp(seconds),
-        firewall: firewall_rules(device)?,
+        firewall,
         network: tailscaled.network(exit_paused),
         trusted,
     })
@@ -518,7 +518,11 @@ pub fn run<Apply: FnOnce() -> Result<Option<u64>, String>>(
 /// This device's configuration as the text of a backup file.
 pub fn document(device: &impl Device) -> Result<String, String> {
     let _lock = lock()?;
-    let backup = current(&TrustedFiles::new(), &Tailscaled::read()?, device)?;
+    let backup = current(
+        &TrustedFiles::new(),
+        &Tailscaled::read()?,
+        firewall_rules(device, FirewallRulesUse::Backup)?,
+    )?;
     if backup.firewall.is_some() {
         refuse_lost(device)?;
     }
@@ -572,7 +576,12 @@ impl Plan {
         let wanted = parse(text).map_err(|error| format!("it cannot be restored: {error}"))?;
         let files = TrustedFiles::new();
         let tailscaled = Tailscaled::read()?;
-        let now = current(&files, &tailscaled, device)?;
+        let firewall = if wanted.firewall.is_some() {
+            firewall_rules(device, FirewallRulesUse::Restore)?
+        } else {
+            None
+        };
+        let now = current(&files, &tailscaled, firewall)?;
         let home = |backup: &Backup| backup.trusted.home;
         let exit_changes =
             home(&now) == Home::Exit && wanted.network.exit_node != now.network.exit_node;
@@ -600,7 +609,12 @@ impl Plan {
         let (wanted, now) = (&self.wanted, &self.now);
         let files = TrustedFiles::new();
         let _lock = lock()?;
-        let mut latest = current(&files, &Tailscaled::read()?, device)?;
+        let firewall = if wanted.firewall.is_some() {
+            firewall_rules(device, FirewallRulesUse::Restore)?
+        } else {
+            None
+        };
+        let mut latest = current(&files, &Tailscaled::read()?, firewall)?;
         latest.created.clone_from(&now.created);
         if latest != *now {
             return Err(

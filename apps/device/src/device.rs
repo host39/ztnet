@@ -15,6 +15,12 @@ pub struct Here {
     pub trusted: String,
 }
 
+#[derive(Clone, Copy)]
+pub enum FirewallRulesUse {
+    Backup,
+    Restore,
+}
+
 /// What each system does its own way for the desktop app, and for backup and restore.
 pub trait Device {
     fn firewall(&self, request: Request) -> Result<Value, String>;
@@ -22,6 +28,11 @@ pub trait Device {
     /// Some platforms use a separately installed service.
     fn optional_firewall(&self, request: Request) -> Result<Option<Value>, String> {
         self.firewall(request).map(Some)
+    }
+
+    /// Reads the complete saved policy for backup or restore preview.
+    fn backup_firewall_rules(&self, _usage: FirewallRulesUse) -> Result<Option<Value>, String> {
+        self.optional_firewall(Request::Rules)
     }
 
     /// Talks to tailscaled as the person who asked, where it matters who that is.
