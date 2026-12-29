@@ -2,7 +2,7 @@ use super::*;
 
 use std::os::unix::net::UnixStream;
 
-// Responses from atb00ker/palladium#149, spec/firewall/local-api-v2.json at 61bd86b44b72.
+// Responses from atb00ker/palladium#156, spec/firewall/local-api-v2.json at 906858f049be.
 fn fixture(name: &str) -> Value {
     let mut examples: Value = serde_json::from_str(include_str!("reads.json")).unwrap();
     examples[name].take()
@@ -71,7 +71,14 @@ fn reads_shared_examples() {
         access["result"]["revisions"]["status_revision"] =
             reply["result"]["status_revision"].clone();
         let result = run(op, vec![access.clone(), reply.clone(), access]).unwrap();
-        assert_eq!(result, reply["result"]);
+        let mut expected = reply["result"].clone();
+        if op == "workloads" {
+            expected["workloads"][1]
+                .as_object_mut()
+                .unwrap()
+                .remove("incarnation");
+        }
+        assert_eq!(result, expected);
     }
 }
 
@@ -220,6 +227,169 @@ fn reads_mixed_inventory() {
     reply["result"]["workloads"][2]["target"]["id"] = json!("");
     let error = run("workloads", vec![access, reply]).unwrap_err();
     assert_eq!(error["code"], "invalid_response");
+}
+
+// Merged Palladium 906858f049be, api::inventory::View and State::api_rules.
+fn container_access() -> Value {
+    let mut access = application_access();
+    let data = &mut access["result"];
+    data["permissions"] = json!(["status.read", "policy.read"]);
+    data["operations"] = json!(["capabilities", "rules", "workloads", "status"]);
+    data["workload_kinds"] = json!(["application", "container"]);
+    data["revisions"]["inventory_revision"] = json!("watcher:report");
+    access
+}
+
+fn container_read(op: &str) -> Value {
+    let mut result = json!({"rules_revision":"rules-3","status_revision":"status-7","inventory_revision":"watcher:report"});
+    result[op] = if op == "workloads" {
+        json!([{
+            "target":{"kind":"container","id":"c1"},"display_name":"worker","runtime":"docker",
+            "instance":"docker-main","owner_uid":0,"incarnation":"watcher:container",
+            "coverage":"unsupported","reason":"first_packet_unverified"
+        }])
+    } else {
+        json!([{"target":{"kind":"container","id":"c1"},"saved_mode":null,"effective_mode":null,
+            "coverage":"unsupported","pending":true}])
+    };
+    json!({"ok":true,"result":result})
+}
+
+#[test]
+fn checks_inventory_marker() {
+    let access = container_access();
+    for op in ["workloads", "rules"] {
+        let reply = container_read(op);
+        let result = run(op, vec![access.clone(), reply.clone(), access.clone()]).unwrap();
+        assert_eq!(result, reply["result"]);
+        for marker in [Value::Null, json!("another:report")] {
+            let mut changed = access.clone();
+            changed["result"]["revisions"]["inventory_revision"] = marker;
+            for frames in [
+                vec![changed.clone(), reply.clone(), access.clone()],
+                vec![access.clone(), reply.clone(), changed],
+            ] {
+                assert_eq!(run(op, frames).unwrap_err()["code"], "stale_read");
+            }
+        }
+        let mut stale = reply;
+        stale["result"]["inventory_revision"] = json!("stale");
+        assert_eq!(
+            run(op, vec![access.clone(), stale, access.clone()]).unwrap_err()["code"],
+            "stale_read"
+        );
+    }
+    let status = run(
+        "status",
+        vec![
+            access.clone(),
+            fixture("status_without_activity_grant"),
+            access.clone(),
+        ],
+    )
+    .unwrap();
+    assert!(status.get("inventory_revision").is_none());
+    let mut restricted = access;
+    restricted["result"]["permissions"] = json!(["status.read"]);
+    let projected = run("capabilities", vec![restricted]).unwrap();
+    assert!(projected["revisions"].get("inventory_revision").is_none());
+    assert!(projected.get("workload_kinds").is_none());
+}
+
+#[test]
+fn keeps_same_named_containers_separate() {
+    let access = container_access();
+    let mut reply = container_read("workloads");
+    let source = reply["result"]["workloads"].as_array_mut().unwrap();
+    let mut rootless = source[0].clone();
+    rootless["target"]["id"] = json!("c2");
+    rootless["runtime"] = json!("podman");
+    rootless["instance"] = json!("podman-user");
+    rootless["owner_uid"] = json!(1000);
+    rootless["incarnation"] = json!("watcher:rootless");
+    source.push(rootless);
+    let result = run("workloads", vec![access.clone(), reply.clone(), access]).unwrap();
+    assert_eq!(result, reply["result"]);
+}
+
+#[test]
+fn rejects_missing_snapshot() {
+    let mut access = container_access();
+    access["result"]["workload_kinds"] = json!(["application"]);
+    access["result"]["revisions"]
+        .as_object_mut()
+        .unwrap()
+        .remove("inventory_revision");
+    for op in ["rules", "workloads"] {
+        let mut reply = container_read(op);
+        reply["result"]["inventory_revision"] = Value::Null;
+        let error = run(op, vec![access.clone(), reply, access.clone()]).unwrap_err();
+        assert_eq!(error["code"], "stale_read");
+    }
+}
+
+#[test]
+fn checks_trial_inventory() {
+    let mut access = container_access();
+    let mut reply = fixture("status_during_remote_trial");
+    reply["result"]["pending"]["confirmable"] = json!(true);
+    access["result"]["revisions"]["status_revision"] = reply["result"]["status_revision"].clone();
+    let status = run(
+        "status",
+        vec![access.clone(), reply.clone(), access.clone()],
+    )
+    .unwrap();
+    assert_eq!(status, reply["result"]);
+    for marker in [Value::Null, json!("another:report")] {
+        let mut changed = access.clone();
+        changed["result"]["revisions"]["inventory_revision"] = marker;
+        for frames in [
+            vec![access.clone(), reply.clone(), changed.clone()],
+            vec![changed.clone(), reply.clone(), access.clone()],
+        ] {
+            assert_eq!(run("status", frames).unwrap_err()["code"], "stale_read");
+        }
+        let mut scoped = access.clone();
+        scoped["result"]["permissions"] = json!(["status.read"]);
+        changed["result"]["permissions"] = json!(["status.read"]);
+        let status = run("status", vec![scoped, reply.clone(), changed]).unwrap();
+        assert!(status.get("inventory_revision").is_none());
+        assert_eq!(status["pending"], reply["result"]["pending"]);
+    }
+}
+
+#[test]
+fn rejects_false_coverage() {
+    for (op, field, value) in [
+        ("workloads", "instance", Value::Null),
+        ("workloads", "reason", Value::Null),
+        ("workloads", "coverage", json!("offline")),
+        ("workloads", "coverage", json!("active")),
+        ("rules", "coverage", json!("active")),
+        ("rules", "effective_mode", json!("allow")),
+    ] {
+        let mut reply = container_read(op);
+        reply["result"][op][0][field] = value;
+        assert_eq!(
+            run(op, vec![container_access(), reply]).unwrap_err()["code"],
+            "invalid_response"
+        );
+    }
+}
+
+#[test]
+fn reads_offline_policy() {
+    // When the watcher is down, saved rules remain visible without live bindings.
+    let access = application_access();
+    let mut reply = container_read("rules");
+    reply["result"]["inventory_revision"] = Value::Null;
+    let rule = &mut reply["result"]["rules"][0];
+    rule["coverage"] = json!("offline");
+    rule["saved_mode"] = json!("allow");
+    rule["pending"] = json!(false);
+    let result = run("rules", vec![access.clone(), reply.clone(), access]).unwrap();
+    assert_eq!(result["rules"], reply["result"]["rules"]);
+    assert!(result.get("inventory_revision").is_none());
 }
 
 // Palladium #152 at 42e5af846b20 lists saved applications without a coverage claim.

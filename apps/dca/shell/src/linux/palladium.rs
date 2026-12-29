@@ -89,6 +89,8 @@ struct Cache {
 #[derive(Deserialize, Serialize)]
 struct Revisions {
     #[serde(skip_serializing_if = "Option::is_none")]
+    inventory_revision: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     rules_revision: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     status_revision: Option<String>,
@@ -146,6 +148,8 @@ enum Kind {
 
 #[derive(Deserialize, Serialize)]
 struct Inventory {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inventory_revision: Option<String>,
     workloads: Vec<Workload>,
 }
 
@@ -155,6 +159,8 @@ struct Workload {
     display_name: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     runtime: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    instance: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     owner_uid: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -166,29 +172,23 @@ struct Workload {
 }
 
 impl Workload {
-    fn valid(&self) -> bool {
+    fn valid(&self, revisioned: bool) -> bool {
         if self.target.id.trim().is_empty() {
             return false;
         }
         match self.target.kind {
             Kind::Application => true,
             Kind::Container => {
-                let Some(coverage) = self
-                    .coverage
-                    .as_deref()
-                    .filter(|value| !value.trim().is_empty())
-                else {
-                    return false;
-                };
-                self.runtime
-                    .as_ref()
-                    .is_some_and(|name| !name.trim().is_empty())
+                let present =
+                    |value: &Option<String>| value.as_ref().is_some_and(|s| !s.trim().is_empty());
+                present(&self.runtime)
                     && self.owner_uid.is_some()
-                    && (coverage == "offline"
-                        || self
-                            .incarnation
-                            .as_ref()
-                            .is_some_and(|id| !id.trim().is_empty()))
+                    && (!revisioned || (present(&self.instance) && present(&self.reason)))
+                    && match self.coverage.as_deref() {
+                        Some("offline") => self.incarnation.is_none(),
+                        Some("unsupported") => present(&self.incarnation),
+                        _ => false,
+                    }
             }
         }
     }
@@ -196,6 +196,8 @@ impl Workload {
 
 #[derive(Deserialize, Serialize)]
 struct Policy {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inventory_revision: Option<String>,
     rules: Vec<Rule>,
 }
 
@@ -219,6 +221,13 @@ struct Rule {
 
 impl Rule {
     fn valid(&self) -> bool {
+        // Palladium currently reports every container as offline or unsupported.
+        if matches!(self.target.kind, Kind::Container)
+            && (self.effective_mode.is_some()
+                || !matches!(self.coverage.as_str(), "offline" | "unsupported"))
+        {
+            return false;
+        }
         // Only a new rule under trial can lack a saved mode.
         !self.target.id.trim().is_empty()
             && (self.saved_mode.is_some() || (self.pending == Some(true) && self.sites.is_none()))
@@ -337,10 +346,35 @@ impl Capabilities {
         }
         if !access.has("policy.read") {
             access.revisions.rules_revision = None;
+            access.revisions.inventory_revision = None;
             access.policy_versions = None;
             access.workload_kinds = None;
         }
+        if let Some(marker) = &access.revisions.inventory_revision
+            && (marker.trim().is_empty()
+                || !access
+                    .workload_kinds
+                    .as_ref()
+                    .is_some_and(|kinds| kinds.iter().any(|kind| matches!(kind, Kind::Container))))
+        {
+            return Err(invalid());
+        }
         Ok(access)
+    }
+
+    fn check_inventory(
+        &self,
+        received: &Option<String>,
+        current: &Self,
+        needs_snapshot: impl FnOnce() -> bool,
+    ) -> Result<(), Value> {
+        if received != &self.revisions.inventory_revision
+            || received != &current.revisions.inventory_revision
+            || (self.operations.is_some() && received.is_none() && needs_snapshot())
+        {
+            return Err(stale());
+        }
+        Ok(())
     }
 
     fn same_access(&self, current: &Self) -> bool {
@@ -416,6 +450,12 @@ impl Client {
                     status.data.activity_sequence = None;
                 }
                 let current = Capabilities::fetch(open()?)?;
+                // A watcher restart can invalidate trial confirmation without changing status_revision.
+                if status.data.pending.is_some()
+                    && access.revisions.inventory_revision != current.revisions.inventory_revision
+                {
+                    return Err(stale());
+                }
                 if (status.data.activity_generation.is_some()
                     || status.data.activity_sequence.is_some())
                     && (status.data.activity_generation != current.revisions.activity_generation
@@ -436,14 +476,34 @@ impl Client {
                         rule.effective_sites = None;
                     }
                 }
-                access.deliver(policy, Capabilities::fetch(open()?)?)
+                let current = Capabilities::fetch(open()?)?;
+                access.check_inventory(&policy.data.inventory_revision, &current, || {
+                    policy.data.rules.iter().any(|rule| {
+                        matches!(rule.target.kind, Kind::Container) && rule.coverage != "offline"
+                    })
+                })?;
+                access.deliver(policy, current)
             }
             Operation::Workloads {} => {
                 let inventory: Snapshot<Inventory> = ask(open()?, &op)?;
-                if !inventory.data.workloads.iter().all(Workload::valid) {
+                let revision = &inventory.data.inventory_revision;
+                if !inventory
+                    .data
+                    .workloads
+                    .iter()
+                    .all(|row| row.valid(revision.is_some()))
+                {
                     return Err(invalid());
                 }
-                access.deliver(inventory, Capabilities::fetch(open()?)?)
+                let current = Capabilities::fetch(open()?)?;
+                access.check_inventory(revision, &current, || {
+                    inventory
+                        .data
+                        .workloads
+                        .iter()
+                        .any(|row| matches!(row.target.kind, Kind::Container))
+                })?;
+                access.deliver(inventory, current)
             }
             Operation::Activity { .. } | Operation::ActivityChanges { .. } => Err(invalid()),
         }
