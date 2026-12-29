@@ -208,7 +208,7 @@ fn reads_mixed_inventory() {
     .unwrap();
     assert_eq!(result, reply["result"]);
 
-    for field in ["target", "runtime", "owner_uid", "incarnation"] {
+    for field in ["target", "runtime", "owner_uid", "incarnation", "coverage"] {
         let mut malformed = reply.clone();
         malformed["result"]["workloads"][0]
             .as_object_mut()
@@ -220,6 +220,69 @@ fn reads_mixed_inventory() {
     reply["result"]["workloads"][2]["target"]["id"] = json!("");
     let error = run("workloads", vec![access, reply]).unwrap_err();
     assert_eq!(error["code"], "invalid_response");
+}
+
+// Palladium #152 at 42e5af846b20 lists saved applications without a coverage claim.
+#[test]
+fn reads_app_inventory() {
+    let mut access = application_access();
+    access["result"]["operations"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!("workloads"));
+    let reply = json!({"ok":true,"result":{
+        "rules_revision":"rules-3","status_revision":"status-7",
+        "workloads":[{"target":{"kind":"application","id":"example-browser"},"display_name":"example-browser"}]
+    }});
+    let result = run("workloads", vec![access.clone(), reply.clone(), access]).unwrap();
+    assert_eq!(result, reply["result"]);
+}
+
+#[test]
+fn reads_trial_rules() {
+    let mut access = application_access();
+    let mut reply = json!({"ok":true,"result":{
+        "rules_revision":"rules-3","status_revision":"status-7",
+        "rules":[
+            {"target":{"kind":"application","id":"old"},"saved_mode":"limit","effective_mode":null,
+             "coverage":"inactive","pending":true,"sites":["old.example"]},
+            {"target":{"kind":"application","id":"edited"},"saved_mode":"limit","effective_mode":"except",
+             "coverage":"active","pending":true,"sites":["saved.example"],"effective_sites":["trial.example"]},
+            {"target":{"kind":"application","id":"new"},"saved_mode":null,"effective_mode":"limit",
+             "coverage":"active","pending":true,"effective_sites":["new.example"]},
+            {"target":{"kind":"application","id":"inactive"},"saved_mode":null,"effective_mode":null,
+             "coverage":"inactive","pending":true}
+        ]
+    }});
+    let full = run("rules", vec![access.clone(), reply.clone(), access.clone()]).unwrap();
+    assert_eq!(full, reply["result"]);
+    access["result"]["permissions"] = json!(["status.read", "policy.read"]);
+    let reduced = run("rules", vec![access.clone(), reply.clone(), access.clone()]).unwrap();
+    for rule in reply["result"]["rules"].as_array_mut().unwrap() {
+        let fields = rule.as_object_mut().unwrap();
+        fields.remove("sites");
+        fields.remove("effective_sites");
+    }
+    assert_eq!(reduced, reply["result"]);
+    for field in ["saved_mode", "effective_mode", "pending"] {
+        let mut malformed = reply.clone();
+        malformed["result"]["rules"][2]
+            .as_object_mut()
+            .unwrap()
+            .remove(field);
+        let error = run("rules", vec![access.clone(), malformed]).unwrap_err();
+        assert_eq!(error["code"], "invalid_response");
+    }
+}
+
+#[test]
+fn preserves_trial_status() {
+    let mut access = application_access();
+    let mut reply = fixture("status_during_remote_trial");
+    access["result"]["revisions"]["status_revision"] = reply["result"]["status_revision"].clone();
+    reply["result"]["pending"]["confirmable"] = json!(false);
+    let status = run("status", vec![access.clone(), reply.clone(), access]).unwrap();
+    assert_eq!(status, reply["result"]);
 }
 
 #[test]

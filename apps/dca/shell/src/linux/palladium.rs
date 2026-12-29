@@ -127,6 +127,8 @@ struct Pending {
     revision: String,
     deadline: String,
     effective: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    confirmable: Option<bool>,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -157,7 +159,8 @@ struct Workload {
     owner_uid: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     incarnation: Option<String>,
-    coverage: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    coverage: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
 }
@@ -170,11 +173,18 @@ impl Workload {
         match self.target.kind {
             Kind::Application => true,
             Kind::Container => {
+                let Some(coverage) = self
+                    .coverage
+                    .as_deref()
+                    .filter(|value| !value.trim().is_empty())
+                else {
+                    return false;
+                };
                 self.runtime
                     .as_ref()
                     .is_some_and(|name| !name.trim().is_empty())
                     && self.owner_uid.is_some()
-                    && (self.coverage == "offline"
+                    && (coverage == "offline"
                         || self
                             .incarnation
                             .as_ref()
@@ -192,13 +202,28 @@ struct Policy {
 #[derive(Deserialize, Serialize)]
 struct Rule {
     target: Target,
-    saved_mode: Mode,
+    #[serde(deserialize_with = "Option::deserialize")]
+    saved_mode: Option<Mode>,
+    #[serde(deserialize_with = "Option::deserialize")]
     effective_mode: Option<Mode>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pending: Option<bool>,
     coverage: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     reason: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     sites: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    effective_sites: Option<Vec<String>>,
+}
+
+impl Rule {
+    fn valid(&self) -> bool {
+        // Only a new rule under trial can lack a saved mode.
+        !self.target.id.trim().is_empty()
+            && (self.saved_mode.is_some() || (self.pending == Some(true) && self.sites.is_none()))
+            && (self.effective_mode.is_some() || self.effective_sites.is_none())
+    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -402,17 +427,13 @@ impl Client {
             }
             Operation::Rules {} => {
                 let mut policy: Snapshot<Policy> = ask(open()?, &op)?;
-                if policy
-                    .data
-                    .rules
-                    .iter()
-                    .any(|rule| rule.target.id.trim().is_empty())
-                {
+                if !policy.data.rules.iter().all(Rule::valid) {
                     return Err(invalid());
                 }
                 if !access.has("destinations.read") {
                     for rule in &mut policy.data.rules {
                         rule.sites = None;
+                        rule.effective_sites = None;
                     }
                 }
                 access.deliver(policy, Capabilities::fetch(open()?)?)
