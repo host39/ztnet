@@ -129,12 +129,12 @@ private fun StatusCard(state: MemberState, nav: Navigator, actions: MemberAction
       }
       if (state.joined) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-          Fact("My IP") {
+          Fact("My IPv4") {
             Words(state.ipv4.ifEmpty { "None" }, Look.mono, Modifier.weight(1f), maxLines = 1)
             if (state.ipv4.isNotEmpty()) {
               GlyphButton(
                   Glyphs.Copy,
-                  "Copy My IP",
+                  "Copy My IPv4",
                   { actions.copy(state.ipv4) },
                   Modifier.size(32.dp),
               )
@@ -146,6 +146,19 @@ private fun StatusCard(state: MemberState, nav: Navigator, actions: MemberAction
               Link.Connecting -> Pill("Connecting", Tone.Accent, Glyphs.Clock)
               Link.Paused -> Pill("Paused", Tone.Warning, Glyphs.Pause)
               else -> Pill("Off", Tone.Quiet)
+            }
+          }
+        }
+        if (state.ipv6.isNotEmpty()) {
+          Row {
+            Fact("My IPv6") {
+              Words(state.ipv6, Look.mono, Modifier.weight(1f))
+              GlyphButton(
+                  Glyphs.Copy,
+                  "Copy My IPv6",
+                  { actions.copy(state.ipv6) },
+                  Modifier.size(32.dp),
+              )
             }
           }
         }
