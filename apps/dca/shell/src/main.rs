@@ -101,6 +101,10 @@ fn main() {
         std::process::exit(1);
     };
     app.run(|_app, _event| {
+        #[cfg(target_os = "linux")]
+        if let tauri::RunEvent::Exit = _event {
+            linux::release_activity(true);
+        }
         // A click on the app in the Dock.
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Reopen { .. } = _event {
@@ -141,7 +145,7 @@ fn network(request: Value, watcher: State<'_, Watcher>) -> Result<Value, String>
 fn firewall(request: Value, watcher: State<'_, Watcher>) -> Result<Value, Value> {
     #[cfg(target_os = "linux")]
     if request.get("version").is_some() {
-        return linux::palladium::read(request, || {
+        return linux::FIREWALL.read(request, || {
             linux::firewall(std::time::Duration::from_secs(12))
         });
     }

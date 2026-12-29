@@ -42,6 +42,8 @@ impl Watcher {
 
 fn watch(app: &AppHandle, woken: &Receiver<()>, latest: &Mutex<Option<Value>>) {
     loop {
+        #[cfg(target_os = "linux")]
+        crate::linux::release_activity(false);
         let state = read();
         let changed = {
             let mut kept = latest.lock().unwrap_or_else(PoisonError::into_inner);

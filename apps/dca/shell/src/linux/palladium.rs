@@ -34,7 +34,8 @@ enum Operation {
         filter: Option<activity::Filter>,
         #[serde(skip_serializing_if = "Option::is_none")]
         before: Option<activity::Cursor>,
-        limit: NonZeroU16,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        limit: Option<NonZeroU16>,
     },
     ActivityChanges {
         cursor: activity::Cursor,
@@ -229,7 +230,10 @@ fn unavailable(error: io::Error) -> Value {
     }
 }
 
-fn ask<T: DeserializeOwned>(mut stream: impl Read + Write, op: &Operation) -> Result<T, Value> {
+fn ask<T: DeserializeOwned>(
+    mut stream: impl Read + Write,
+    op: &impl Serialize,
+) -> Result<T, Value> {
     let mut line = serde_json::to_vec(&Request { version: 2, op }).map_err(|_| invalid())?;
     line.push(b'\n');
     if line.len() as u64 > MAX_LINE_BYTES {
@@ -277,11 +281,12 @@ impl Capabilities {
                 json!({"code": "permission_denied", "message": "Palladium access denied."}),
             );
         }
-        if self
-            .operations
-            .as_ref()
-            .is_some_and(|supported| !supported.iter().any(|entry| entry == name))
-        {
+        if self.operations.as_ref().is_some_and(|supported| {
+            let missing = |op| !supported.iter().any(|entry| entry == op);
+            missing(name)
+                || (grant == "activity.read"
+                    && (missing("open_session") || missing("close_session")))
+        }) {
             return Err(
                 json!({"code":"unsupported","message":"This operation is unavailable on the current service."}),
             );
@@ -352,60 +357,74 @@ impl Capabilities {
     }
 }
 
-pub(crate) fn read<Stream: Read + Write>(
-    request: Value,
-    mut connect: impl FnMut() -> io::Result<Stream>,
-) -> Result<Value, Value> {
-    let Ok(Request { version: 2, op }) = serde_json::from_value(request) else {
-        return Err(json!({"code": "invalid_request", "message": "Unsupported firewall read."}));
-    };
-    let mut open = || connect().map_err(unavailable);
-    let access = Capabilities::fetch(open()?)?;
-    access.authorize(&op)?;
-    match op {
-        Operation::Capabilities {} => Ok(json!(access)),
-        Operation::Status {} => {
-            let mut status: Snapshot<Status> = ask(open()?, &op)?;
-            if !access.has("activity.read") {
-                status.data.activity_generation = None;
-                status.data.activity_sequence = None;
-            }
-            let current = Capabilities::fetch(open()?)?;
-            if (status.data.activity_generation.is_some()
-                || status.data.activity_sequence.is_some())
-                && (status.data.activity_generation != current.revisions.activity_generation
-                    || status.data.activity_sequence != current.revisions.activity_sequence)
-            {
-                return Err(stale());
-            }
-            access.deliver(status, current)
+#[derive(Default)]
+pub(crate) struct Client {
+    pub(crate) history: activity::History,
+}
+
+impl Client {
+    pub(crate) fn read<Stream: Read + Write>(
+        &self,
+        request: Value,
+        mut connect: impl FnMut() -> io::Result<Stream>,
+    ) -> Result<Value, Value> {
+        let Ok(Request { version: 2, op }) = serde_json::from_value(request) else {
+            return Err(
+                json!({"code": "invalid_request", "message": "Unsupported firewall read."}),
+            );
+        };
+        let mut open = || connect().map_err(unavailable);
+        if matches!(
+            op,
+            Operation::Activity { .. } | Operation::ActivityChanges { .. }
+        ) {
+            return self.history.page(&op, open);
         }
-        Operation::Rules {} => {
-            let mut policy: Snapshot<Policy> = ask(open()?, &op)?;
-            if policy
-                .data
-                .rules
-                .iter()
-                .any(|rule| rule.target.id.trim().is_empty())
-            {
-                return Err(invalid());
-            }
-            if !access.has("destinations.read") {
-                for rule in &mut policy.data.rules {
-                    rule.sites = None;
+        let access = Capabilities::fetch(open()?)?;
+        access.authorize(&op)?;
+        match op {
+            Operation::Capabilities {} => Ok(json!(access)),
+            Operation::Status {} => {
+                let mut status: Snapshot<Status> = ask(open()?, &op)?;
+                if !access.has("activity.read") {
+                    status.data.activity_generation = None;
+                    status.data.activity_sequence = None;
                 }
+                let current = Capabilities::fetch(open()?)?;
+                if (status.data.activity_generation.is_some()
+                    || status.data.activity_sequence.is_some())
+                    && (status.data.activity_generation != current.revisions.activity_generation
+                        || status.data.activity_sequence != current.revisions.activity_sequence)
+                {
+                    return Err(stale());
+                }
+                access.deliver(status, current)
             }
-            access.deliver(policy, Capabilities::fetch(open()?)?)
-        }
-        Operation::Workloads {} => {
-            let inventory: Snapshot<Inventory> = ask(open()?, &op)?;
-            if !inventory.data.workloads.iter().all(Workload::valid) {
-                return Err(invalid());
+            Operation::Rules {} => {
+                let mut policy: Snapshot<Policy> = ask(open()?, &op)?;
+                if policy
+                    .data
+                    .rules
+                    .iter()
+                    .any(|rule| rule.target.id.trim().is_empty())
+                {
+                    return Err(invalid());
+                }
+                if !access.has("destinations.read") {
+                    for rule in &mut policy.data.rules {
+                        rule.sites = None;
+                    }
+                }
+                access.deliver(policy, Capabilities::fetch(open()?)?)
             }
-            access.deliver(inventory, Capabilities::fetch(open()?)?)
-        }
-        Operation::Activity { .. } | Operation::ActivityChanges { .. } => {
-            activity::read(&op, &access, open)
+            Operation::Workloads {} => {
+                let inventory: Snapshot<Inventory> = ask(open()?, &op)?;
+                if !inventory.data.workloads.iter().all(Workload::valid) {
+                    return Err(invalid());
+                }
+                access.deliver(inventory, Capabilities::fetch(open()?)?)
+            }
+            Operation::Activity { .. } | Operation::ActivityChanges { .. } => Err(invalid()),
         }
     }
 }
