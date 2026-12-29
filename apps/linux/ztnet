@@ -11,7 +11,7 @@ PIN=/usr/share/ztnet/headquarter-agent.pin
 DEVICE=/usr/libexec/ztnet/ztnet-device
 RELEASES=https://github.com/host39/headquarter/releases/download
 AGENT_CONFIG=/etc/headquarter-agent/config.json
-AGENT_STATE=/var/lib/headquarter-agent/state.json
+AGENT=/usr/bin/headquarter-agent
 # ZTNET_STATE_DIR is for scripts/test-trusted.sh.
 STATE_DIR=${ZTNET_STATE_DIR:-/var/lib/ztnet}
 TRUSTED_LIST=$STATE_DIR/trusted-networks
@@ -82,15 +82,28 @@ secret() {
   fi
 }
 
-# Downloads (or takes) the pinned agent package and checks its SHA-256 against the pin.
-agent_package() {
+installed_agent_matches() {
+  local version=$1 arch=$2
+  local installed
+  installed=$(dpkg-query --show \
+    --showformat='${db:Status-Status} ${Version} ${Architecture}' headquarter-agent 2>/dev/null) ||
+    return 1
+  [[ "$installed" == "installed $version $arch" ]]
+}
+
+install_agent() {
   local local_package=$1 version arch sum package
   [[ -r "$PIN" ]] || fail "missing $PIN"
   version=$(pinned version)
   arch=$(dpkg --print-architecture)
   sum=$(pinned "sha256_$arch")
   [[ -n "$version" ]] || fail "this ZTNET package names no Headquarter agent release yet"
+  [[ "$version" =~ ^[0-9][A-Za-z0-9.+~-]*$ ]] || fail "invalid Headquarter agent release version"
   [[ "$sum" =~ ^[0-9a-f]{64}$ ]] || fail "this ZTNET package has no Headquarter agent for $arch"
+  if [[ -z "$local_package" ]] && installed_agent_matches "$version" "$arch"; then
+    echo "ztnet: reusing the installed Headquarter agent $version"
+    return
+  fi
   package="$work/headquarter-agent_${version}_$arch.deb"
   if [[ -n "$local_package" ]]; then
     [[ -f "$local_package" ]] || fail "cannot read $local_package"
@@ -102,9 +115,15 @@ agent_package() {
   fi
   echo "$sum  $package" | sha256sum --check --status ||
     fail "the Headquarter agent package does not match the pinned release $version ($arch)"
+  [[ "$(dpkg-deb --field "$package" Package)" == headquarter-agent &&
+    "$(dpkg-deb --field "$package" Version)" == "$version" &&
+    "$(dpkg-deb --field "$package" Architecture)" == "$arch" ]] ||
+    fail "the Headquarter agent package metadata does not match the pin for $version ($arch)"
   # apt reads local packages as its sandbox user.
   chmod 0644 "$package"
-  echo "$package"
+  DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends "$package"
+  installed_agent_matches "$version" "$arch" ||
+    fail "the installed Headquarter agent does not match $version ($arch)"
 }
 
 setup() {
@@ -154,21 +173,27 @@ setup() {
   echo "ztnet: joined the network"
   [[ -n "$hub" ]] || return 0
 
-  local package
-  package=$(agent_package "$local_package")
-  DEBIAN_FRONTEND=noninteractive apt-get install --yes --no-install-recommends "$package"
+  install_agent "$local_package"
   if [[ -e "$AGENT_CONFIG" ]]; then
     echo "ztnet: keeping the existing $AGENT_CONFIG"
   else
     printf '{\n  "hub": "%s"\n}\n' "$hub" > "$work/config.json"
     install -m 0640 -o root -g headquarter-agent "$work/config.json" "$AGENT_CONFIG"
   fi
-  if [[ -e "$AGENT_STATE" ]]; then
-    echo "ztnet: the Headquarter agent is already enrolled; the token was not used"
-  else
-    # As the agent's user, so its key and state belong to it; ZTNET never reads them.
-    runuser -u headquarter-agent -- headquarter-agent enroll < "$token_file"
-  fi
+  local agent_status
+  agent_status=$(runuser -u headquarter-agent -- "$AGENT" status 2>/dev/null) ||
+    fail "cannot read the Headquarter agent enrollment; check the agent config and state"
+  case "$agent_status" in
+    "Not enrolled")
+      runuser -u headquarter-agent -- "$AGENT" enroll < "$token_file"
+      ;;
+    "Device "*)
+      echo "ztnet: the Headquarter agent is already enrolled; the token was not used"
+      ;;
+    *)
+      fail "the Headquarter agent returned an unrecognized enrollment status"
+      ;;
+  esac
   if [[ -d /run/systemd/system ]]; then
     systemctl enable --now headquarter-agent.service
   else
