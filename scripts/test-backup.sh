@@ -265,7 +265,9 @@ same "restore still restores the network" "$(jq -r '.prefs.ExitNodeID' "$work/ta
 # the optional web service.
 if [[ -n $daemon ]]; then
   mkdir "$work/palladium-state"
-  jq '{on: false, rules: .firewall}' "$work/backup" > "$work/palladium-state/rules.json"
+  jq '.firewall | .apps |= map(del(.networks, .skip_exit)) |
+    .apps[0].sites += ["10.0.0.0/8", "fd00::/8"]' "$work/backup" > "$work/live-rules.json"
+  jq '{on: false, rules: .}' "$work/live-rules.json" > "$work/palladium-state/rules.json"
   unshare --net "$daemon" daemon --socket "$firewall" --state "$work/palladium-state" \
     --rules "$work/palladium-state/rules.json" --grants "$work/palladium-grants.json" \
     > "$work/palladium.log" 2>&1 &
@@ -283,17 +285,17 @@ if [[ -n $daemon ]]; then
     die "the live Palladium daemon did not become ready"
   "$helper" backup "$work/live-backup" > /dev/null
   same "live daemon export preserves the saved rules without its web server" \
-    "$(jq -cS '.firewall' "$work/live-backup")" "$(jq -cS '.firewall' "$work/backup")"
+    "$(jq -cS '.firewall' "$work/live-backup")" "$(jq -cS . "$work/live-rules.json")"
   jq '.firewall.apps = [] | .network.accept_dns = false' "$work/backup" > "$work/live-restore"
   if out=$("$helper" restore --yes "$work/live-restore" 2>&1); then die "versioned restore was accepted"; fi
   holds "the live versioned daemon requires the versioned restore path" "$out" "versioned confirmation session"
   same "a refused versioned restore leaves local DNS alone" "$(jq -r '.prefs.CorpDNS' "$work/tailscaled.json")" true
   same "a refused versioned restore leaves the daemon policy alone" \
-    "$("$helper" backup - | jq -cS '.firewall')" "$(jq -cS '.firewall' "$work/backup")"
+    "$("$helper" backup - | jq -cS '.firewall')" "$(jq -cS . "$work/live-rules.json")"
   "$helper" restore --yes "$work/without-firewall" > /dev/null
   same "network-only restore changes local DNS" "$(jq -r '.prefs.CorpDNS' "$work/tailscaled.json")" false
   same "network-only restore leaves the live daemon policy alone" \
-    "$("$helper" backup - | jq -cS '.firewall')" "$(jq -cS '.firewall' "$work/backup")"
+    "$("$helper" backup - | jq -cS '.firewall')" "$(jq -cS . "$work/live-rules.json")"
 fi
 
 echo "all passed"
