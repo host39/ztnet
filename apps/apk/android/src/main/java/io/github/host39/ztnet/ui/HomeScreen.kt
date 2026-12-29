@@ -7,9 +7,12 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -279,7 +282,7 @@ private fun FirewallCard(state: MemberState, nav: Navigator) {
                 color = Look.colors.danger,
             )
       }
-      Row {
+      Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         Figure("Blocked Apps", firewall.blocked.toLong(), Look.colors.danger)
         Figure("Limited", firewall.limited.toLong(), Look.colors.text)
         Figure("Tries This Week", firewall.attempts.sumOf { it.count }, Look.colors.warning)
@@ -290,7 +293,7 @@ private fun FirewallCard(state: MemberState, nav: Navigator) {
 
 @Composable
 private fun RowScope.Figure(label: String, value: Long, color: Color) {
-  Column(Modifier.weight(1f)) {
+  Column(Modifier.weight(1f).fillMaxHeight(), verticalArrangement = Arrangement.SpaceBetween) {
     Words(label, Look.note)
     Words(value.toString(), Look.heading, color = if (value == 0L) Look.colors.text else color)
   }
