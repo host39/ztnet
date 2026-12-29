@@ -43,14 +43,14 @@ Where the design and the app differ:
 
 ## How It Works
 
-The app runs as the member, without extra rights. It talks to two local sockets of the `ztnet` package, both open only to root and the `ztnet` group:
+The app runs with the member’s normal permissions. ZTNET owns the network socket and Palladium owns the optional firewall socket.
 
 | Socket | Behind it |
 | --- | --- |
 | `/run/palladium/firewall.sock` | The optional Palladium firewall service |
-| `/run/ztnet-desktop.sock` | systemd starts one `ztnet-firewalld desktop` for each connection. It asks tailscaled's local API, and runs the `ztnet` command for the switch and trusted networks, so the window and the command line decide the same way |
+| `/run/ztnet-desktop.sock` | systemd starts one `ztnet-device desktop` for each connection. It asks tailscaled's local API, and runs the `ztnet` command for the switch and trusted networks, so the window and the command line decide the same way |
 
-Being in the `ztnet` group therefore means managing this device's network and firewall, as with `sudo ztnet`. The group's members can sign the device out and choose its server; they get no key, no other command and no other file.
+The `ztnet` group can manage the network. The `palladium` group can manage firewall rules and read firewall Activity. Sign out and back in after joining either group to refresh the session permissions. A member’s desktop backup includes the firewall section only when that session can access Palladium.
 
 A request is one line of JSON, an answer too: `{"ok":true,"result":...}` or `{"ok":false,"error":"..."}`.
 
