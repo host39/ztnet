@@ -665,8 +665,27 @@ jobs:
       - name: Build the desktop network helper
         run: cargo build --locked --release -p ztnet-device
 
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: atb00ker/palladium
+          ref: 12716e7dea3d114118f46396774972895bdcf3bb5ac401e675db56427e8fdef7
+          path: .dependency/palladium-backup
+          persist-credentials: false
+
+      - name: Build Palladium's local daemon
+        working-directory: .dependency/palladium-backup
+        run: cargo build --locked --release -p palladium-firewalld
+
+      - name: Install kernel firewall tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nftables
+          sudo modprobe -a nfnetlink_queue nft_queue nfnetlink_log nft_log nft_socket || true
+
       - name: Backup and restore
-        run: sudo bash scripts/test-backup.sh target/release/ztnet-firewalld
+        run: |
+          sudo bash scripts/test-backup.sh target/release/ztnet-firewalld \
+            .dependency/palladium-backup/target/release/palladium-firewalld
 
   openwrt:
     name: OpenWrt router

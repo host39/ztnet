@@ -9,20 +9,22 @@
 # - the desktop app's connection saves, previews and restores the same file;
 # - nothing is replaced without a yes, or while the change would touch what is paused.
 #
-#   sudo scripts/test-backup.sh <ztnet-firewalld>
+#   sudo scripts/test-backup.sh <ztnet-firewalld> [palladium-firewalld]
 #
 # Needs root, unshare, mount, jq and Python 3.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 helper=${1-}
-[[ -x "$helper" && $EUID -eq 0 ]] || {
-  echo "Usage: sudo $0 <ztnet-firewalld>" >&2
+daemon=${2-}
+[[ -x "$helper" && $EUID -eq 0 && ( -z $daemon || -x $daemon ) ]] || {
+  echo "Usage: sudo $0 <ztnet-firewalld> [palladium-firewalld]" >&2
   exit 2
 }
 helper=$(realpath "$helper")
+if [[ -n $daemon ]]; then daemon=$(realpath "$daemon"); fi
 if [[ ${ZTNET_TEST_BACKUP_PRIVATE-} != 1 ]]; then
-  ZTNET_TEST_BACKUP_PRIVATE=1 exec unshare --mount --propagation private bash "$0" "$helper"
+  ZTNET_TEST_BACKUP_PRIVATE=1 exec unshare --mount --propagation private bash "$0" "$helper" "$daemon"
 fi
 mount -t tmpfs tmpfs /run
 mkdir -p /run/palladium
@@ -257,5 +259,41 @@ device '{"ControlURL":"https://headscale.example.lan"}' Running
 out=$("$helper" restore --yes "$work/backup")
 holds "restore skips missing Palladium" "$out" "Firewall rules: Palladium is unavailable to this session."
 same "restore still restores the network" "$(jq -r '.prefs.ExitNodeID' "$work/tailscaled.json")" n2
+
+# Exercise the exact merged daemon over the Unix socket. Its network namespace
+# isolates nftables and queues. The daemon starts with enforcement off and without
+# the optional web service.
+if [[ -n $daemon ]]; then
+  mkdir "$work/palladium-state"
+  jq '{on: false, rules: .firewall}' "$work/backup" > "$work/palladium-state/rules.json"
+  unshare --net "$daemon" daemon --socket "$firewall" --state "$work/palladium-state" \
+    --rules "$work/palladium-state/rules.json" --grants "$work/palladium-grants.json" \
+    > "$work/palladium.log" 2>&1 &
+  daemon_pid=$!
+  pids+=("$daemon_pid")
+  for _ in $(seq 100); do
+    if [[ -S $firewall ]] &&
+      PALLADIUM_FIREWALL_SOCKET="$firewall" "$daemon" status >/dev/null 2>&1; then
+      break
+    fi
+    kill -0 "$daemon_pid" 2>/dev/null || die "the live Palladium daemon stopped"
+    sleep 0.1
+  done
+  PALLADIUM_FIREWALL_SOCKET="$firewall" "$daemon" status >/dev/null 2>&1 ||
+    die "the live Palladium daemon did not become ready"
+  "$helper" backup "$work/live-backup" > /dev/null
+  same "live daemon export preserves the saved rules without its web server" \
+    "$(jq -cS '.firewall' "$work/live-backup")" "$(jq -cS '.firewall' "$work/backup")"
+  jq '.firewall.apps = [] | .network.accept_dns = false' "$work/backup" > "$work/live-restore"
+  if out=$("$helper" restore --yes "$work/live-restore" 2>&1); then die "versioned restore was accepted"; fi
+  holds "the live versioned daemon requires the versioned restore path" "$out" "versioned confirmation session"
+  same "a refused versioned restore leaves local DNS alone" "$(jq -r '.prefs.CorpDNS' "$work/tailscaled.json")" true
+  same "a refused versioned restore leaves the daemon policy alone" \
+    "$("$helper" backup - | jq -cS '.firewall')" "$(jq -cS '.firewall' "$work/backup")"
+  "$helper" restore --yes "$work/without-firewall" > /dev/null
+  same "network-only restore changes local DNS" "$(jq -r '.prefs.CorpDNS' "$work/tailscaled.json")" false
+  same "network-only restore leaves the live daemon policy alone" \
+    "$("$helper" backup - | jq -cS '.firewall')" "$(jq -cS '.firewall' "$work/backup")"
+fi
 
 echo "all passed"
