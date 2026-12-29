@@ -64,7 +64,7 @@ Nothing runs as root and nothing is installed outside the app. The window runs `
 | --- | --- |
 | `apps/dmg/` | The disk image: Tauri's settings, the app's icon and the menu bar's |
 | `apps/dca/` | The window, shared with Linux and Windows |
-| `apps/firewall/src/macos/` | The `ztnet` command |
+| `apps/device/src/macos/` | The `ztnet` command |
 
 On a Mac with Rust, Node.js and pnpm:
 

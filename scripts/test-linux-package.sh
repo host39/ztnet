@@ -2,8 +2,7 @@
 # Installs the `ztnet` package in a clean Debian or Ubuntu container and runs `ztnet setup` with a
 # stand-in `tailscale` package and the given Headquarter agent package (#27):
 #
-# - the package brings the firewall helper (#32), its unit and the ztnet group, and `ztnet
-#   firewall` reaches the helper's command line;
+# - the package brings the desktop socket and ztnet group without installing a firewall;
 # - without --hub nothing of Headquarter is installed;
 # - an agent package that does not match the pin is refused;
 # - with --hub the agent is installed, configured and enrolled against a stand-in hub, and its
@@ -13,8 +12,7 @@
 #
 # The helper is a build for this machine's architecture. The image defaults to debian:trixie.
 # Needs Docker. The container reads the agent's version and SHA-256 into a test pin and builds the
-# ztnet package with it. The helper itself is tested by scripts/test-firewall.sh; containers have
-# no systemd, so the service is not started here.
+# ZTNET package with it. The container does not start systemd services.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -88,9 +86,9 @@ cp "$agent" agent.deb
 
 apt-get install -qq --yes ./tailscale.deb "$package" >/dev/null
 installed ztnet || die "ztnet is not installed"
-installed nftables || die "installing ztnet did not bring nftables"
+[[ "$(dpkg-deb --field "$package" Depends)" != *nftables* ]] || die "ZTNET still depends on nftables"
 ! installed headquarter-agent || die "installing ztnet installed the agent"
-check "the package installs beside the tailscale package with nftables and leaves the agent out"
+check "the package installs beside Tailscale without a firewall or Headquarter dependency"
 
 hook=/usr/lib/NetworkManager/dispatcher.d/90-ztnet-trusted
 [[ -x "$hook" ]] || die "the trusted network hook is missing"
@@ -100,26 +98,20 @@ grep -q "Pause At Home: on" <<< "$(ztnet trusted)" || die "ztnet trusted does no
 check "the trusted network hook is installed and runs"
 
 getent group ztnet >/dev/null || die "the ztnet group was not created"
-for unit in ztnet-firewalld.service ztnet-desktop.socket ztnet-desktop@.service; do
+for unit in ztnet-desktop.socket ztnet-desktop@.service; do
   [[ -f /usr/lib/systemd/system/$unit ]] || die "$unit is missing"
 done
-grep -q "cannot reach tailscaled" <<< "$(/usr/libexec/ztnet/ztnet-firewalld desktop <<< '{"op":"state"}')" ||
+grep -q "cannot reach tailscaled" <<< "$(/usr/libexec/ztnet/ztnet-device desktop <<< '{"op":"state"}')" ||
   die "the desktop app's connection does not answer"
-grep -q "Only These Sites" <<< "$(ztnet firewall help)" || die "ztnet firewall does not reach the helper"
-if ztnet firewall daemon 2>error; then
-  die "ztnet firewall started the daemon"
-fi
-grep -q "runs as the ztnet-firewalld service" error || die "unexpected error: $(cat error)"
-if ztnet firewall status 2>error; then
-  die "ztnet firewall status worked without a running helper"
-fi
-grep -q "cannot reach the firewall helper" error || die "unexpected error: $(cat error)"
+[[ ! -e /usr/lib/systemd/system/ztnet-firewalld.service ]] || die "a ZTNET firewall unit is installed"
+[[ ! -e /usr/libexec/ztnet/ztnet-firewalld ]] || die "a ZTNET firewall binary is installed"
+if ztnet firewall help > /dev/null 2>&1; then die "a ZTNET firewall command is still available"; fi
 if ztnet backup /tmp/backup 2>error; then
   die "ztnet backup worked without tailscaled"
 fi
 grep -q "cannot reach tailscaled" error || die "unexpected error: $(cat error)"
 [[ ! -e /tmp/backup ]] || die "a failed backup left a file behind"
-check "the firewall helper, its unit and the ztnet group are installed; ztnet firewall reaches the helper"
+check "the desktop service works and ZTNET ships no firewall command or unit"
 
 printf 'tskey-auth-test\n' > auth-key
 ztnet setup --login-server https://headscale.example.lan --auth-key-file - < auth-key
@@ -195,6 +187,6 @@ check "a second setup keeps the enrollment"
 
 apt-get purge -qq --yes ztnet >/dev/null
 ! installed ztnet || die "ztnet is still installed"
-[[ ! -e /usr/libexec/ztnet/ztnet-firewalld && ! -e /etc/ztnet ]] || die "purge left firewall files behind"
+[[ ! -e /usr/libexec/ztnet/ztnet-device && ! -e /etc/ztnet ]] || die "purge left ZTNET files behind"
 [[ ! -e "$hook" && ! -e /var/lib/ztnet ]] || die "purge left trusted network files behind"
-check "purge removes the firewall helper and its rules"
+check "purge removes the desktop network helper"

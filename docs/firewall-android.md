@@ -1,6 +1,6 @@
 # The Firewall on Android
 
-ZTNET enforces per-app firewall rules on Android inside its own VPN service (#33), because Android runs one VPN at a time. The design and its reasons are [ADR-003](adr/003-firewall-enforcement.md); Linux is in [firewall.md](firewall.md). The screens are in [android.md](android.md).
+ZTNET enforces per-app firewall rules on Android inside its own VPN service (#33), because Android runs one VPN at a time. The design and its reasons are [ADR-003](adr/003-firewall-enforcement.md); Linux is in [firewall.md](https://github.com/atb00ker/palladium/blob/main/docs/firewall.md). The screens are in [android.md](android.md).
 
 ## Rules
 

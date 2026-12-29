@@ -1,17 +1,10 @@
 #!/bin/sh
-# Stops the firewall helper. On removal it also deletes ZTNET's nftables table, the only thing
-# ZTNET adds to the firewall; on upgrade the table stays, so blocks hold until the new helper
-# starts.
+# Stops the desktop network socket during package changes.
 set -e
 
 if [ -d /run/systemd/system ]; then
-  systemctl stop ztnet-desktop.socket ztnet-firewalld.service || true
-fi
-if [ "$1" = remove ]; then
-  if [ -d /run/systemd/system ]; then
-    systemctl disable ztnet-desktop.socket ztnet-firewalld.service || true
-  fi
-  if command -v nft >/dev/null; then
-    nft delete table inet ztnet 2>/dev/null || true
+  systemctl stop ztnet-desktop.socket || true
+  if [ "$1" = remove ]; then
+    systemctl disable ztnet-desktop.socket || true
   fi
 fi

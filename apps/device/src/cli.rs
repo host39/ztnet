@@ -1,38 +1,18 @@
 //! The `ztnet firewall` command and what the commands share.
 
-use std::io::{Read, Write};
+#[cfg(windows)]
+use std::io::Read;
+use std::io::Write;
 
+#[cfg(windows)]
 use serde_json::Value;
 
+#[cfg(windows)]
 use crate::activity::Entry;
+#[cfg(windows)]
 use crate::control::{Activity, Changed, Damage, Request, Status};
+#[cfg(windows)]
 use crate::rules::{AppRule, Mode, Rules};
-
-#[cfg(not(windows))]
-const USAGE: &str = "\
-Usage: ztnet firewall <command>
-
-Per-app firewall rules on this machine. Apps without a rule are allowed.
-
-  status                         Whether the rules are enforced, and a change waiting for confirmation
-  on | off                       Enforce the rules, or keep them without enforcing any
-  list                           The rules, as the JSON rule document
-  allow <app> [--skip-exit]      Allow Everything for the app
-  block <app>                    Block Everything for the app
-  limit <app> <site>... [--skip-exit]
-                                 Only These Sites: domain names (subdomains included) and CIDRs
-  reset <app>                    Remove the app's rule, so it is allowed again
-  set <file|->                   Replace all rules with a rule document
-  confirm                        Keep a change made from a remote session (SSH); without it the
-                                 previous rules come back after 60 seconds
-  activity                       Blocked attempts, most recent first
-  run <app> -- <command>...      Start a command as <app>, so the app's rule applies to it
-
-<app> is a desktop application ID (the .desktop file name without the suffix, such as
-org.mozilla.firefox) or an absolute executable path. --skip-exit sends the app's internet
-traffic outside the exit node.
-
-Only root and members of the ztnet group can change rules.";
 
 #[cfg(windows)]
 const USAGE: &str = "\
@@ -64,6 +44,7 @@ pub fn complain(text: &str) {
 }
 
 /// Runs `ztnet firewall <command>`. `call` hands a request to the service.
+#[cfg(windows)]
 pub fn firewall(
     arguments: &[String],
     call: impl FnOnce(&Request) -> Result<Value, String>,
@@ -135,6 +116,7 @@ pub fn firewall(
     Ok(())
 }
 
+#[cfg(windows)]
 fn read_document(source: &str) -> Result<Rules, String> {
     let mut text = String::new();
     if source == "-" {
@@ -147,6 +129,7 @@ fn read_document(source: &str) -> Result<Rules, String> {
     serde_json::from_str(&text).map_err(|error| format!("{source}: {error}"))
 }
 
+#[cfg(windows)]
 fn show_status(status: Status) {
     say(match (status.on, status.enforcing) {
         (false, _) => "Firewall: off",
@@ -166,6 +149,7 @@ fn show_status(status: Status) {
     }
 }
 
+#[cfg(windows)]
 fn show_activity(entries: &[Entry]) {
     if entries.is_empty() {
         say("No blocked attempts in the last 7 days.");

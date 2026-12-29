@@ -26,7 +26,7 @@ The router needs to answer HTTPS: OpenWrt with LuCI over HTTPS does, and so does
 | Turning Pause At Home off at home | Connects there, if ZTNET is on | The exit node comes back |
 | Turning Pause At Home on at home | Pauses, if ZTNET is on | The exit node goes off |
 
-The firewall ([firewall.md](firewall.md)) keeps working while paused. Nothing about traffic is recorded ([ADR-004](adr/004-no-traffic-logs.md)).
+The firewall ([firewall.md](https://github.com/atb00ker/palladium/blob/main/docs/firewall.md)) keeps working while paused. Nothing about traffic is recorded ([ADR-004](adr/004-no-traffic-logs.md)).
 
 ## Linux
 

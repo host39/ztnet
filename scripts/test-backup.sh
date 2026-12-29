@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Checks `ztnet backup` and `ztnet restore` (#52, docs/backup.md) with the real firewall helper in
-# a network namespace and a stand-in for tailscaled's local API:
+# Checks backup and restore with local stand-ins for both service sockets in a mount namespace:
 #
 # - a backup restored after a wipe brings back the same configuration;
 # - the file is new, private and holds no key;
@@ -12,8 +11,7 @@
 #
 #   sudo scripts/test-backup.sh <ztnet-firewalld>
 #
-# Needs root, cgroup v2 at /sys/fs/cgroup, nft, ip, nsenter, jq and python3. Uses the namespace
-# zt-backup and removes it again.
+# Needs root, unshare, mount, jq and Python 3.
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -23,21 +21,25 @@ helper=${1-}
   exit 2
 }
 helper=$(realpath "$helper")
+if [[ ${ZTNET_TEST_BACKUP_PRIVATE-} != 1 ]]; then
+  ZTNET_TEST_BACKUP_PRIVATE=1 exec unshare --mount --propagation private bash "$0" "$helper"
+fi
+mount -t tmpfs tmpfs /run
+mkdir -p /run/palladium
 work=$(mktemp -d)
-export ZTNET_FIREWALL_SOCKET=$work/firewall.sock
+firewall=/run/palladium/firewall.sock
 export ZTNET_TAILSCALED_SOCKET=$work/tailscaled.sock
 export ZTNET_STATE_DIR=$work/state
 pids=()
 
 cleanup() {
   for pid in "${pids[@]}"; do kill "$pid" 2> /dev/null || true; done
-  ip netns del zt-backup 2> /dev/null || true
   rm -rf -- "$work"
 }
 trap cleanup EXIT
 die() {
   echo "FAILED: $*" >&2
-  sed 's/^/helper: /' "$work/daemon.log" >&2
+  sed 's/^/palladium: /' "$work/palladium.log" >&2
   exit 1
 }
 same() {
@@ -49,11 +51,9 @@ holds() {
   echo "ok: $1"
 }
 
-ip netns add zt-backup
-ip -n zt-backup link set lo up
-nsenter --net=/run/netns/zt-backup "$helper" daemon --rules "$work/rules.json" \
-  --state "$work/firewall" --socket "$ZTNET_FIREWALL_SOCKET" > "$work/daemon.log" 2>&1 &
-pids+=($!)
+python3 -I "$ROOT/scripts/test-backup-palladium.py" "$firewall" "$work/firewall.json" > "$work/palladium.log" 2>&1 &
+palladium=$!
+pids+=("$palladium")
 python3 -I "$ROOT/scripts/test-backup-tailscaled.py" "$ZTNET_TAILSCALED_SOCKET" "$work/tailscaled.json" &
 pids+=($!)
 
@@ -69,7 +69,7 @@ device() {
     > "$work/tailscaled.json"
 }
 rules() {
-  "$helper" list | jq -cS .
+  jq -cS . "$work/firewall.json"
 }
 # Everything a backup covers, as the parts store it.
 everything() {
@@ -91,7 +91,7 @@ headscale='{"ControlURL":"https://headscale.example.lan","ExitNodeID":"n2","Exit
 device "$headscale" Running
 mkdir -p "$work/state"
 for _ in $(seq 50); do
-  if [[ -S "$ZTNET_FIREWALL_SOCKET" && -S "$ZTNET_TAILSCALED_SOCKET" ]]; then break; fi
+  if [[ -S "$firewall" && -S "$ZTNET_TAILSCALED_SOCKET" ]]; then break; fi
   sleep 0.1
 done
 
@@ -182,5 +182,17 @@ device '{"ControlURL":"https://headscale.example.lan","InternalExitNodePrior":"n
 same "the exit node paused at home is in the backup" \
   "$("$helper" backup - | jq -r .network.exit_node)" exit.tailnet.example
 holds "the mode does not change while paused" "$(refused --yes "$work/empty")" "paused right now"
+
+# The old files still restore the network when Palladium is absent.
+kill "$palladium"
+wait "$palladium" 2>/dev/null || true
+unlink "$firewall"
+"$helper" backup "$work/network-only" > /dev/null
+same "a network-only backup omits the firewall section" "$(jq 'has("firewall")' "$work/network-only")" false
+rm -- "$work/state/trusted-state"
+device '{"ControlURL":"https://headscale.example.lan"}' Running
+out=$("$helper" restore --yes "$work/backup")
+holds "restore skips missing Palladium" "$out" "Firewall rules: Palladium's service is off or missing."
+same "restore still restores the network" "$(jq -r '.prefs.ExitNodeID' "$work/tailscaled.json")" n2
 
 echo "all passed"

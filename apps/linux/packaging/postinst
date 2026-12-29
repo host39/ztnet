@@ -1,6 +1,5 @@
 #!/bin/sh
-# Creates the ztnet group (the firewall helper's control socket) with the installing user in it,
-# and starts the firewall helper and the socket of the desktop app.
+# Prepares the desktop network socket and retires the firewall owned by previous releases.
 set -e
 
 if [ "$1" = configure ]; then
@@ -8,10 +7,25 @@ if [ "$1" = configure ]; then
   if [ -n "${SUDO_USER-}" ] && [ "$SUDO_USER" != root ] && id "$SUDO_USER" >/dev/null 2>&1; then
     usermod --append --groups ztnet "$SUDO_USER"
   fi
+  if [ -n "${2-}" ]; then
+    # Older packages stop their firewall unit during upgrade but leave the kernel table loaded.
+    if command -v nft >/dev/null && nft list table inet ztnet >/dev/null 2>&1; then
+      nft delete table inet ztnet
+    fi
+    legacy_unit=/etc/systemd/system/sysinit.target.wants/ztnet-firewalld.service
+    if [ -L "$legacy_unit" ]; then
+      case "$(readlink "$legacy_unit")" in
+        /usr/lib/systemd/system/ztnet-firewalld.service|/lib/systemd/system/ztnet-firewalld.service)
+          unlink "$legacy_unit"
+          ;;
+      esac
+    fi
+    if [ -f /etc/ztnet/firewall.json ]; then
+      echo "ZTNET firewall rules are still in /etc/ztnet/firewall.json. See the Linux guide to import them into Palladium."
+    fi
+  fi
   if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
-    systemctl enable ztnet-firewalld.service
-    systemctl restart ztnet-firewalld.service
     systemctl enable ztnet-desktop.socket
     systemctl restart ztnet-desktop.socket
   fi

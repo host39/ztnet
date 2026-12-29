@@ -43,7 +43,8 @@ struct Backup {
     version: u64,
     platform: String,
     created: String,
-    firewall: Rules,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    firewall: Option<Rules>,
     trusted: Trusted,
     network: Network,
 }
@@ -97,14 +98,15 @@ fn parse(text: &str) -> Result<Backup, String> {
         return Err(format!("made on {}, not {PLATFORM}", value["platform"]));
     }
     // Everywhere else a document without the list means no rules; here it would remove them all.
-    if !value["firewall"]["apps"].is_array() {
+    if (!cfg!(target_os = "linux") || value.get("firewall").is_some())
+        && !value["firewall"]["apps"].is_array()
+    {
         return Err("it has no list of firewall rules".into());
     }
     let backup: Backup = serde_json::from_value(value).map_err(|error| error.to_string())?;
-    backup
-        .firewall
-        .validate()
-        .map_err(|error| error.to_string())?;
+    if let Some(rules) = &backup.firewall {
+        rules.validate().map_err(|error| error.to_string())?;
+    }
     if backup.created.chars().any(char::is_control) {
         return Err("its date is not allowed".into());
     }
@@ -428,9 +430,11 @@ fn private(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-fn firewall_rules(device: &impl Device) -> Result<Rules, String> {
-    let rules = device.firewall(Request::Rules)?;
-    serde_json::from_value(rules).map_err(|error| error.to_string())
+fn firewall_rules(device: &impl Device) -> Result<Option<Rules>, String> {
+    device
+        .optional_firewall(Request::Rules)?
+        .map(|rules| serde_json::from_value(rules).map_err(|error| error.to_string()))
+        .transpose()
 }
 
 /// A backup of rules that could not be read would hold none, and restoring it would remove them
@@ -500,7 +504,9 @@ pub fn run<Apply: FnOnce() -> Result<Option<u64>, String>>(
 pub fn document(device: &impl Device) -> Result<String, String> {
     let _lock = lock()?;
     let backup = current(&TrustedFiles::new(), &Tailscaled::read()?, device)?;
-    refuse_lost(device)?;
+    if backup.firewall.is_some() {
+        refuse_lost(device)?;
+    }
     serde_json::to_string_pretty(&backup).map_err(|error| error.to_string())
 }
 
@@ -558,7 +564,10 @@ impl Plan {
         if !files.paused()?.is_empty() && (home(&wanted) != home(&now) || exit_changes) {
             return Err("the backup changes what is paused right now; restore it after leaving the trusted network, or after turning Pause At Home off".into());
         }
-        let (settings, skipped) = tailscaled.change(&wanted.network, &now.network);
+        let (settings, mut skipped) = tailscaled.change(&wanted.network, &now.network);
+        if wanted.firewall.is_some() && now.firewall.is_none() {
+            skipped.push("Firewall rules: Palladium's service is off or missing.".into());
+        }
         Ok(Self {
             preview: Preview {
                 created: wanted.created.clone(),
@@ -583,19 +592,26 @@ impl Plan {
                 "the configuration changed in the meantime; nothing was restored, try again".into(),
             );
         }
-        let pending = if wanted.firewall == now.firewall {
-            None
-        } else {
-            replace_firewall(&wanted.firewall, device)?
-        };
+        let firewall_change = now
+            .firewall
+            .as_ref()
+            .zip(wanted.firewall.as_ref())
+            .filter(|(old, new)| old != new);
+        let pending = firewall_change
+            .map(|(_, new)| replace_firewall(new, device))
+            .transpose()?
+            .flatten();
         // tailscaled takes its settings as one change, so it comes last and needs no undo.
         if let Err(error) = files
             .write(&wanted.trusted)
             .and_then(|()| local_api("PATCH", "prefs", Some(&self.settings)))
         {
-            let undone = files
-                .write(&now.trusted)
-                .and_then(|()| replace_firewall(&now.firewall, device).map(|_| ()));
+            let undone = files.write(&now.trusted).and_then(|()| {
+                if let Some((old, _)) = firewall_change {
+                    replace_firewall(old, device)?;
+                }
+                Ok(())
+            });
             return Err(match undone {
                 Ok(()) => format!("{error}; the previous configuration is back"),
                 Err(undo) => {
@@ -630,8 +646,13 @@ fn restore(
     let pending = apply()?;
     say("Restored.");
     if let Some(seconds) = pending {
+        let confirm = if cfg!(target_os = "linux") {
+            "palladium-firewalld confirm"
+        } else {
+            "ztnet firewall confirm"
+        };
         say(&format!(
-            "The firewall rules came from a remote session. Run `ztnet firewall confirm` within {seconds} seconds, or the previous rules come back."
+            "The firewall rules came from a remote session. Run `{confirm}` within {seconds} seconds, or the previous rules come back."
         ));
     }
     Ok(())
@@ -654,16 +675,18 @@ fn confirmed(source: &str) -> Result<bool, String> {
 fn differences(now: &Backup, wanted: &Backup) -> Vec<String> {
     let mut lines = Vec::new();
     let find = |rules: &Rules, app: &str| rules.apps.iter().find(|rule| rule.app == app).cloned();
-    for rule in &wanted.firewall.apps {
-        let old = find(&now.firewall, &rule.app);
-        if old.as_ref() != Some(rule) {
-            let old = old.map_or_else(|| "no rule".into(), |old| describe(&old));
-            lines.push(format!("{}: {old} -> {}", rule.app, describe(rule)));
+    if let Some((old_rules, new_rules)) = now.firewall.as_ref().zip(wanted.firewall.as_ref()) {
+        for rule in &new_rules.apps {
+            let old = find(old_rules, &rule.app);
+            if old.as_ref() != Some(rule) {
+                let old = old.map_or_else(|| "no rule".into(), |old| describe(&old));
+                lines.push(format!("{}: {old} -> {}", rule.app, describe(rule)));
+            }
         }
-    }
-    for rule in &now.firewall.apps {
-        if find(&wanted.firewall, &rule.app).is_none() {
-            lines.push(format!("{}: {} -> no rule", rule.app, describe(rule)));
+        for rule in &old_rules.apps {
+            if find(new_rules, &rule.app).is_none() {
+                lines.push(format!("{}: {} -> no rule", rule.app, describe(rule)));
+            }
         }
     }
     let switch = |on: bool| if on { "on" } else { "off" }.to_string();
@@ -784,6 +807,23 @@ mod tests {
             parse(&other.to_string()).expect_err("another platform"),
             format!("made on \"android\", not {PLATFORM}")
         );
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_network_only_backup_leaves_firewall_rules_alone() {
+        let mut document = valid();
+        let with_firewall = parse(&document.to_string()).expect("with firewall");
+        document.as_object_mut().expect("backup").remove("firewall");
+        let without_firewall = parse(&document.to_string()).expect("without firewall");
+        assert_eq!(
+            serde_json::to_value(&without_firewall).expect("json"),
+            document
+        );
+        assert!(differences(&with_firewall, &without_firewall).is_empty());
+        assert!(differences(&without_firewall, &with_firewall).is_empty());
+        document["firewall"] = Value::Null;
+        assert!(parse(&document.to_string()).is_err());
     }
 
     fn tailscaled(state: &str) -> Tailscaled {

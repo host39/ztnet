@@ -26,8 +26,8 @@ Select checks using [verification guidance](.claude/skills/run-checks/SKILL.md) 
 | Markdown, rules or skills | `npx --yes markdownlint-cli2@0.25.0` (`.claude/` included). Verify changed links and examples. |
 | Shell scripts and hooks | `bash scripts/lint-shell.sh` (ShellCheck 0.10 or newer, for the BusyBox dialect) |
 | Rust | `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --all-features -- -D warnings`, `bash scripts/lint-rust-imports.sh`, `cargo test --workspace` |
-| Windows (`packages/windows`, `apps/firewall/src/windows`, `apps/exe`) | `cargo clippy -p ztnet-firewall -p ztnet-windows --all-targets --target x86_64-pc-windows-gnu -- -D warnings` (needs mingw-w64). The installer and `scripts/test-windows.ps1` run on Windows and in CI. |
-| macOS (`apps/firewall/src/macos`, `apps/dca/shell/src/macos`, `apps/dmg`) | On a Mac or in CI: `bash scripts/macos-dmg.sh` and `scripts/test-macos.sh` ([guide](docs/macos.md#working-on-it)) |
+| Windows (`packages/windows`, `apps/device/src/windows`, `apps/exe`) | `cargo clippy -p ztnet-device -p ztnet-windows --all-targets --target x86_64-pc-windows-gnu -- -D warnings` (needs mingw-w64). The installer and `scripts/test-windows.ps1` run on Windows and in CI. |
+| macOS (`apps/device/src/macos`, `apps/dca/shell/src/macos`, `apps/dmg`) | On a Mac or in CI: `bash scripts/macos-dmg.sh` and `scripts/test-macos.sh` ([guide](docs/macos.md#working-on-it)) |
 | `apps/apk/` | Upstream's own checks there. Go checks of `apps/apk/libtailscale` need the Android NDK and run in CI. |
 | CI path selection | `bash scripts/test-ci-scope.sh` |
 | Integrated workspace or dependency changes | `make check` formats files and runs lint and tests of everything outside `apps/apk/`. After a dependency change, `make audit` checks advisories, licenses and sources against [`deny.toml`](deny.toml); the Security workflow runs it too. |

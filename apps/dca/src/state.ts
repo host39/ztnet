@@ -9,7 +9,7 @@ export type ExitNode = {
   city: string;
 };
 
-/** This device on the private network (`apps/firewall/src/desktop.rs`). */
+/** This device on the private network (`apps/device/src/desktop.rs`). */
 export type Network = {
   state: string;
   sign_in: string;
@@ -43,7 +43,7 @@ export type Trusted = {
 /** A connection change, the latest first. */
 export type Change = { at: number; event: string; network: string };
 
-/** One rule of the firewall's document (`docs/firewall.md`). */
+/** One rule of the firewall's document (`docs/adr/003-firewall-enforcement.md`). */
 export type AppRule = {
   app: string;
   mode: "allow" | "block" | "limit";

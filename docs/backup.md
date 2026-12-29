@@ -6,7 +6,7 @@ A phone, laptop or desktop saves its whole ZTNET configuration to one file and r
 
 | Part | Holds |
 | --- | --- |
-| `firewall` | The per-app rules ([firewall.md](firewall.md)) |
+| `firewall` | Per-application firewall rules. Linux includes them only while the Palladium service is running |
 | `trusted` | Pause At Home, what happens at home, and the trusted networks with their Wi-Fi names and router checks ([trusted-networks.md](trusted-networks.md)) |
 | `network` | The control server address, the exit node by its name (`auto:any` for an automatic one), local network access with an exit node, tailnet DNS and accepted routes |
 
@@ -36,7 +36,7 @@ What this network does not have is skipped and named: an exit node that is gone,
 
 The desktop app has Back Up and Restore in Settings ([desktop.md](desktop.md)) and lists what will change before it changes anything.
 
-Over SSH the firewall rules follow the same protection as any remote change: run `ztnet firewall confirm` within 60 seconds, or the previous rules come back. The other settings stay.
+With Palladium stopped or absent, the Linux backup omits `firewall` and restore skips that section. A backup without a firewall section leaves Palladium’s settings alone. For a firewall change prepared over SSH, use `sudo palladium-firewalld confirm` within 60 seconds to keep it. The other settings stay.
 
 ## Windows
 
@@ -63,8 +63,8 @@ adb shell "content call --uri content://$pkg.firewall --method restore --arg '<t
 
 | Check | Covers |
 | --- | --- |
-| `cargo test -p ztnet-firewall`, `go test ./libtailscale/backup` (in `apps/apk/`) | The shared cases, what is skipped, and on Android a restore that fails halfway |
-| `sudo scripts/test-backup.sh <ztnet-firewalld>` (CI) | The Linux commands with the real firewall helper and a stand-in for tailscaled's local API: a round trip after a wipe, refused files, a restore that fails halfway, skipped settings, no key in the file, and the same through the desktop app's connection |
+| `cargo test -p ztnet-device`, `go test ./libtailscale/backup` (in `apps/apk/`) | The shared cases, what is skipped, and on Android a restore that fails halfway |
+| `sudo scripts/test-backup.sh <ztnet-firewalld>` (CI) | The Linux commands with stand-ins for the optional Palladium service and tailscaled: a round trip after a wipe, refused files, a restore that fails halfway, skipped settings, no key in the file, and the same through the desktop app's connection |
 | `scripts/test-android-firewall.sh <apk>` (CI, emulator) | A backup restored after the app was uninstalled and installed again, and refused files |
 
 Not covered yet, for the owner on real devices: an exit node on a signed-in phone, and a desktop with its real apps.

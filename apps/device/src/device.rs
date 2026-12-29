@@ -19,6 +19,11 @@ pub struct Here {
 pub trait Device {
     fn firewall(&self, request: Request) -> Result<Value, String>;
 
+    /// Some platforms use a separately installed service.
+    fn optional_firewall(&self, request: Request) -> Result<Option<Value>, String> {
+        self.firewall(request).map(Some)
+    }
+
     /// Talks to tailscaled as the person who asked, where it matters who that is.
     fn as_member<T>(&self, work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
         work()

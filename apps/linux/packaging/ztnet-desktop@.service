@@ -5,7 +5,7 @@ Documentation=https://github.com/host39/ztnet/blob/main/docs/desktop.md
 CollectMode=inactive-or-failed
 
 [Service]
-ExecStart=/usr/libexec/ztnet/ztnet-firewalld desktop
+ExecStart=/usr/libexec/ztnet/ztnet-device desktop
 StandardInput=socket
 StandardOutput=socket
 StandardError=journal

@@ -1,5 +1,5 @@
 ; What the installer does besides copying files: ZTNET's service. `ztnet install`, `stop` and
-; `uninstall` do the work (apps/firewall/src/windows/).
+; `uninstall` do the work (apps/device/src/windows/).
 ;
 ; A setup of another version offers to uninstall the old one first, and its default is to do so.
 ; The old uninstaller must not take the filters with it: they would be gone until the setup is
