@@ -12,6 +12,7 @@ Maps each requirement in [requirements.md](requirements.md) to the issue that de
 - [ADR-006](../adr/006-connectivity-access-dns-exit.md) settles #6: upstream clients and the control server already provide connectivity, access controls, exit permissions and DNS, so ZTNET adds a reference policy with its own tests (`spec/policy/policy.hujson`), a real-device test of it, and LAN access on by default while an exit node is in use. SSH and file sharing stay off.
 - [ADR-007](../adr/007-provider-exits.md) settles the provider exits (#14), with the owner's decision of 2026-12-20: ProtonVPN through a proton-pack container in the lab that is also a tailnet exit node, mostly configuration; Mullvad out of scope for now; client-side provider exits not chosen; a desktop with Proton's own app or CLI recorded as optional.
 - [ADR-010](../adr/010-macos-app.md) records the owner's decision of 2026-12-23: ZTNET runs on macOS without a firewall and without a developer account.
+- [ADR-011](../adr/011-core-and-optional-agents.md) assigns the Linux and Android firewall to Palladium and records the optional integrations. [#140](https://github.com/host39/ztnet/issues/140) tracks the owner-deferred Windows handoff.
 - ADR-001 also settles administration: ZTNET builds no admin UI and no admin phone client. Administrators use hosted Tailscale's console or Headscale's own tools (#8), and Copilot uses MCP (#7).
 
 ## Member and Administrator Journeys
