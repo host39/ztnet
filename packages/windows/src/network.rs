@@ -108,8 +108,13 @@ fn same_subnet(one: IpAddr, other: IpAddr, prefix: u8) -> bool {
     one.is_ipv4() == other.is_ipv4() && bits(one) & kept == bits(other) & kept
 }
 
+// Windows bindings represent BOOLEAN as either bool or u8.
+fn boolean_is_true(value: impl Into<u8>) -> bool {
+    value.into() != 0
+}
+
 fn route(row: &MIB_IPFORWARD_ROW2, addresses: &[Address]) -> Option<Route> {
-    if row.Loopback {
+    if boolean_is_true(row.Loopback) {
         return None;
     }
     let gateway = address(&row.NextHop)?;
@@ -216,7 +221,7 @@ pub fn on_address_change(tell: impl Fn() + Send + Sync + 'static) -> io::Result<
             AF_UNSPEC,
             Some(changed),
             Some(Box::into_raw(tell).cast_const().cast()),
-            false,
+            Default::default(), // Skip the initial notification.
             &mut handle,
         )
     })
