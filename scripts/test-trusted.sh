@@ -261,7 +261,14 @@ z trusted check
 check "home exit: an exit chosen at home goes off there too" "$(cat "$work/exit")" off
 z down
 check "home exit: the switch is not about the exit node" "$(state)" "paused=Home "
+on_wifi Cafe
+z trusted check
+check "home exit: leaving restores the exit preference while the tunnel stays stopped" \
+  "$(cat "$work/exit") $(backend) $(state)" "on Stopped paused= "
+on_wifi Lab39
 z up
+check "home exit: connecting back at home pauses the exit again" \
+  "$(cat "$work/exit") $(backend) $(state)" "off Running paused=Home "
 z trusted off
 check "home exit: Pause At Home off brings it back at home" "$(cat "$work/exit")" on
 z trusted on
