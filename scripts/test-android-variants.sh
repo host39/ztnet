@@ -343,12 +343,15 @@ for package in ("io.github.host39.ztnet", "com.android.vpndialogs",
   member_node() {
     hs nodes list --output json |
       jq -er 'if length == 1 and .[0].user.name == "member" and ((.[0].tags // []) | length == 0)
-        then .[0] | [.id, (.ip_addresses[] | select(startswith("100.")))] | @tsv else empty end'
+        then .[0] | [.id, (.ip_addresses[] | select(startswith("100."))),
+          (.ip_addresses[] | select(contains(":")))] | @tsv else empty end'
   }
   registered=$(member_node) || fail "Headscale did not register one untagged member device"
-  read -r node_id address <<< "$registered"
-  [[ -n $node_id && -n $address ]] || fail "Headscale did not assign a device ID and IPv4 address"
-  locate "$address" >/dev/null || fail "Plain did not show its assigned member address"
+  read -r node_id ipv4 ipv6 <<< "$registered"
+  [[ -n $node_id && -n $ipv4 && -n $ipv6 ]] || fail "Headscale did not assign both member addresses"
+  locate "$ipv4" >/dev/null || fail "Plain did not show its assigned IPv4 address"
+  locate "$ipv6" >/dev/null || fail "Plain did not show its assigned IPv6 address"
+  locate "Copy My IPv6" '' content-desc clickable >/dev/null || fail "Plain did not offer to copy its IPv6 address"
   if [[ -n $screens ]]; then
     adb exec-out screencap -p > "$screens/headscale-connected.png"
     dump_ui > "$screens/headscale-connected.xml" || true
@@ -357,8 +360,10 @@ for package in ("io.github.host39.ztnet", "com.android.vpndialogs",
   locate "Off" >/dev/null || fail "Plain did not disconnect"
   tap "ZTNET" '' content-desc checkable
   locate "Connected" >/dev/null || fail "Plain did not reconnect"
-  locate "$address" >/dev/null || fail "Plain did not keep its member address"
+  locate "$ipv4" >/dev/null || fail "Plain did not keep its IPv4 address"
+  locate "$ipv6" >/dev/null || fail "Plain did not keep its IPv6 address"
+  locate "Copy My IPv6" '' content-desc clickable >/dev/null || fail "Plain lost its IPv6 copy control"
   [[ $(member_node) == "$registered" ]] || fail "Reconnecting changed the device registered in Headscale"
-  echo "ok: Plain enrolled as a Headscale member and kept its address after reconnect"
+  echo "ok: Plain enrolled as a Headscale member and kept both addresses after reconnect"
   adb shell pm clear "$pkg" >/dev/null
 fi
