@@ -115,26 +115,38 @@ adb install -r -g "$full" >/dev/null
 launch
 shows_after_scroll "Use Only The Firewall"
 keeps_settings
-rule='{"apps":[{"app":"com.example.persisted","mode":"block"}]}'
-adb shell "content call --uri content://$pkg.firewall --method set-rules --arg '$rule'" |
-  grep 'result=' >/dev/null || fail "Full did not save its rule before the downgrade"
+rules='{"apps":[{"app":"com.example.limited","mode":"limit","sites":["192.168.10.0/24","fd12::/64","example.com"]},{"app":"com.example.blocked","mode":"block"}]}'
+saved=$(adb shell "content call --uri content://$pkg.firewall --method set-rules --arg '$rules'") ||
+  fail "Full could not save the test policy: $saved"
+[[ $saved == *result=* ]] || fail "Full rejected the test policy: $saved"
 before=$(backup | jq -cS 'del(.created)')
+jq -e --argjson rules "$rules" \
+  '.firewall.apps | sort_by(.app) == ($rules.apps | sort_by(.app))' <<< "$before" >/dev/null ||
+  fail "Full did not back up all application modes and destinations"
 
 adb install -r -g "$plain" >/dev/null
 launch
 keeps_settings
 if matches "Use Only The Firewall" >/dev/null; then fail "Plain retained the Full firewall interface"; fi
 network_commands
+plain_backup=$(backup | jq -c .)
 adb install -r -g "$headquarter" >/dev/null
 launch
 keeps_settings
 network_commands
+headquarter_backup=$(backup | jq -c .)
 adb install -r -g "$full" >/dev/null
 launch
 keeps_settings
 after=$(backup | jq -cS 'del(.created)')
 [[ $before == "$after" ]] || fail "Switching variants changed Full's saved configuration"
-adb shell content call --uri "content://$pkg.firewall" --method rules |
-  grep -F 'com.example.persisted' >/dev/null || fail "Updating through Plain did not preserve the Full rule"
+before_policy=$(jq -cS '.firewall' <<< "$before")
+for network_backup in "$plain_backup" "$headquarter_backup"; do
+  escaped_backup=${network_backup//\'/\'\\\'\'}
+  adb shell "content call --uri content://$pkg.firewall --method restore --arg '$escaped_backup'" |
+    grep 'result=' >/dev/null || fail "Full refused a backup made by a network-only variant"
+  [[ $(backup | jq -cS '.firewall') == "$before_policy" ]] ||
+    fail "Restoring a network-only backup erased or changed Full's saved policy"
+done
 adb uninstall "$pkg" >/dev/null
 echo "Android variant upgrade smoke test passed."
