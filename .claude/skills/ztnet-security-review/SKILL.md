@@ -5,7 +5,7 @@ description: Review ZTNET-specific security boundaries when changing or reviewin
 
 # ZTNET Security Review
 
-Use the [DotMCP security review](../security-check/SKILL.md) for scope, tools, common checks, severity and follow-up. Ask these questions of the affected areas, and follow each answer into the code.
+Use the [shared security review](../security-check/SKILL.md) for scope, tools, common checks, severity and follow-up. Ask these questions of the affected areas, and follow each answer into the code.
 
 | Area | Question |
 | --- | --- |
