@@ -32,6 +32,8 @@ enum Operation {
     Workloads {},
     /// Desktop projection only. Never sent to Palladium.
     Containers {},
+    /// Abandon this window's traversal. No caller-supplied token.
+    ActivityClose {},
     Activity {
         #[serde(skip_serializing_if = "Option::is_none")]
         filter: Option<activity::Filter>,
@@ -310,7 +312,7 @@ fn operations<'de, D: serde::Deserializer<'de>>(input: D) -> Result<Option<Vec<S
 impl Capabilities {
     fn authorize(&self, op: &Operation) -> Result<(), Value> {
         let (name, grant) = match op {
-            Operation::Capabilities {} => return Ok(()),
+            Operation::Capabilities {} | Operation::ActivityClose {} => return Ok(()),
             Operation::Containers {} => {
                 self.authorize(&Operation::Rules {})?;
                 self.authorize(&Operation::Workloads {})?;
@@ -499,6 +501,10 @@ impl Client {
                 json!({"code": "invalid_request", "message": "Unsupported firewall read."}),
             );
         };
+        if matches!(op, Operation::ActivityClose {}) {
+            self.history.abandon(connect);
+            return Ok(Value::Null);
+        }
         let mut open = || connect().map_err(unavailable);
         if matches!(
             op,
@@ -545,7 +551,9 @@ impl Client {
                 access.check_workloads(&inventory.data, &current)?;
                 access.deliver(inventory, current)
             }
-            Operation::Activity { .. } | Operation::ActivityChanges { .. } => Err(invalid()),
+            Operation::Activity { .. }
+            | Operation::ActivityChanges { .. }
+            | Operation::ActivityClose {} => Err(invalid()),
         }
     }
 }

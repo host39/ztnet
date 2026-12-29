@@ -697,6 +697,12 @@ select {
   align-items: center;
   gap: 8px;
 }
+.history-filters {
+  align-items: flex-end;
+}
+.history-filters .field {
+  flex: 1 1 12rem;
+}
 .buttons.spread {
   justify-content: space-between;
 }

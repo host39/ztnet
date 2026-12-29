@@ -636,36 +636,43 @@ fn reads_activity_changes() {
 }
 
 #[test]
-fn rejects_excess_upserts() {
-    let client = Client::default();
-    let access = activity_access();
-    let (wire, mut reply) = activity("historical_activity");
-    reply["result"]["older_cursor"] = Value::Null;
-    conversation(
-        &client,
-        public(wire.clone()),
-        vec![
+fn bounds_the_combined_delta() {
+    for (updates, deletions) in [(1, 0), (0, 1), (1, 1), (2, 0), (0, 2)] {
+        let client = Client::default();
+        let access = activity_access();
+        let (wire, mut reply) = activity("historical_activity");
+        reply["result"]["older_cursor"] = Value::Null;
+        conversation(
+            &client,
+            public(wire.clone()),
+            vec![
+                discovery(access.clone()),
+                opening(),
+                (wire, reply),
+                discovery(access.clone()),
+            ],
+        )
+        .unwrap();
+        let (mut wire, mut reply) = activity("folded_activity_and_expiry");
+        wire["limit"] = json!(1);
+        let row = reply["result"]["upserts"][0].clone();
+        reply["result"]["upserts"] = json!(vec![row; updates]);
+        reply["result"]["deleted"] = json!(vec!["expired"; deletions]);
+        let mut frames = vec![
             discovery(access.clone()),
-            opening(),
-            (wire, reply),
-            discovery(access.clone()),
-        ],
-    )
-    .unwrap();
-    let (mut wire, mut reply) = activity("folded_activity_and_expiry");
-    wire["limit"] = json!(1);
-    let records = reply["result"]["upserts"].as_array_mut().unwrap();
-    let mut additional = records[0].clone();
-    additional["id"] = json!("event-over-limit");
-    records.push(additional);
-    let frames = vec![
-        discovery(access.clone()),
-        (wire.clone(), reply),
-        discovery(access),
-        closing(),
-    ];
-    let error = conversation(&client, public(wire), frames).unwrap_err();
-    assert_eq!(error["code"], "invalid_response");
+            (wire.clone(), reply),
+            discovery(access),
+        ];
+        if updates + deletions > 1 {
+            frames.push(closing());
+            assert_eq!(
+                conversation(&client, public(wire), frames).unwrap_err()["code"],
+                "invalid_response"
+            );
+        } else {
+            conversation(&client, public(wire), frames).unwrap();
+        }
+    }
 }
 
 #[test]
@@ -1284,4 +1291,93 @@ fn requires_policy_discovery_stamps() {
         container_view(access.clone(), inventory, policy, access).unwrap_err()["code"],
         "stale_read"
     );
+}
+
+#[test]
+fn interleaves_deltas_and_older_pages() {
+    let client = Client::default();
+    let access = activity_access();
+    let mut next = None;
+    for name in [
+        "historical_activity",
+        "folded_activity_and_expiry",
+        "older_page",
+        "folded_activity_and_expiry",
+    ] {
+        let (mut wire, mut reply) = activity(name);
+        let mut frames = vec![discovery(access.clone())];
+        match name {
+            "historical_activity" => frames.push(opening()),
+            "older_page" => reply["result"]["changes_cursor"] = Value::Null,
+            _ => {
+                if let Some(cursor) = &next {
+                    wire["cursor"] = json!(cursor);
+                    reply["result"]["upserts"] = json!([]);
+                    reply["result"]["deleted"] = json!([]);
+                }
+                next = Some(reply["result"]["changes_cursor"].clone());
+            }
+        }
+        frames.push((wire.clone(), reply));
+        frames.push(discovery(access.clone()));
+        conversation(&client, public(wire), frames).unwrap();
+    }
+    let close = json!({"version":2,"op":"activity_close"});
+    conversation(
+        &client,
+        close.clone(),
+        vec![discovery(access.clone()), closing()],
+    )
+    .unwrap();
+    conversation(&client, close, vec![]).unwrap();
+    let query = public(activity("older_page").0);
+    assert_eq!(
+        conversation(&client, query, vec![discovery(access)]).unwrap_err()["code"],
+        "cursor_reset"
+    );
+}
+
+#[test]
+fn abandons_inflight_history_without_exiting() {
+    let client = Client::default();
+    let access = linux_access();
+    let wire = activity("historical_activity");
+    let query = public(wire.0.clone());
+    let frames = vec![
+        discovery(access.clone()),
+        opening(),
+        wire,
+        discovery(access.clone()),
+        closing(),
+    ];
+    let mut count = 0;
+    let error = frames_on_wire(frames, |connect| {
+        client.read(query, || {
+            count += 1;
+            if count == 4 {
+                conversation(&client, json!({"version":2,"op":"activity_close"}), vec![]).unwrap();
+            }
+            connect()
+        })
+    })
+    .unwrap_err();
+    assert_eq!(error["code"], "stale_read");
+    first(&client, &access, activity("historical_activity"));
+    let mut changed = access;
+    changed["result"]["device"] = json!("another");
+    conversation(
+        &client,
+        json!({"version":2,"op":"activity_close"}),
+        vec![discovery(changed)],
+    )
+    .unwrap();
+    for query in [
+        json!({"version":2,"op":"activity_close","session":"external"}),
+        json!({"version":2,"op":"activity_changes","cursor":"x","limit":257}),
+    ] {
+        assert_eq!(
+            conversation(&client, query, vec![]).unwrap_err()["code"],
+            "invalid_request"
+        );
+    }
 }

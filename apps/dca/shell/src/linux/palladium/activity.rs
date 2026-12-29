@@ -8,7 +8,7 @@ use serde_json::{Value, json};
 
 use crate::linux::palladium::{Capabilities, Operation, Target, ask, invalid, stale};
 
-// Palladium's Linux history reader at 42e5af846b20.
+// Palladium's Linux history and change readers at d180733ac82e.
 const MAX_PAGE: u16 = 256;
 const DEFAULT_PAGE: u16 = 100;
 const LIFETIME: Duration = Duration::from_secs(60);
@@ -180,9 +180,9 @@ impl Traversal {
             {
                 Ok(())
             }
-            Operation::ActivityChanges { cursor, .. }
-                if Some(cursor) == self.changes.as_ref() && self.older.is_none() =>
-            {
+            // The first page opens a change feed over the entire snapshot.
+            // Its cursor can advance independently of historical pagination.
+            Operation::ActivityChanges { cursor, .. } if Some(cursor) == self.changes.as_ref() => {
                 Ok(())
             }
             _ => Err(reset()),
@@ -228,7 +228,9 @@ impl Traversal {
                     deleted,
                     has_more,
                 },
-            ) if upserts.len() <= usize::from(limit.get())
+                // The journal applies the limit before grouping. Each selected
+                // ID contributes at most one update or one deletion.
+            ) if upserts.len() + deleted.len() <= usize::from(limit.get())
                 && !deleted.iter().any(String::is_empty)
                 && response
                     .changes_cursor
@@ -269,6 +271,7 @@ impl Traversal {
 struct Slot {
     live: Option<Traversal>,
     reading: bool,
+    abandoned: bool,
     exiting: bool,
 }
 
@@ -283,7 +286,8 @@ impl History {
     ) -> Result<Value, Value> {
         if let Operation::Activity {
             limit: Some(limit), ..
-        } = op
+        }
+        | Operation::ActivityChanges { limit, .. } = op
             && limit.get() > MAX_PAGE
         {
             return Err(
@@ -299,6 +303,7 @@ impl History {
                 return Err(json!({"code":"busy","message":"An Activity read is in progress."}));
             }
             slot.reading = true;
+            slot.abandoned = false;
             slot.live.take()
         };
 
@@ -307,7 +312,7 @@ impl History {
         let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         slot.reading = false;
         let (live, page) = result?;
-        if slot.exiting {
+        if slot.exiting || slot.abandoned {
             drop(slot);
             let _ = open().and_then(|stream| live.close(stream));
             return Err(stale());
@@ -385,10 +390,21 @@ impl History {
         }
     }
 
+    pub(super) fn abandon<Stream: Read + Write>(
+        &self,
+        connect: impl FnMut() -> std::io::Result<Stream>,
+    ) {
+        let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        slot.abandoned = true;
+        let live = slot.live.take();
+        drop(slot);
+        Self::close(live, connect);
+    }
+
     pub(crate) fn release<Stream: Read + Write>(
         &self,
         exiting: bool,
-        mut connect: impl FnMut() -> std::io::Result<Stream>,
+        connect: impl FnMut() -> std::io::Result<Stream>,
     ) {
         let mut slot = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         slot.exiting |= exiting;
@@ -396,6 +412,13 @@ impl History {
             .live
             .take_if(|live| exiting || live.started.elapsed() >= LIFETIME);
         drop(slot);
+        Self::close(live, connect);
+    }
+
+    fn close<Stream: Read + Write>(
+        live: Option<Traversal>,
+        mut connect: impl FnMut() -> std::io::Result<Stream>,
+    ) {
         if let Some(live) = live
             && let Ok(stream) = connect()
             && let Ok(access) = Capabilities::fetch(stream)
