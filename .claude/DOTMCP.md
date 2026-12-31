@@ -1,8 +1,12 @@
 # Local Development Skills
 
-A copy of release 4 of the development guidance in DotMCP (`atb00ker/dotmcp`), from commit `c39fdf05ae3579776a33f5c97c088a0366a0679745f462c7462ea72b89275c22`.
+A copy of release 7 of the development guidance in DotMCP (`atb00ker/dotmcp`), from commit `03984648b995c05911e7277c67b5897df23cf31d48a21effec255e0125ff6eb0` of 2026-12-31.
 
 Do not edit the files listed here. Change them in DotMCP, which refreshes this copy. Skills that are not listed belong to this repository.
+
+## Left Out
+
+This repository is public, so the copy leaves out the security audit skill, every row and sentence that points to it, and the list of decoded words in the Voice Input section of `shared/WRITING.md`.
 
 ## Versions
 
@@ -14,7 +18,7 @@ Do not edit the files listed here. Change them in DotMCP, which refreshes this c
 | `development/projects/host39/LOGOS.md` | 1 |
 | `development/skills/bootstrap-project` | 1 |
 | `development/skills/brand-kit-workflow` | 1 |
-| `development/skills/build-tickets` | 2 |
+| `development/skills/build-tickets` | 3 |
 | `development/skills/code-quality` | 2 |
 | `development/skills/create-tickets` | 1 |
 | `development/skills/dependency-updates` | 1 |
@@ -22,7 +26,7 @@ Do not edit the files listed here. Change them in DotMCP, which refreshes this c
 | `development/skills/product-ui` | 1 |
 | `development/skills/read-github` | 2 |
 | `development/skills/review-accessibility` | 1 |
-| `development/skills/review-project` | 2 |
+| `development/skills/review-project` | 5 |
 | `development/skills/run-checks` | 1 |
 | `development/skills/security-check` | 1 |
 | `development/skills/shape-idea` | 1 |
