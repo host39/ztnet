@@ -113,6 +113,7 @@ fun SettingsScreen(state: MemberState, nav: Navigator, actions: MemberActions) {
           Note("An Excluded App Also Loses Access To The Private Network.", Glyphs.Help)
         }
       }
+      if (hasHeadquarterAgent) HeadquarterConnection()
       Group("Optional Parts") {
         Rows({
           SwitchRow(
@@ -123,10 +124,9 @@ fun SettingsScreen(state: MemberState, nav: Navigator, actions: MemberActions) {
           )
         })
         if (!state.hideHints) {
-          Note(
-              "Headquarter Enrollment Is Planned For ZTNET With Headquarter And ZTNET Full.",
-              Glyphs.Help,
-          )
+          if (!hasHeadquarterAgent) {
+            Note("Headquarter Enrollment Is Available In ZTNET With Headquarter.", Glyphs.Help)
+          }
           if (!state.firewall.supported) {
             Note("The Firewall Is Included In ZTNET Full.", Glyphs.Help)
           }

@@ -29,10 +29,11 @@ controls and the actions other apps can send.
 For Full, set `PALLADIUM_ANDROID_SOURCE` to a checkout at the revision in
 `apps/apk/palladium.pin`. Build from `apps/apk` with Go 1.27.5 and
 `TOOLCHAINDIR="$(go env GOROOT)" make ztnet-variant-debug ZTNET_VARIANT=full`. The same target accepts
-`plain` and `headquarter` without a Palladium source checkout. Supply the
+`plain` and [`headquarter`](android.md#build-with-headquarter) without a Palladium source checkout. Supply the
 same `VERSION_CODE_BASE` to compare or update between variants.
 
-CI builds all three APKs, lists their sizes, and checks that only Full has
-the Palladium screens and native engine. The disposable Android 10 emulator
-checks settings across variant updates and exercises Full's VPN, rules,
+CI builds all three variants, lists their sizes, and checks that only Full
+has the Palladium screens and native engine. Android 12 checks settings
+across variant updates and exercises the optional Headquarter agent.
+The Android 10 emulator uses Full without Headquarter to check its VPN, rules,
 recovery, and backup controls.

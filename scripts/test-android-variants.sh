@@ -8,78 +8,12 @@ full=${3:?provide a Full apk}
 headscale=${4:-}
 screens=${5:-}
 pkg=io.github.host39.ztnet
-activity=$pkg/com.tailscale.ipn.MainActivity
 if [[ -n ${ANDROID_HOME:-} ]]; then export PATH="$ANDROID_HOME/platform-tools:$PATH"; fi
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-dump_ui() {
-  adb shell 'if test -e /data/local/tmp/ztnet-variant.xml; then rm /data/local/tmp/ztnet-variant.xml; fi' || return 1
-  adb shell uiautomator dump /data/local/tmp/ztnet-variant.xml >/dev/null 2>&1 || return 1
-  adb exec-out cat /data/local/tmp/ztnet-variant.xml 2>/dev/null
-}
-
-matches() {
-  local tree
-  tree=$(dump_ui) || return 1
-  python3 -c '
-import re
-import sys
-import xml.etree.ElementTree as ET
-
-text, widget, attribute, state = sys.argv[1:]
-root = ET.fromstring(sys.stdin.read())
-parents = {child: parent for parent in root.iter("node") for child in parent}
-for node in root.iter("node"):
-    if widget and node.get("class") != widget:
-        continue
-    keys = (attribute,) if attribute else ("text", "content-desc")
-    labels = (node.get(key, "") for key in keys)
-    if any(label == text or (attribute != "text" and label.startswith((text + ", ", text + "\n")))
-           for label in labels):
-        while state and node is not None and node.get(state) != "true":
-            node = parents.get(node)
-        if node is None or (state and node.get("enabled") != "true"):
-            continue
-        left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
-        print((left + right) // 2, (top + bottom) // 2)
-        sys.exit()
-sys.exit(1)
-' "$1" "${2:-}" "${3:-}" "${4:-}" <<< "$tree"
-}
-
-locate() {
-  for _ in $(seq 15); do
-    if matches "$@"; then return 0; fi
-    sleep 1
-  done
-  return 1
-}
-
-tap() {
-  local point x y
-  point=$(locate "$@") || fail "Missing control: $1"
-  read -r x y <<< "$point"
-  adb shell input tap "$x" "$y"
-}
-
-launch() {
-  adb shell input keyevent KEYCODE_WAKEUP
-  adb shell wm dismiss-keyguard
-  adb shell am start -W -n "$activity" >/dev/null
-  locate "Join A Network" >/dev/null || fail "Join screen did not load"
-}
-
-shows_after_scroll() {
-  local label=$1 width height
-  read -r width height < <(adb shell wm size | tr -d '\r' | tail -1 | sed -E 's/.*: ([0-9]+)x([0-9]+)/\1 \2/')
-  for _ in $(seq 8); do
-    if matches "$@" >/dev/null; then return 0; fi
-    adb shell input swipe "$((width / 2))" "$((height * 3 / 4))" \
-      "$((width / 2))" "$((height / 3))" 400
-  done
-  fail "Missing control after scrolling: $label"
-}
+# shellcheck source=scripts/android-ui.sh
+source "$(dirname "$0")/android-ui.sh"
 
 keeps_settings() {
   local prefs
@@ -136,6 +70,19 @@ network_commands() {
   done
 }
 
+headquarter_settings() {
+  [[ ${ZTNET_TEST_HEADQUARTER_AGENT:-} == 1 ]] || return 0
+  tap "Settings"
+  shows_after_scroll "Headquarter Connection"
+  shows_after_scroll "Enrollment Code" '' content-desc
+  shows_after_scroll "Connect To Headquarter"
+  if [[ -n $screens ]]; then
+    mkdir -p "$screens"
+    adb exec-out screencap -p > "$screens/$1-headquarter-settings.png"
+  fi
+  adb shell input keyevent KEYCODE_BACK
+}
+
 [[ $(adb shell getprop ro.kernel.qemu | tr -d '\r') == 1 ]] || fail "Use a disposable emulator"
 adb install -r -g "$plain" >/dev/null
 adb shell pm clear "$pkg" >/dev/null
@@ -154,11 +101,13 @@ keeps_settings
 adb install -r -g "$headquarter" >/dev/null
 launch
 if matches "Use Only The Firewall" >/dev/null; then fail "Headquarter exposes firewall-only mode"; fi
+headquarter_settings bundled
 keeps_settings
 network_commands
 
 adb install -r -g "$full" >/dev/null
 launch
+headquarter_settings full
 shows_after_scroll "Use Only The Firewall"
 keeps_settings
 rules='{"apps":[{"app":"com.example.limited","mode":"limit","sites":["192.168.10.0/24","fd12::/64","example.com"]},{"app":"com.example.blocked","mode":"block"}]}'
@@ -293,11 +242,6 @@ JSON
     dump_ui > "$screens/headscale-join.xml" || true
     adb exec-out screencap -p > "$screens/headscale-join.png"
   fi
-  dismiss_keyboard() {
-    local ime
-    ime=$(adb shell dumpsys input_method)
-    if [[ $ime == *mInputShown=true* ]]; then adb shell input keyevent KEYCODE_BACK; fi
-  }
   shows_after_scroll "Server Address" '' content-desc
   tap "Server Address" '' content-desc
   fixture_url=http://10.0.2.2:37641

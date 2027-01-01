@@ -210,13 +210,36 @@ jobs:
           path: .dependency/palladium
           persist-credentials: false
 
+      - name: Read the Android Headquarter pin
+        id: android-agent
+        run: printf 'commit=%s\n' "$(cat apps/apk/headquarter.pin)" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: host39/headquarter
+          ref: ${{ steps.android-agent.outputs.commit }}
+          path: .dependency/headquarter
+          persist-credentials: false
+
       - name: Install the Android SDK
         env:
           ANDROID_HOME: ${{ runner.temp }}/android-sdk
         run: |
           bash scripts/android-sdk.sh
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --sdk_root="$ANDROID_HOME" --install 'platforms;android-36'
           printf 'ANDROID_HOME=%s\nANDROID_SDK_ROOT=%s\n' "$ANDROID_HOME" "$ANDROID_HOME" >> "$GITHUB_ENV"
           printf '%s\n' "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
+
+      - name: Build the embedded Headquarter agent
+        working-directory: .dependency/headquarter
+        run: |
+          export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/23.1.7779620"
+          targets=(aarch64-linux-android armv7-linux-androideabi x86_64-linux-android)
+          rustup target add "${targets[@]}"
+          for target in "${targets[@]}"; do
+            bash scripts/agent-android.sh "$target"
+          done
+          cargo clean
 
       - name: Build the three Android variants
         working-directory: ${{ runner.temp }}/android
@@ -229,7 +252,12 @@ jobs:
           make ztnet-variant-debug ZTNET_VARIANT=plain
           make ztnet-variant-debug ZTNET_VARIANT=full
           cd android
-          ./gradlew --no-daemon -PVERSION_CODE_BASE="$VERSION_CODE_BASE" assembleHeadquarterDebug ktfmtCheck testPlainDebugUnitTest testHeadquarterDebugUnitTest testFullDebugUnitTest
+          ./gradlew -PVERSION_CODE_BASE="$VERSION_CODE_BASE" assembleHeadquarterDebug testHeadquarterDebugUnitTest testFullDebugUnitTest
+          mv build/outputs/apk/headquarter/debug/android-headquarter-debug.apk "$RUNNER_TEMP/headquarter-network.apk"
+          mv build/outputs/apk/full/debug/android-full-debug.apk "$RUNNER_TEMP/full-legacy.apk"
+          export HEADQUARTER_ANDROID_SOURCE="$GITHUB_WORKSPACE/.dependency/headquarter"
+          ./gradlew --no-daemon -PVERSION_CODE_BASE="$VERSION_CODE_BASE" assemblePlainDebug assembleHeadquarterDebug assembleFullDebug \
+            ktfmtCheck testPlainDebugUnitTest testHeadquarterDebugUnitTest testFullDebugUnitTest
 
       - name: Check APK contents and record sizes
         working-directory: ${{ runner.temp }}/android/android
@@ -248,8 +276,11 @@ jobs:
           identity=''
           echo '| Variant | Debug APK (bytes) |' >> "$GITHUB_STEP_SUMMARY"
           echo '| --- | ---: |' >> "$GITHUB_STEP_SUMMARY"
-          for variant in plain headquarter full; do
+          for variant in plain headquarter-network full-legacy headquarter full; do
             apk="build/outputs/apk/$variant/debug/android-$variant-debug.apk"
+            if [[ "$variant" = headquarter-network || "$variant" = full-legacy ]]; then
+              apk="$RUNNER_TEMP/$variant.apk"
+            fi
             badging=$("$aapt" dump badging "$apk") || fail "$variant: cannot read APK identity from $apk"
             app=$(sed -n 's/^package: \(name=.* versionCode=[^ ]*\) .*/\1/p' <<< "$badging")
             [[ -n "$app" ]] || fail "$variant: APK has no application ID and version code"
@@ -265,7 +296,7 @@ jobs:
               fail "$variant: APK manifest is missing the DUMP permission guard"
             grep -Fq io.github.host39.ztnet.NetworkProvider <<< "$packages" ||
               fail "$variant: APK is missing the shared network control provider"
-            if [[ "$variant" = full ]]; then
+            if [[ "$variant" = full || "$variant" = full-legacy ]]; then
               grep -Fq io.github.atb00ker.firewall <<< "$packages" ||
                 fail "$variant: APK is missing the Palladium firewall screens"
               grep -Fq io.github.host39.ztnet.FirewallProvider <<< "$manifest" ||
@@ -282,13 +313,34 @@ jobs:
                 fail "$variant: network-only APK includes a firewall screen or provider class"
               fi
             fi
-            for abi in armeabi-v7a arm64-v8a x86 x86_64; do
+            abis=(armeabi-v7a arm64-v8a x86 x86_64)
+            files=$(unzip -Z1 "$apk")
+            if [[ "$variant" = headquarter || "$variant" = full ]]; then
+              abis=(armeabi-v7a arm64-v8a x86_64)
+              sdk=31
+              grep -Fq com.host39.headquarter.Agent <<< "$packages" || fail "Missing agent class"
+              grep -Fq com.host39.headquarter.ReportJob <<< "$manifest" || fail "Missing report job"
+              grep -Fq io.github.host39.ztnet.control <<< "$manifest" || fail "Missing agent provider"
+              if grep -q '^lib/x86/' <<< "$files"; then fail "Agent has no x86 build"; fi
+              for abi in "${abis[@]}"; do
+                grep -Fxq "lib/$abi/libheadquarter.so" <<< "$files" || fail "Missing agent for $abi"
+              done
+            else
+              sdk=26
+              if [[ "$variant" = full-legacy ]]; then sdk=29; fi
+              if grep -Eq 'com\.host39\.headquarter|io\.github\.host39\.ztnet\.control|libheadquarter\.so' \
+                <<< "$packages $manifest $files"; then
+                fail "$variant: unexpected Headquarter code or components"
+              fi
+            fi
+            grep -Fxq "sdkVersion:'$sdk'" <<< "$badging" || fail "$variant: expected minSdk $sdk"
+            for abi in "${abis[@]}"; do
               unzip -p "$apk" "lib/$abi/libgojni.so" > "$native" ||
                 fail "$variant ($abi): APK is missing libgojni.so"
               modules=$(go version -m "$native") ||
                 fail "$variant ($abi): cannot read Go build metadata from libgojni.so"
               embedded=$(awk -v engine="$engine" '$1 == "dep" && $2 == engine {print $3}' <<< "$modules")
-              if [[ "$variant" = full ]]; then
+              if [[ "$variant" = full || "$variant" = full-legacy ]]; then
                 [[ "$embedded" = "$expected" ]] ||
                   fail "$variant ($abi): expected Palladium $expected, found ${embedded:-no module}"
               else
@@ -306,9 +358,9 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
 
-      - name: Start an emulator (Android 10)
+      - name: Start an emulator (Android 12)
         timeout-minutes: 25
-        run: bash scripts/android-emulator.sh 29
+        run: bash scripts/android-emulator.sh 31
 
       - name: Build Headscale for the Android enrollment check
         env:
@@ -316,15 +368,35 @@ jobs:
           GOBIN: ${{ runner.temp }}/bin
         run: go install github.com/juanfont/headscale/cmd/headscale@v0.29.8
 
-      - name: Exercise variant upgrades and the shared firewall
+      - name: Exercise variant upgrades and the embedded agent
         timeout-minutes: 20
         run: |
           outputs="$RUNNER_TEMP/android/android/build/outputs/apk"
           mkdir -p "$RUNNER_TEMP/screens"
-          bash scripts/test-android-variants.sh "$outputs/plain/debug/android-plain-debug.apk" \
+          ZTNET_TEST_HEADQUARTER_AGENT=1 bash scripts/test-android-variants.sh "$outputs/plain/debug/android-plain-debug.apk" \
             "$outputs/headquarter/debug/android-headquarter-debug.apk" "$outputs/full/debug/android-full-debug.apk" \
             "$RUNNER_TEMP/bin/headscale" "$RUNNER_TEMP/screens"
-          bash scripts/test-android-firewall.sh "$outputs/full/debug/android-full-debug.apk" "$RUNNER_TEMP/screens"
+          for variant in headquarter full; do
+            echo "Testing the embedded agent in $variant"
+            bash scripts/test-android-headquarter.sh "$outputs/$variant/debug/android-$variant-debug.apk" \
+              .dependency/headquarter "$variant"
+          done
+
+      - name: Switch to Android 10 for the firewall
+        timeout-minutes: 25
+        run: |
+          adb emu kill
+          timeout 60 adb wait-for-disconnect
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avd"
+          tools="$ANDROID_HOME/cmdline-tools/latest/bin"
+          "$tools/avdmanager" delete avd --name ztnet
+          "$tools/sdkmanager" --uninstall 'system-images;android-31;default;x86_64'
+          bash scripts/android-emulator.sh 29
+
+      - name: Exercise the shared firewall
+        timeout-minutes: 20
+        run: |
+          bash scripts/test-android-firewall.sh "$RUNNER_TEMP/full-legacy.apk" "$RUNNER_TEMP/screens"
 
       # Test application APKs from Palladium's Android candidate. The engine is still
       # built from apps/apk/palladium.pin. Switch this fixture checkout to that pin
@@ -351,9 +423,8 @@ jobs:
             fi
           done
           test "$(timeout 10 adb shell id -u | tr -d '\r')" = 0
-          apk="$RUNNER_TEMP/android/android/build/outputs/apk/full/debug/android-full-debug.apk"
           probes=".dependency/palladium-probes/apps/apk/android/emulator-fixture/build/outputs/apk"
-          bash scripts/test-android-firewall-probes.sh "$apk" \
+          bash scripts/test-android-firewall-probes.sh "$RUNNER_TEMP/full-legacy.apk" \
             "$probes/debug/emulator-fixture-debug.apk" "$probes/peer/emulator-fixture-peer.apk"
 
       - name: Keep the three Android APKs

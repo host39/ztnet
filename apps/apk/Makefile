@@ -482,6 +482,9 @@ DOCKER_RUN_VARIANT := --env ZTNET_VARIANT=$(ZTNET_VARIANT) --env VERSION_CODE_BA
 ifneq ($(PALLADIUM_ANDROID_SOURCE),)
 DOCKER_RUN_VARIANT += --mount "type=bind,source=$(realpath $(PALLADIUM_ANDROID_SOURCE)),target=/build/palladium" --env PALLADIUM_ANDROID_SOURCE=/build/palladium
 endif
+ifneq ($(HEADQUARTER_ANDROID_SOURCE),)
+DOCKER_RUN_VARIANT += --mount "type=bind,source=$(realpath $(HEADQUARTER_ANDROID_SOURCE)),target=/build/headquarter" --env HEADQUARTER_ANDROID_SOURCE=/build/headquarter
+endif
 
 .PHONY: docker-run-build
 docker-run-build: clean jarsign-env docker-build-image docker-android-dir ## Runs the docker image for the android build environment and builds release

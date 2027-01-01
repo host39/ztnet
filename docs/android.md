@@ -7,14 +7,51 @@ The member's screens on Android (#9, #10) follow the design in [#17](https://git
 | Variant | VPN and optional components |
 | --- | --- |
 | ZTNET | Network client and upstream split tunnelling |
-| ZTNET With Headquarter | Network client and upstream split tunnelling, with Headquarter integration tracked in [#133](https://github.com/host39/ztnet/issues/133) |
-| ZTNET Full | The network client and Palladium firewall in one VPN service |
+| ZTNET With Headquarter | Network client and upstream split tunnelling, with an optional experimental build that embeds the Headquarter reporting agent |
+| ZTNET Full | The network client and Palladium firewall in one VPN service, with the same optional Headquarter agent |
 
 The variants use the same application ID and comparable version codes. An
 update signed with the same key keeps the existing account, network and
 trusted-network settings. Full can read its existing rules after switching
-back from a network-only variant. Plain and Headquarter support Android 8
-and later. The Palladium firewall in Full requires Android 10 or later.
+back from a network-only variant. Without the agent, Plain and Headquarter
+support Android 8 and later, and Full requires Android 10. These builds
+retain 32-bit x86 support. Headquarter and Full builds with the agent
+require Android 12 or later and support arm64-v8a, armeabi-v7a and x86_64.
+Plain always omits the agent.
+
+## Build With Headquarter
+
+Set `HEADQUARTER_ANDROID_SOURCE` to the absolute path of a clean
+[Headquarter](https://github.com/host39/headquarter) checkout at the
+revision in [headquarter.pin](../apps/apk/headquarter.pin). Setting this
+variable enables the agent in Headquarter and Full. Use Android
+SDK platforms 36 and 37.0, NDK 23.1.7779620, Rust with Clippy and the
+[usual APK build tools](firewall-android.md#build-and-verify). From
+`apps/apk` on Linux, build the shared library for all three ABIs before
+assembling the APK.
+
+```bash
+export ANDROID_NDK_ROOT="$ANDROID_HOME/ndk/23.1.7779620"
+(
+  cd "$HEADQUARTER_ANDROID_SOURCE"
+  for target in aarch64-linux-android armv7-linux-androideabi x86_64-linux-android; do
+    rustup target add "$target"
+    bash scripts/agent-android.sh "$target"
+  done
+)
+TOOLCHAINDIR="$(go env GOROOT)" make ztnet-variant-debug ZTNET_VARIANT=headquarter
+```
+
+For Full, also set [`PALLADIUM_ANDROID_SOURCE`](firewall-android.md#build-and-verify)
+and use `ZTNET_VARIANT=full` in the last command. Unset
+`HEADQUARTER_ANDROID_SOURCE` to build either variant without the agent.
+
+Only the agent module is embedded. The standalone app and its portal
+remain separate. Enrollment is optional. The agent schedules its own
+network-constrained job, independent of the VPN. The hub must still be
+reachable when the tunnel is off. Enrollment stays in the app's local
+storage and is excluded from ZTNET backups. Disconnecting discards the
+local enrollment and stops reports. The device record stays on the hub.
 
 ## What Each Screen Does
 
@@ -64,4 +101,10 @@ The Tailscale client that ZTNET is built on uploads diagnostic logs of itself to
 
 The fonts (Outfit, Inter and JetBrains Mono, SIL Open Font License, text in `assets/fonts-OFL.txt`) are subsets with Latin letters; other scripts fall back to the system's font.
 
-`scripts/test-android-variants.sh` checks the variant updates on Android 10. `scripts/test-android-firewall.sh` exercises Full and keeps screenshots.
+`scripts/test-android-variants.sh` checks updates between variants on Android 12.
+`scripts/test-android-headquarter.sh` uses the embedded agent's ADB control
+provider and Headquarter's TLS test hub in both agent-enabled APKs. It checks
+enrollment, limited reporting with the VPN off, a persisted job after reboot
+and local disconnect. Full also reports with its firewall running and keeps
+it running after disconnect. `scripts/test-android-firewall.sh` exercises Full
+without the agent on Android 10 and keeps screenshots.
