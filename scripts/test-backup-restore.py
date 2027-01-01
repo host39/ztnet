@@ -56,10 +56,7 @@ class Service(socketserver.StreamRequestHandler):
                             "revisions": {**revisions, "inventory_revision": server.inventory}})
             case "workloads":
                 self.reply({**revisions, "inventory_revision": server.inventory,
-                            "workloads": [{"runtime": "docker", "owner_uid": 1001, "display_name": "same",
-                                           "target": {"kind": "container", "id": "id-" + name},
-                                           "incarnation": "live-" + name, "coverage": "unsupported",
-                                           "reason": "first_packet_unverified"} for name in ["two", "one"]]})
+                            "workloads": server.workloads})
             case "export":
                 if server.mode != "export-failed":
                     self.reply(server.saved)
@@ -113,6 +110,13 @@ if service == "mock":
     server.mode = "remote"
     server.generation = "grant"
     server.inventory = "inventory"
+    server.workloads = [
+        {"runtime": runtime, "owner_uid": uid, "display_name": "same",
+         "target": {"kind": "container", "id": "id-" + name},
+         "incarnation": "live-" + name, "coverage": "unsupported",
+         "reason": "first_packet_unverified"}
+        for name, runtime, uid in [("two", "podman", 1001), ("one", "docker", 0)]
+    ]
     server.sequence = server.revision = 1
     server.pending = None
     server.opened = False
@@ -218,11 +222,21 @@ if service == "mock":
     (work / "state/trusted-off").unlink()
 
     def restart():
+        # A same-name workload is not a replacement for the saved target.
+        server.workloads[0]["target"]["id"] = "recreated-two"
+        server.workloads[0]["incarnation"] = "recreated-live-two"
         server.inventory = "after-restart"
         return "yes"
 
+    def restore_binding():
+        server.workloads[0]["target"]["id"] = "id-two"
+        server.workloads[0]["incarnation"] = "live-two"
+        server.inventory = "both-verified"
+
+    server.calls.clear()
     run([(first[0], restart)], "Review the backup again")
-    assert "replace" not in server.calls
+    assert not set(server.calls).intersection({"open_session", "replace"})
+    restore_binding()
 
     def stale():
         server.inventory = "changed-before-commit"
@@ -242,6 +256,20 @@ if service == "mock":
     assert not set(server.calls).intersection({"confirm", "rollback", "close_session"})
     run([first, keep], "Firewall rules restored", True)
     assert exported() == candidate["firewall"] and not server.opened
+    # A subsequent application edit keeps both opaque container targets.
+    candidate["firewall"]["policy"] = {"apps": [
+        {"app": "org.example.Trial", "mode": "limit",
+         "sites": ["10.0.0.0/8", "fd00::/8", "192.0.2.0/24", "2001:db8::/32"]}
+    ]}
+    archive.write_text(json.dumps(candidate))
+    run([first, keep], "Firewall rules restored", True)
+    assert exported() == candidate["firewall"] and not server.opened
+    restart()
+    server.calls.clear()
+    run([], "no live, verified binding")
+    assert not set(server.calls).intersection({"validate_replace", "open_session", "replace"})
+    assert exported() == candidate["firewall"]
+    restore_binding()
     candidate["firewall"]["policy"] = {"apps": []}
     archive.write_text(json.dumps(candidate))
     server.mode = "console-unverified"
@@ -250,4 +278,5 @@ if service == "mock":
     server.shutdown()
     server.server_close()
     path.unlink()
+    print("ok: Docker and Podman bindings survive an application edit and reject a recreated target")
     print("ok: immediate console save, ambiguous replies, rechecked bindings and noninteractive refusal")
