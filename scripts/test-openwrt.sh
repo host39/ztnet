@@ -315,7 +315,7 @@ if [[ -n "$agent" ]]; then
   r 'apk info -e headquarter-agent > /dev/null' && fail "a refused agent was installed"
 
   port=$((20000 + RANDOM % 20000))
-  nsenter -t "$(pid net)" -n python3 -I "$(dirname "$0")/test-linux-hub.py" "$port" "$work/hub.crt" \
+  nsenter -t "$(pid net)" -n python3 -I "$(dirname "$0")/test-linux-hub.py" -- "$port" "$work/hub.crt" \
     "$work/hub.key" "$pin" "$work/enroll.json" 172.30.0.2 2> "$work/hub.log" &
   hub=$!
   sleep 1
