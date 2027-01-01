@@ -179,7 +179,33 @@ mv "$work/saved-firewall.json" "$work/firewall.json"
 
 # A versioned service can export legacy policy without dropping newer fields.
 before_rules=$(rules)
+same "the terminal reads legacy firewall status" "$("$helper" firewall status)" \
+  '{"on":false,"enforcing":false}'
+for reply in '{"ok":true,"result":{"on":false,"enforcing":false},"error":"refused"}' \
+             '{"ok":true,"result":{"on":false,"enforcing":"false"}}'; do
+  printf '%s\n' "$reply" > "$work/status-legacy.json"
+  if out=$("$helper" firewall status 2>&1); then die "malformed legacy status was accepted"; fi
+  holds "the terminal rejects a malformed legacy status" "$out" "invalid status"
+done
+rm -- "$work/status-legacy.json"
 jq '{version: 2, policy: ., containers: []}' "$work/firewall.json" > "$work/export.json"
+if out=$("$helper" firewall status 2>&1); then die "terminal status accepted without a grant"; fi
+holds "the terminal refuses versioned status without a status grant" "$out" "did not authorize status"
+printf '["status.read"]\n' > "$work/grants.json"
+socket_mode=$(stat -c '%a' "$firewall")
+chmod 0666 "$firewall"
+member_helper=$(mktemp /run/ztnet-status-fixture.XXXXXX)
+install -m 0755 "$helper" "$member_helper"
+same "the terminal reads scoped status without exposing other fields" \
+  "$(runuser -u nobody -- "$member_helper" firewall status)" \
+  '{"on":true,"enforcing":false,"status_revision":"state-1"}'
+rm -- "$member_helper"
+same "the firewall status request runs as the member" "$(cat "$work/status-uid")" "$(id -u nobody)"
+chmod "$socket_mode" "$firewall"
+printf '{"ok":false,"error":{"code":"permission_denied","message":"revoked"}}\n' > "$work/status-denied.json"
+if out=$("$helper" firewall status 2>&1); then die "terminal used legacy status after revocation"; fi
+holds "the terminal preserves a structured status denial" "$out" "permission_denied"
+rm -- "$work/grants.json" "$work/status-denied.json"
 "$helper" backup "$work/legacy-projection" > /dev/null
 same "legacy policy still uses archive version 1" "$(jq -r '.version' "$work/legacy-projection")" 1
 same "the rules export preserves a legacy policy" "$(jq -cS '.firewall' "$work/legacy-projection")" \
@@ -359,6 +385,8 @@ umount /etc/group
 kill "$palladium"
 wait "$palladium" 2>/dev/null || true
 unlink "$firewall"
+if out=$("$helper" firewall status 2>&1); then die "missing firewall reported a status"; fi
+holds "the terminal reports the missing firewall without affecting networking" "$out" "off or missing"
 "$helper" backup "$work/network-only" > /dev/null
 same "a network-only backup omits the firewall section" "$(jq 'has("firewall")' "$work/network-only")" false
 rm -- "$work/state/trusted-state"
@@ -396,6 +424,11 @@ if [[ -n $daemon ]]; then
     die "the live Palladium daemon did not become ready"
   }
   start_live_palladium
+  status=$(bash "$work/ztnet" firewall status)
+  jq -e '.on == false and (.enforcing | type == "boolean") and
+    (.status_revision | type == "string" and length > 0)' <<< "$status" >/dev/null ||
+    die "unexpected live terminal firewall state: $status"
+  echo "ok: the terminal reads live Palladium status through the local socket"
   "$helper" backup "$work/live-backup" > /dev/null
   same "live daemon export preserves the saved rules without its web server" \
     "$(jq -cS '.firewall' "$work/live-backup")" "$(jq -cS . "$work/live-rules.json")"

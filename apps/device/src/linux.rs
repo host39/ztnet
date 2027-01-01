@@ -24,6 +24,7 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
         // the `ztnet` group can open.
         ["desktop"] => desktop::serve(&Command { from_desktop: true }),
         ["desktop-preview"] => backup::linux::desktop::run(),
+        ["firewall", "status"] => palladium::print_status(),
         ["backup" | "restore", ..] => {
             if !nix::unistd::Uid::effective().is_root() {
                 return Err("run as root".into());
@@ -33,7 +34,7 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
             };
             backup::linux::run(&words, &command)
         }
-        _ => Err("Expected desktop, backup, or restore.".into()),
+        _ => Err("Expected desktop, backup, restore, or firewall status.".into()),
     }
 }
 
