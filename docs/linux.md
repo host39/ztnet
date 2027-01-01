@@ -18,6 +18,8 @@ The package supports `amd64` and `arm64`. It creates the `ztnet` group, adds the
 
 Install [Palladium](https://github.com/atb00ker/palladium) separately to restrict network access by application. The Linux ZTNET package provides private networking without a firewall service. Backups include Palladium's rules when its service is running.
 
+Run `ztnet firewall status` as a user allowed to read the local Palladium socket. It prints JSON with `on` and `enforcing`, plus `status_revision` when the service provides one. Versioned services require the `status.read` grant. This works with the optional Palladium web server disabled and needs no Headquarter enrollment.
+
 In **Settings → Optional Integrations → Containers**, the desktop reads container policy from Palladium's local version 2 API. This view requires `policy.read` and a service that supplies status revisions. Host status also requires `status.read`. Compare the target IDs when names repeat. A saved rule or pending change does not mean Palladium enforces it. The view is read-only and shows offline rules even when inventory is unavailable. Use **Rules** for application edits.
 
 Under **Activity**, open **Device History** to read the records Palladium retains on this device. This requires `activity.read` and a service with incremental Activity support. Destinations require `destinations.read`. Search and filter on the device, use **Older Page** to browse earlier records, or **Refresh** to return to the newest page. Switching away clears the temporary view. **Blocked Attempts** remains available with the existing application controls. The sidebar's **Activity** page shows connection changes.

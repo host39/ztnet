@@ -58,16 +58,6 @@ fn read<T: serde::de::DeserializeOwned>(request: &Value, operation: &str) -> Res
 }
 
 impl BackupCapabilities {
-    fn permits(&self, operations: &[&str], permissions: &[&str]) -> bool {
-        self.version == 2
-            && operations
-                .iter()
-                .all(|op| self.operations.iter().any(|name| name == op))
-            && permissions
-                .iter()
-                .all(|grant| self.permissions.iter().any(|name| name == grant))
-    }
-
     fn revision(&self, name: &str) -> Result<&str, String> {
         self.revisions[name]
             .as_str()

@@ -1,7 +1,9 @@
 """Stand-in for Palladium's local rules APIs in the backup fixture."""
 import json
 from pathlib import Path
+import socket
 import socketserver
+import struct
 import sys
 
 
@@ -14,7 +16,7 @@ class Handler(socketserver.StreamRequestHandler):
                 grants = rules.with_name("grants.json")
                 permissions = (json.loads(grants.read_text()) if grants.exists()
                                else ["policy.read", "destinations.read", "policy.manage"])
-                result = {"version": 2, "operations": ["capabilities", "export", "validate_replace"],
+                result = {"version": 2, "operations": ["capabilities", "export", "status", "validate_replace"],
                           "policy_versions": [1],
                           "permissions": permissions, "revisions": {"rules_revision": "rules-1"}}
             case "capabilities":
@@ -38,7 +40,23 @@ class Handler(socketserver.StreamRequestHandler):
                     self.reply(json.loads(response.read_text()))
                     return
                 result = {"can_activate": True}
+            case "status" if request.get("version") == 2:
+                grants = rules.with_name("grants.json")
+                if not grants.exists() or "status.read" not in json.loads(grants.read_text()):
+                    raise ValueError("versioned status requested without a grant")
+                _, uid, _ = struct.unpack("3i", self.request.getsockopt(socket.SOL_SOCKET, socket.SO_PEERCRED, 12))
+                rules.with_name("status-uid").write_text(str(uid))
+                response = rules.with_name("status-denied.json")
+                if response.exists():
+                    self.reply(json.loads(response.read_text()))
+                    return
+                result = {"on": True, "enforcing": False, "status_revision": "state-1",
+                          "private_fixture_field": "must not appear"}
             case "status":
+                response = rules.with_name("status-legacy.json")
+                if response.exists():
+                    self.reply(json.loads(response.read_text()))
+                    return
                 result = {"on": False, "enforcing": False, "apps": 0, "cgroups": 0}
             case "rules":
                 result = json.loads(rules.read_text())

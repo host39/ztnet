@@ -33,6 +33,7 @@ Usage: ztnet setup --auth-key-file <path|-> [--login-server <url>]
        ztnet backup <file|->       Save this device's configuration to a new file
        ztnet restore [--yes] <file|->   Replace the configuration with a saved one
        ztnet restore --preview <file|-> Show and validate proposed changes
+       ztnet firewall status      Read the optional Palladium firewall state
        ztnet up | down             The on/off switch
        ztnet trusted [list | add <name> [--ssid <name> | --any-ssid] [--check <host:port>]
                      | remove <name> | on | off | home <pause|exit> | here | check]
@@ -732,7 +733,7 @@ case "${1-}" in
     shift
     setup "$@"
     ;;
-  backup) exec "$DEVICE" "$@" ;;
+  backup | firewall) exec "$DEVICE" "$@" ;;
   restore)
     # The helper only runs the trusted check for restores that may change the network.
     if [[ -z "${ZTNET_COMMAND-}" ]]; then

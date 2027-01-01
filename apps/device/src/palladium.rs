@@ -146,16 +146,10 @@ pub fn backup_rules(usage: FirewallRulesUse) -> Result<Option<FirewallBackup>, S
 
 pub fn discover() -> Result<Option<Source>, String> {
     let path = Path::new(SOCKET);
-    let inquiry = json!({"op": "capabilities", "version": 2});
-    let Some(answer) = send(path, &inquiry)? else {
+    let Some(capabilities) = capabilities(path)? else {
         return Ok(None);
     };
-    let reply: BackupReply<BackupCapabilities> = serde_json::from_slice(&answer)
-        .map_err(|_| "Palladium returned an invalid capabilities reply.")?;
-    if let (false, None, Some(BackupError::Legacy(message))) =
-        (&reply.ok, &reply.result, &reply.error)
-        && message.starts_with("unreadable request: unknown variant `capabilities`, expected ")
-    {
+    let Protocol::Versioned(capabilities) = capabilities else {
         return request_at(path, &Request::Rules)?
             .ok_or_else(|| "Palladium stopped before exporting the firewall rules.".to_string())
             .and_then(|value| {
@@ -164,18 +158,8 @@ pub fn discover() -> Result<Option<Source>, String> {
                     .map(Some)
                     .map_err(|error| format!("cannot read the current firewall rules: {error}"))
             });
-    }
-
-    let capabilities: BackupCapabilities = reply.read("capabilities")?;
-    if capabilities.version != 2
-        || !capabilities.operations.iter().any(|op| op == "export")
-        || !["policy.read", "destinations.read"].iter().all(|grant| {
-            capabilities
-                .permissions
-                .iter()
-                .any(|permission| permission == grant)
-        })
-    {
+    };
+    if !capabilities.permits(&["export"], &["policy.read", "destinations.read"]) {
         return Err("Palladium did not authorize rules export for this session.".into());
     }
     let (export, wire) = read_export()?;
@@ -184,6 +168,58 @@ pub fn discover() -> Result<Option<Source>, String> {
         export,
         wire,
     }))))
+}
+
+enum Protocol {
+    Legacy,
+    Versioned(BackupCapabilities),
+}
+
+fn capabilities(path: &Path) -> Result<Option<Protocol>, String> {
+    let Some(answer) = send(path, &json!({"op": "capabilities", "version": 2}))? else {
+        return Ok(None);
+    };
+    let reply: BackupReply<BackupCapabilities> = serde_json::from_slice(&answer)
+        .map_err(|_| "Palladium returned an invalid capabilities reply.")?;
+    if let (false, None, Some(BackupError::Legacy(message))) =
+        (&reply.ok, &reply.result, &reply.error)
+        && message.starts_with("unreadable request: unknown variant `capabilities`, expected ")
+    {
+        return Ok(Some(Protocol::Legacy));
+    }
+    let capabilities = reply.read("capabilities")?;
+    Ok(Some(Protocol::Versioned(capabilities)))
+}
+
+/// Read under the terminal user's own credentials. No policy or Activity grants are needed.
+pub fn print_status() -> Result<(), String> {
+    let path = Path::new(SOCKET);
+    let missing = || "Palladium's firewall service is off or missing.".to_string();
+    let status: StatusView = match capabilities(path)?.ok_or_else(missing)? {
+        Protocol::Legacy => {
+            let reply = send(path, &Request::Status)?.ok_or_else(missing)?;
+            decode_reply(&reply, "status")?
+        }
+        Protocol::Versioned(scope) if scope.permits(&["status"], &["status.read"]) => {
+            versioned_read(path, &json!({"op": "status", "version": 2}), "status")?
+        }
+        Protocol::Versioned(_) => {
+            return Err("Palladium did not authorize status for this session.".into());
+        }
+    };
+    let mut reply = serde_json::to_vec(&status).map_err(|_| "Could not render firewall status.")?;
+    reply.push(b'\n');
+    io::stdout()
+        .write_all(&reply)
+        .map_err(|error| error.to_string())
+}
+
+#[derive(Deserialize, Serialize)]
+struct StatusView {
+    on: bool,
+    enforcing: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    status_revision: Option<String>,
 }
 
 fn read_export() -> Result<(RulesExport, Value), String> {
@@ -260,6 +296,18 @@ struct BackupCapabilities {
     policy_versions: Vec<u64>,
     #[serde(default)]
     cache: Value,
+}
+
+impl BackupCapabilities {
+    fn permits(&self, operations: &[&str], permissions: &[&str]) -> bool {
+        self.version == 2
+            && operations
+                .iter()
+                .all(|op| self.operations.iter().any(|name| name == op))
+            && permissions
+                .iter()
+                .all(|grant| self.permissions.iter().any(|name| name == grant))
+    }
 }
 
 #[derive(Deserialize, PartialEq, Eq)]
