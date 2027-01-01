@@ -312,15 +312,22 @@ export function firewallWarning({ status }: Firewall): string {
   return "";
 }
 
+export type BackupFile = string | { handle: string };
 export type PreviewOnly = { kind: "preview_only"; preview: Preview; mixed: boolean };
 export type BackupSelection = PreviewOnly | { kind: "restore"; backup: string; preview: Preview };
 
 /** Only a legacy file can enter the privileged preview and restore flow. */
 export async function selectBackup(
-  picked: string | PreviewOnly,
-  compare: (backup: string) => Promise<Preview | null>
+  picked: BackupFile,
+  compare: (backup: string) => Promise<Preview | null>,
+  read: (handle: string) => Promise<PreviewOnly | null>,
+  focused: () => boolean
 ): Promise<BackupSelection | null> {
-  if (typeof picked !== "string") return picked.kind === "preview_only" ? picked : null;
+  if (typeof picked !== "string") {
+    if (!focused() || !picked.handle) return null;
+    const result = await read(picked.handle);
+    return focused() && result?.kind === "preview_only" ? result : null;
+  }
   const preview = await compare(picked);
   return preview ? { kind: "restore", backup: picked, preview } : null;
 }

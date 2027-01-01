@@ -1,9 +1,12 @@
 //! The unprivileged process can preview the selected file. It cannot apply it.
+use std::fs::File;
 use std::io::{self, Read, Write};
 use std::net::Shutdown;
 use std::os::fd::OwnedFd;
 use std::os::unix::net::UnixStream;
+use std::path::Path;
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -20,8 +23,35 @@ const INVALID: &str = "Choose a valid ZTNET backup.";
 const TIMEOUT: Duration = Duration::from_secs(20);
 static GENERATION: AtomicU64 = AtomicU64::new(0);
 
+const LIFETIME: Duration = Duration::from_secs(5);
+static SELECTION: Mutex<Option<Selection>> = Mutex::new(None);
+
+struct Selection {
+    handle: String,
+    text: String,
+    generation: u64,
+    expires: Instant,
+}
+
+pub fn epoch() -> u64 {
+    GENERATION.load(Ordering::SeqCst)
+}
+
 pub fn cancel() {
+    let mut slot = SELECTION.lock().unwrap();
     GENERATION.fetch_add(1, Ordering::SeqCst);
+    *slot = None;
+}
+
+/// Check the opened descriptor. A named pipe must not wait for a writer before this check.
+pub fn regular(path: &Path) -> io::Result<File> {
+    use rustix::fs::{Mode, OFlags, open};
+    let flags = OFlags::RDONLY | OFlags::NONBLOCK | OFlags::CLOEXEC | OFlags::NOCTTY;
+    let file = File::from(open(path, flags, Mode::empty())?);
+    if !file.metadata()?.is_file() {
+        return Err(io::Error::other("Choose a regular backup file."));
+    }
+    Ok(file)
 }
 
 #[derive(Deserialize)]
@@ -74,16 +104,60 @@ enum Reply {
     Unavailable { message: String },
 }
 
-pub fn open(text: String, focused: impl Fn() -> bool) -> Result<Option<Value>, String> {
+/// The chooser itself can take focus. Start the frontend focus check after it returns.
+pub fn select(text: String, opened: u64) -> Result<Value, String> {
+    use rustix::rand::{GetRandomFlags, getrandom};
     if version(&text)? == 1 {
-        return Ok(Some(Value::String(text)));
+        return Ok(Value::String(text));
     }
-    // The file chooser can itself take focus. Start the generation only once it returns.
+    let mut bytes = [0; 16];
+    if getrandom(&mut bytes, GetRandomFlags::empty()).map_err(|_| UNAVAILABLE)? != bytes.len() {
+        return Err(UNAVAILABLE.into());
+    }
+    let handle = format!("{:032x}", u128::from_be_bytes(bytes));
+    let mut slot = SELECTION.lock().unwrap();
+    if epoch() != opened {
+        return Ok(Value::Null);
+    }
     let generation = GENERATION.fetch_add(1, Ordering::SeqCst) + 1;
-    let active = || GENERATION.load(Ordering::SeqCst) == generation;
+    // Clear an abandoned selection even if the webview never requests the preview.
+    thread::Builder::new()
+        .spawn(move || {
+            thread::sleep(LIFETIME);
+            let mut slot = SELECTION.lock().unwrap();
+            if slot.as_ref().is_some_and(|s| s.generation == generation) {
+                *slot = None;
+            }
+        })
+        .map_err(|_| UNAVAILABLE)?;
+    *slot = Some(Selection {
+        handle: handle.clone(),
+        text,
+        generation,
+        expires: Instant::now() + LIFETIME,
+    });
+    Ok(serde_json::json!({"handle": handle}))
+}
+
+fn take(handle: &str) -> Option<Selection> {
+    let mut slot = SELECTION.lock().unwrap();
+    if slot.as_ref()?.handle != handle {
+        return None;
+    }
+    slot.take().filter(|s| Instant::now() < s.expires)
+}
+
+pub fn preview(handle: &str, focused: impl Fn() -> bool) -> Result<Option<Value>, String> {
+    let Some(selection) = take(handle) else {
+        return Ok(None);
+    };
+    let active = || epoch() == selection.generation;
+    if !active() || !focused() {
+        return Ok(None);
+    }
     let mut command = Command::new(DEVICE);
     command.arg("desktop-preview");
-    let result = run(command, text.as_bytes(), TIMEOUT, active);
+    let result = run(command, selection.text.as_bytes(), TIMEOUT, active);
     if !active() || !focused() {
         return Ok(None);
     }
@@ -168,6 +242,42 @@ fn run(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn regular_files_only_including_when_a_fifo_has_no_writer() {
+        use rustix::fs::{CWD, Mode, mkfifoat};
+        let path = std::env::temp_dir().join(format!("ztnet-test-{}.fifo", std::process::id()));
+        mkfifoat(CWD, &path, Mode::RUSR | Mode::WUSR).unwrap();
+        let result = regular(&path);
+        std::fs::remove_file(path).unwrap();
+        assert!(result.is_err());
+        assert!(regular(&std::env::current_exe().unwrap()).is_ok());
+    }
+
+    #[test]
+    fn only_the_current_unexpired_selection_can_be_taken_once() {
+        let versioned = r#"{"version":2,"policy":"PRIVATE"}"#;
+        let pick = || {
+            let value = select(versioned.into(), epoch()).unwrap();
+            assert!(!value.to_string().contains("PRIVATE"));
+            value["handle"].as_str().unwrap().to_owned()
+        };
+        let old = pick();
+        let fresh = pick();
+        assert!(take(&old).is_none());
+        assert_eq!(take(&fresh).unwrap().text, versioned);
+        assert!(take(&fresh).is_none());
+        let lost = pick();
+        let reading = epoch();
+        cancel();
+        assert_eq!(select(versioned.into(), reading).unwrap(), Value::Null);
+        assert!(take(&lost).is_none());
+        let late = pick();
+        SELECTION.lock().unwrap().as_mut().unwrap().expires = Instant::now();
+        assert!(take(&late).is_none());
+        let legacy = r#"{"version":1}"#;
+        assert_eq!(select(legacy.into(), epoch()).unwrap(), legacy);
+    }
 
     #[test]
     fn only_legacy_archives_reach_the_privileged_route() {
