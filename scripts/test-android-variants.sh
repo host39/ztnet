@@ -19,7 +19,9 @@ dump_ui() {
   adb exec-out cat /data/local/tmp/ztnet-variant.xml 2>/dev/null
 }
 
-matches_tree() {
+matches() {
+  local tree
+  tree=$(dump_ui) || return 1
   python3 -c '
 import re
 import sys
@@ -38,13 +40,7 @@ for node in root.iter("node"):
         print((left + right) // 2, (top + bottom) // 2)
         sys.exit()
 sys.exit(1)
-' "$1" "${2:-}" "${3:-}"
-}
-
-matches() {
-  local tree
-  tree=$(dump_ui) || return 1
-  matches_tree "$@" <<< "$tree"
+' "$1" "${2:-}" "${3:-}" <<< "$tree"
 }
 
 locate() {
@@ -277,8 +273,9 @@ JSON
   token=$(hs preauthkeys create --user "$member_id" --expiration 5m | tail -n 1)
   [[ $token =~ ^[[:alnum:]_-]+$ ]] || fail "Headscale did not create an enrollment token"
 
+  # The variant test uninstalled the app. A fresh install with -g grants the
+  # runtime permissions needed to get past Android's post-join onboarding.
   adb install -r -g "$plain" >/dev/null
-  adb shell pm clear "$pkg" >/dev/null
   adb shell appops set "$pkg" ACTIVATE_VPN allow
   launch
   if ! matches "Server Address" '' content-desc >/dev/null && matches "Self-Hosted" >/dev/null; then
@@ -310,41 +307,7 @@ JSON
   dismiss_keyboard
   shows_after_scroll "Join Network"
   tap "Join Network"
-  await_connection() {
-    local tree point x y
-    for _ in $(seq 15); do
-      if ! tree=$(dump_ui); then
-        sleep 1
-        continue
-      fi
-      if matches_tree "Connected" <<< "$tree" >/dev/null; then return 0; fi
-      if point=$(python3 -c '
-import re
-import sys
-import xml.etree.ElementTree as ET
-
-nodes = [node for node in ET.parse(sys.stdin).iter("node")
-         if node.get("package") == "com.android.vpndialogs"]
-if not any(node.get("text", "").casefold() == "connection request" for node in nodes):
-    sys.exit(1)
-for node in nodes:
-    if (node.get("resource-id") == "android:id/button1"
-            and node.get("enabled") == "true"):
-        left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
-        print((left + right) // 2, (top + bottom) // 2)
-        sys.exit(0)
-sys.exit(1)
-' <<< "$tree"); then
-        read -r x y <<< "$point"
-        if adb shell input tap "$x" "$y"; then
-          echo "Android VPN consent accepted on the disposable emulator"
-        fi
-      fi
-      sleep 1
-    done
-    return 1
-  }
-  if ! await_connection; then
+  if ! locate "Connected" >/dev/null; then
     # Keep diagnostics categorical. The app hierarchy and daemon logs can contain the token.
     if tree=$(dump_ui); then
       python3 -c '
@@ -355,7 +318,8 @@ root = ET.parse(sys.stdin).getroot()
 nodes = list(root.iter("node"))
 labels = [node.get("text", "") for node in nodes]
 for label in ("Join Network", "Joining", "Connection request", "Waiting For Approval",
-              "Connecting", "Not Joined", "Off", "Continue",
+              "Connecting", "Not Joined", "Off", "Continue", "Storage",
+              "We use storage in order to receive files with Taildrop.",
               "The server did not let this phone in.", "Enter the server address"):
     if any(text.startswith(label) for text in labels):
         print(f"Android enrollment state: {label}")
