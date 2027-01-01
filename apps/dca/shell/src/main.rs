@@ -114,8 +114,8 @@ fn main() {
     app.run(|_app, _event| {
         #[cfg(target_os = "linux")]
         if let tauri::RunEvent::Exit = _event {
-            linux::release_activity(true);
             linux::preview::cancel();
+            linux::release_activity(true);
         }
         // A click on the app in the Dock.
         #[cfg(target_os = "macos")]
