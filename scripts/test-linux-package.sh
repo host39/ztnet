@@ -331,6 +331,12 @@ if [[ -n $upgrade ]]; then
   [[ "$(runuser -u headquarter-agent -- headquarter-agent status)" == "$expected_status" ]] ||
     die "the upgrade changed the enrollment"
   [[ "$(sha256sum "$agent_config")" == "$config_before" ]] || die "the upgrade changed the agent configuration"
+  python3 -I - "$agent_config" <<'PYTHON' || die "the upgrade enabled a Palladium socket without consent"
+import json, sys
+with open(sys.argv[1]) as config:
+    sys.exit(any(key.startswith("palladium_") and value is not None
+                 for key, value in json.load(config).items()))
+PYTHON
   [[ "$(stat -c '%a %U %G' "$agent_config")" == "$config_mode_before" ]] ||
     die "the upgrade changed agent configuration permissions"
   [[ "$(sha256sum < "$custom_state/state.json")" == "$state_before" ]] ||
