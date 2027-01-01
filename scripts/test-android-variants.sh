@@ -27,17 +27,20 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
-text, widget, attribute, checkable = sys.argv[1:]
+text, widget, attribute, state = sys.argv[1:]
 root = ET.fromstring(sys.stdin.read())
+parents = {child: parent for parent in root.iter("node") for child in parent}
 for node in root.iter("node"):
     if widget and node.get("class") != widget:
-        continue
-    if checkable and node.get("checkable") != "true":
         continue
     keys = (attribute,) if attribute else ("text", "content-desc")
     labels = (node.get(key, "") for key in keys)
     if any(label == text or (attribute != "text" and label.startswith((text + ", ", text + "\n")))
            for label in labels):
+        while state and node is not None and node.get(state) != "true":
+            node = parents.get(node)
+        if node is None or (state and node.get("enabled") != "true"):
+            continue
         left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
         print((left + right) // 2, (top + bottom) // 2)
         sys.exit()
