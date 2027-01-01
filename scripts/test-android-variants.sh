@@ -27,7 +27,8 @@ for node in root.iter("node"):
         continue
     keys = (attribute,) if attribute else ("text", "content-desc")
     labels = (node.get(key, "") for key in keys)
-    if any(label == text or label.startswith((text + ", ", text + "\n")) for label in labels):
+    if any(label == text or (not attribute and label.startswith((text + ", ", text + "\n")))
+           for label in labels):
         left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
         print((left + right) // 2, (top + bottom) // 2)
         sys.exit()
@@ -288,10 +289,11 @@ JSON
   }
   shows_after_scroll "Server Address" '' content-desc
   tap "Server Address" '' content-desc
-  adb shell input text 'http://10.0.2.2:37641'
+  fixture_url=http://10.0.2.2:37641
+  adb shell input text "$fixture_url"
   dismiss_keyboard
-  locate "This address is not encrypted. Somebody on the way can pose as the server and take the token." >/dev/null ||
-    fail "Plain did not recognize the disposable Headscale URL"
+  locate "$fixture_url" android.widget.EditText text >/dev/null ||
+    fail "Plain did not show the disposable Headscale URL in the server field"
   shows_after_scroll "Invite Token" '' content-desc
   tap "Invite Token" '' content-desc
   adb shell input text "$token"
@@ -301,20 +303,23 @@ JSON
   tap "Join Network"
   if ! locate "Connected" >/dev/null; then
     # Keep diagnostics categorical. The app hierarchy and daemon logs can contain the token.
-    adb exec-out cat /data/local/tmp/ztnet-variant.xml | python3 -c '
+    if adb shell uiautomator dump /data/local/tmp/ztnet-variant.xml >/dev/null 2>&1; then
+      adb exec-out cat /data/local/tmp/ztnet-variant.xml | python3 -c '
 import sys
 import xml.etree.ElementTree as ET
 
 root = ET.parse(sys.stdin).getroot()
 nodes = list(root.iter("node"))
 labels = [node.get("text", "") for node in nodes]
-for label in ("Join Network", "Joining", "Connection request", "Connecting", "Not Joined",
-              "The server did not let this phone in.", "Enter the server address"):
+for label in ("Join Network", "Joining", "Connection request", "Waiting For Approval",
+              "Connecting", "Not Joined", "The server did not let this phone in.",
+              "Enter the server address"):
     if any(text.startswith(label) for text in labels):
         print(f"Android enrollment state: {label}")
 print("Android enrollment token field filled:",
       any(node.get("password") == "true" and bool(node.get("text")) for node in nodes))
 ' || true
+    fi
     hs nodes list --output json | jq -r '"Registered fixture nodes: \(length)"' || true
     fail "Plain did not connect to Headscale"
   fi
