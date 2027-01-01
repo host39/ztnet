@@ -198,9 +198,40 @@ test("only legacy files can reach the system preview and Restore button", async 
     sent.push(backup);
     return preview;
   };
-  expect(await selectBackup(tagged, compare)).toEqual(tagged);
+  const picked = { handle: "opaque" };
+  const read = async (handle: string) => {
+    expect(handle).toBe(picked.handle);
+    return tagged;
+  };
+  expect(await selectBackup(picked, compare, read, () => true)).toEqual(tagged);
   expect(sent).toEqual([]);
   const backup = '{"version":1}';
-  expect(await selectBackup(backup, compare)).toEqual({ kind: "restore", backup, preview });
+  expect(await selectBackup(backup, compare, read, () => true)).toEqual({
+    kind: "restore",
+    backup,
+    preview,
+  });
   expect(sent).toEqual([backup]);
+});
+
+test("blur and refocus invalidate a late read-only preview", async () => {
+  let epoch = 0;
+  let focused = true;
+  const start = epoch;
+  const pending = selectBackup(
+    { handle: "opaque" },
+    async () => {
+      throw new Error("unexpected legacy preview");
+    },
+    async () => ({
+      kind: "preview_only",
+      preview: { created: "today", changes: ["rule"], skipped: [] },
+      mixed: false,
+    }),
+    () => focused && epoch === start
+  );
+  focused = false;
+  epoch++;
+  focused = true;
+  expect(await pending).toBeNull();
 });

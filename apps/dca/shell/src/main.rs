@@ -102,6 +102,8 @@ fn main() {
             open_sign_in,
             save_backup,
             open_backup,
+            #[cfg(target_os = "linux")]
+            preview_backup,
             options::options,
             options::set_options,
         ])
@@ -207,31 +209,45 @@ fn save_backup(app: AppHandle, backup: String) -> Result<bool, String> {
         .map_err(|error| format!("{}: {error}", path.display()))
 }
 
-/// Linux version 2 files return a read-only preview instead of their contents.
+/// Linux version 2 files return a one-shot selection handle instead of their contents.
 #[tauri::command(async)]
 fn open_backup(app: AppHandle) -> Result<Option<Value>, String> {
     use std::io::Read;
 
+    #[cfg(target_os = "linux")]
+    linux::preview::cancel();
     let picked = app
         .dialog()
         .file()
         .add_filter("ZTNET Backup", &["json"])
         .blocking_pick_file();
     let Some(file) = picked else { return Ok(None) };
+    #[cfg(target_os = "linux")]
+    let epoch = linux::preview::epoch();
     let path = file.into_path().map_err(|error| error.to_string())?;
     let mut text = String::new();
-    std::fs::File::open(&path)
-        .and_then(|file| file.take(MAX_BACKUP + 1).read_to_string(&mut text))
+    #[cfg(target_os = "linux")]
+    let file = linux::preview::regular(&path);
+    #[cfg(not(target_os = "linux"))]
+    let file = std::fs::File::open(&path);
+    file.and_then(|file| file.take(MAX_BACKUP + 1).read_to_string(&mut text))
         .map_err(|error| format!("{}: {error}", path.display()))?;
     if text.len() as u64 > MAX_BACKUP {
         return Err("The backup exceeds 1 MiB.".into());
     }
     #[cfg(target_os = "linux")]
-    return linux::preview::open(text, || {
+    let selected = linux::preview::select(text, epoch)?;
+    #[cfg(not(target_os = "linux"))]
+    let selected = Value::String(text);
+    Ok(Some(selected))
+}
+
+#[cfg(target_os = "linux")]
+#[tauri::command(async)]
+fn preview_backup(app: AppHandle, handle: String) -> Result<Option<Value>, String> {
+    linux::preview::preview(&handle, || {
         app.get_webview_window("main").is_some_and(|window| {
             window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false)
         })
-    });
-    #[cfg(not(target_os = "linux"))]
-    Ok(Some(Value::String(text)))
+    })
 }

@@ -4,6 +4,7 @@ import { useApp } from "@app/context";
 import { FirewallPage } from "@app/firewall-page";
 import { Mark } from "@app/icons";
 import {
+  type BackupFile,
   type BackupSelection,
   HOSTED,
   hostName,
@@ -44,8 +45,12 @@ export function Settings() {
   const [restore, setRestore] = useState<BackupSelection | null>(null);
   const [picking, setPicking] = useState(false);
   const selection = useRef(0);
+  const focusEpoch = useRef(0);
   useEffect(() => {
-    const clear = () => setRestore((item) => (item?.kind === "preview_only" ? null : item));
+    const clear = () => {
+      focusEpoch.current++;
+      setRestore((item) => (item?.kind === "preview_only" ? null : item));
+    };
     window.addEventListener("blur", clear);
     document.addEventListener("visibilitychange", clear);
     return () => {
@@ -84,19 +89,27 @@ export function Settings() {
       say(String(error));
     }
   };
-  const showBackup = (current: number, next: BackupSelection | null) => {
+  const showBackup = async (current: number, picked: BackupFile) => {
+    // The chooser may blur the window. Any later blur invalidates this preview, even after refocus.
+    const epoch = focusEpoch.current;
+    const focused = () => epoch === focusEpoch.current && !document.hidden && document.hasFocus();
+    const next = await selectBackup(
+      picked,
+      (backup) => ask<Preview>({ op: "preview", backup }),
+      (handle) => invoke<PreviewOnly | null>("preview_backup", { handle }),
+      focused
+    );
     if (current !== selection.current || !next) return;
-    if (next.kind === "preview_only" && (document.hidden || !document.hasFocus())) return;
+    if (next.kind === "preview_only" && !focused()) return;
     setRestore(next);
   };
   const pick = async () => {
     const current = ++selection.current;
     setPicking(true);
     try {
-      const picked = await invoke<string | PreviewOnly | null>("open_backup");
+      const picked = await invoke<BackupFile | null>("open_backup");
       if (current !== selection.current || picked === null) return;
-      const next = await selectBackup(picked, (backup) => ask<Preview>({ op: "preview", backup }));
-      showBackup(current, next);
+      await showBackup(current, picked);
     } catch (error) {
       if (current === selection.current) say(String(error));
     } finally {
