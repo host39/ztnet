@@ -269,12 +269,11 @@ JSON
   adb shell pm clear "$pkg" >/dev/null
   adb shell appops set "$pkg" ACTIVATE_VPN allow
   launch
+  if ! matches "Server Address" '' content-desc >/dev/null && matches "Self-Hosted" >/dev/null; then
+    tap "Self-Hosted"
+  fi
   if [[ -n $screens ]]; then
     mkdir -p "$screens"
-    adb exec-out screencap -p > "$screens/headscale-server-type.png"
-  fi
-  tap "Self-Hosted" android.widget.RadioButton
-  if [[ -n $screens ]]; then
     # Keep the form and accessibility tree before entering an enrollment token,
     # even when this build cannot find one of the inputs.
     if adb shell uiautomator dump /data/local/tmp/ztnet-variant.xml >/dev/null 2>&1; then
