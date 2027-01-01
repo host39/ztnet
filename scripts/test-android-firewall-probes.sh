@@ -19,7 +19,7 @@ fail() { echo "FAIL: $*" >&2; exit 1; }
 call() {
   local reply command="content call --uri content://$pkg.firewall --method $1"
   if [[ $# -gt 1 ]]; then command+=" --arg '$2'"; fi
-  reply=$(adb shell "$command" | tr -d '\r')
+  reply=$(adb shell "$command" | tr -d '\r') || return 1
   [[ $reply == *result=* ]] || { echo "$reply" >&2; return 1; }
   reply=${reply#*result=}
   printf '%s\n' "${reply%\}]}"
@@ -44,6 +44,16 @@ expect_probe() {
     --es address "$address" | tr -d '\r')
   grep -qx "Broadcast completed: result=$expected" <<< "$result" ||
     fail "$app connecting to $address expected probe result $expected: $result"
+}
+
+public_denials() {
+  # Only emit the matching count. Provider and parser errors can include raw Activity.
+  call activity 2>/dev/null | jq -se --arg app "$fixture" --arg dst "$public" '
+    select(length == 1) | .[0] | select(type == "array")
+    | map(select(.app == $app and .destination == $dst and .reason == "app") | .count)
+    | select(all(.[]; type == "number" and . > 0 and . == floor))
+    | add // 0
+  ' 2>/dev/null || fail "could not read the public probe denial count from Activity"
 }
 
 wait_mode() {
@@ -117,10 +127,14 @@ for attempt in first reconnect; do
   call start-vpn >/dev/null
   wait_mode firewall-only
   expect_probe "$peer" "$public" 20
+  # A failed exchange alone does not prove a rule blocked it. TCP retries can fold into one entry.
+  before=$(public_denials)
   expect_probe "$fixture" "$public" 21
+  after=$(public_denials)
+  (( after > before )) || fail "$attempt public probe produced no new app denial in Activity"
   expect_probe "$peer" "$lan" 20
   expect_probe "$fixture" "$lan" 20
-  echo "ok: $attempt legacy VPN blocks the app on public, and preserves LAN access"
+  echo "ok: $attempt legacy VPN records the public app block and preserves LAN access"
   call stop-vpn >/dev/null
   wait_mode off
 done
