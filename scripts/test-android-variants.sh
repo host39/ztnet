@@ -36,7 +36,7 @@ for node in root.iter("node"):
         continue
     keys = (attribute,) if attribute else ("text", "content-desc")
     labels = (node.get(key, "") for key in keys)
-    if any(label == text or (not attribute and label.startswith((text + ", ", text + "\n")))
+    if any(label == text or (attribute != "text" and label.startswith((text + ", ", text + "\n")))
            for label in labels):
         left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
         print((left + right) // 2, (top + bottom) // 2)
