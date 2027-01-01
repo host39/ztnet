@@ -13,9 +13,14 @@ if [[ -n ${ANDROID_HOME:-} ]]; then export PATH="$ANDROID_HOME/platform-tools:$P
 
 fail() { echo "FAIL: $*" >&2; exit 1; }
 
-matches() {
+dump_ui() {
+  adb shell 'if test -e /data/local/tmp/ztnet-variant.xml; then rm /data/local/tmp/ztnet-variant.xml; fi' || return 1
   adb shell uiautomator dump /data/local/tmp/ztnet-variant.xml >/dev/null 2>&1 || return 1
-  adb exec-out cat /data/local/tmp/ztnet-variant.xml | python3 -c '
+  adb exec-out cat /data/local/tmp/ztnet-variant.xml 2>/dev/null
+}
+
+matches_tree() {
+  python3 -c '
 import re
 import sys
 import xml.etree.ElementTree as ET
@@ -34,6 +39,12 @@ for node in root.iter("node"):
         sys.exit()
 sys.exit(1)
 ' "$1" "${2:-}" "${3:-}"
+}
+
+matches() {
+  local tree
+  tree=$(dump_ui) || return 1
+  matches_tree "$@" <<< "$tree"
 }
 
 locate() {
@@ -277,9 +288,7 @@ JSON
     mkdir -p "$screens"
     # Keep the form and accessibility tree before entering an enrollment token,
     # even when this build cannot find one of the inputs.
-    if adb shell uiautomator dump /data/local/tmp/ztnet-variant.xml >/dev/null 2>&1; then
-      adb exec-out cat /data/local/tmp/ztnet-variant.xml > "$screens/headscale-join.xml"
-    fi
+    dump_ui > "$screens/headscale-join.xml" || true
     adb exec-out screencap -p > "$screens/headscale-join.png"
   fi
   dismiss_keyboard() {
@@ -301,10 +310,44 @@ JSON
   dismiss_keyboard
   shows_after_scroll "Join Network"
   tap "Join Network"
-  if ! locate "Connected" >/dev/null; then
+  await_connection() {
+    local tree point x y
+    for _ in $(seq 15); do
+      if ! tree=$(dump_ui); then
+        sleep 1
+        continue
+      fi
+      if matches_tree "Connected" <<< "$tree" >/dev/null; then return 0; fi
+      if point=$(python3 -c '
+import re
+import sys
+import xml.etree.ElementTree as ET
+
+nodes = [node for node in ET.parse(sys.stdin).iter("node")
+         if node.get("package") == "com.android.vpndialogs"]
+if not any(node.get("text", "").casefold() == "connection request" for node in nodes):
+    sys.exit(1)
+for node in nodes:
+    if (node.get("resource-id") == "android:id/button1"
+            and node.get("enabled") == "true"):
+        left, top, right, bottom = map(int, re.findall(r"\d+", node.get("bounds")))
+        print((left + right) // 2, (top + bottom) // 2)
+        sys.exit(0)
+sys.exit(1)
+' <<< "$tree"); then
+        read -r x y <<< "$point"
+        if adb shell input tap "$x" "$y"; then
+          echo "Android VPN consent accepted on the disposable emulator"
+        fi
+      fi
+      sleep 1
+    done
+    return 1
+  }
+  if ! await_connection; then
     # Keep diagnostics categorical. The app hierarchy and daemon logs can contain the token.
-    if adb shell uiautomator dump /data/local/tmp/ztnet-variant.xml >/dev/null 2>&1; then
-      adb exec-out cat /data/local/tmp/ztnet-variant.xml | python3 -c '
+    if tree=$(dump_ui); then
+      python3 -c '
 import sys
 import xml.etree.ElementTree as ET
 
@@ -312,13 +355,18 @@ root = ET.parse(sys.stdin).getroot()
 nodes = list(root.iter("node"))
 labels = [node.get("text", "") for node in nodes]
 for label in ("Join Network", "Joining", "Connection request", "Waiting For Approval",
-              "Connecting", "Not Joined", "The server did not let this phone in.",
-              "Enter the server address"):
+              "Connecting", "Not Joined", "Off", "Continue",
+              "The server did not let this phone in.", "Enter the server address"):
     if any(text.startswith(label) for text in labels):
         print(f"Android enrollment state: {label}")
 print("Android enrollment token field filled:",
       any(node.get("password") == "true" and bool(node.get("text")) for node in nodes))
-' || true
+for package in ("io.github.host39.ztnet", "com.android.vpndialogs",
+                "com.android.permissioncontroller", "com.google.android.permissioncontroller",
+                "com.android.systemui"):
+    if any(node.get("package") == package for node in nodes):
+        print(f"Android enrollment window: {package}")
+' <<< "$tree" || true
     fi
     hs nodes list --output json | jq -r '"Registered fixture nodes: \(length)"' || true
     fail "Plain did not connect to Headscale"
