@@ -351,10 +351,13 @@ for package in ("io.github.host39.ztnet", "com.android.vpndialogs",
   [[ -n $node_id && -n $ipv4 && -n $ipv6 ]] || fail "Headscale did not assign both member addresses"
   locate "$ipv4" >/dev/null || fail "Plain did not show its assigned IPv4 address"
   locate "$ipv6" >/dev/null || fail "Plain did not show its assigned IPv6 address"
-  locate "Copy My IPv6" '' content-desc clickable >/dev/null || fail "Plain did not offer to copy its IPv6 address"
   if [[ -n $screens ]]; then
     adb exec-out screencap -p > "$screens/headscale-connected.png"
     dump_ui > "$screens/headscale-connected.xml" || true
+  fi
+  tap "Copy My IPv6" '' content-desc clickable
+  if [[ $(adb shell getprop ro.build.version.sdk | tr -d '\r') -lt 33 ]]; then
+    locate "Copied" >/dev/null || fail "Plain did not acknowledge copying its IPv6 address"
   fi
   tap "ZTNET" '' content-desc checkable
   locate "Off" >/dev/null || fail "Plain did not disconnect"
