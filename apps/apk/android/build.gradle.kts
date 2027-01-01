@@ -18,6 +18,9 @@ kotlin { compilerOptions { jvmTarget = JvmTarget.JVM_17 } }
 
 val ztnetVariants = listOf("plain", "headquarter", "full")
 val palladiumUi = findProject(":palladium-firewall-ui")
+val headquarterAgent = findProject(":headquarter-agent")
+val agentVariants = if (headquarterAgent == null) emptySet() else setOf("headquarter", "full")
+val headquarterAbis = listOf("armeabi-v7a", "arm64-v8a", "x86_64")
 
 android {
   ndkVersion = "23.1.7779620"
@@ -56,7 +59,12 @@ android {
     for (variant in ztnetVariants) {
       create(variant) {
         dimension = "version"
-        if (variant == "full") minSdk = 29
+        if (variant in agentVariants) {
+          minSdk = 31
+          ndk { abiFilters += headquarterAbis }
+        } else if (variant == "full") {
+          minSdk = 29
+        }
         buildConfigField("boolean", "HAS_FIREWALL", (variant == "full").toString())
         manifestPlaceholders["ztnetControlProvider"] =
             if (variant == "full") "io.github.host39.ztnet.FirewallProvider"
@@ -70,8 +78,17 @@ android {
       }
     }
   }
-  sourceSets.getByName("plain").kotlin.directories.add("src/networkOnly/java")
-  sourceSets.getByName("headquarter").kotlin.directories.add("src/networkOnly/java")
+  for (variant in ztnetVariants) {
+    sourceSets.getByName(variant) {
+      if (variant != "full") kotlin.directories.add("src/networkOnly/java")
+      if (variant in agentVariants) {
+        kotlin.directories.add("src/withHeadquarter/java")
+        manifest.srcFile("src/withHeadquarter/AndroidManifest.xml")
+      } else {
+        kotlin.directories.add("src/noHeadquarter/java")
+      }
+    }
+  }
   namespace = "com.tailscale.ipn"
 
   buildTypes {
@@ -139,6 +156,14 @@ dependencies {
   add("fullImplementation", files("libs/libtailscale.aar"))
   add("plainImplementation", files("libs/libtailscale-network.aar"))
   add("headquarterImplementation", files("libs/libtailscale-network.aar"))
+  headquarterAgent?.let { agent ->
+    for (abi in headquarterAbis) {
+      check(agent.file("build/jniLibs/$abi/libheadquarter.so").isFile) {
+        "Build Headquarter's $abi library with scripts/agent-android.sh before assembling the APK."
+      }
+    }
+    for (variant in agentVariants) add("${variant}Implementation", agent)
+  }
   if (palladiumUi != null) add("fullImplementation", palladiumUi)
 
   // Integration tests.

@@ -34,3 +34,23 @@ providers.environmentVariable("PALLADIUM_ANDROID_SOURCE").orNull?.let { checkout
   include(":palladium-firewall-ui")
   project(":palladium-firewall-ui").projectDir = library
 }
+
+providers.environmentVariable("HEADQUARTER_ANDROID_SOURCE").orNull?.let { checkout ->
+  val pinned = file("../headquarter.pin").readText().trim()
+  val revision =
+      providers
+          .exec { commandLine("git", "-C", checkout, "rev-parse", "HEAD") }
+          .standardOutput
+          .asText
+          .get()
+          .trim()
+  check(revision == pinned) {
+    "HEADQUARTER_ANDROID_SOURCE must be at the revision in headquarter.pin."
+  }
+  val library = file(checkout).resolve("apps/agent-android/agent")
+  check(library.resolve("build.gradle.kts").isFile) {
+    "HEADQUARTER_ANDROID_SOURCE must point to a Headquarter checkout."
+  }
+  include(":headquarter-agent")
+  project(":headquarter-agent").projectDir = library
+}

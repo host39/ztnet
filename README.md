@@ -64,6 +64,7 @@ ZTNET builds install and show as ZTNET, so they sit beside the official Tailscal
 | --- | --- | --- |
 | `android/build.gradle.kts` | `applicationId = "io.github.host39.ztnet"` and optional Plain, Headquarter, and Full build flavors | Each variant updates the same app and uses the same version code for a given release. The Gradle `namespace`, Kotlin and Java packages, and generated `R` and `BuildConfig` classes stay upstream's. |
 | `Makefile` | Build separate Full and network-only Go archives | Plain and Headquarter share the network-only archive. The existing debug and release targets build Full by default. |
+| `headquarter.pin`, `android/settings.gradle.kts`, `android/build.gradle.kts`, `Makefile` | Load the pinned Android agent module and its JNI libraries from a separate checkout | The experimental [agent build](docs/android.md#build-with-headquarter) targets Android 12 and the agent's three supported ABIs. The network-only version retains Android 8 support. |
 | `build-tags.sh` | Recognizes the same external Go toolchain setting as `tool/go` | Stock Go builds select library implementations that work with the stock runtime. The default Tailscale toolchain retains its own build tag. |
 | `docker/DockerFile.amd64-build`, `Makefile` | Uses Go 1.27.5 in the release build container and refreshes its cache tag | The container can build the pinned Palladium module with the same stock Go version that CI verifies. |
 | `.gitignore` | Ignores `android/.kotlin/` | Gradle writes local Kotlin cache files there. |
