@@ -2,9 +2,10 @@
 accepts enrollments over TLS, saves the agent's Enroll message and answers as a hub that awaits
 approval. It listens on 127.0.0.1 unless an address is given.
 
-    python3 -I scripts/test-linux-hub.py <port> <certificate> <key> <pin> <output> [address]
+    python3 -I scripts/test-linux-hub.py <port> <certificate> <key> <pin> <output> [address] [--read-only]
 """
 
+import argparse
 import gzip
 import json
 import socket
@@ -37,21 +38,29 @@ def read_request(tls):
 
 
 def main():
-    port, certificate, key, pin, output = sys.argv[1:6]
-    address = sys.argv[6] if len(sys.argv) > 6 else "127.0.0.1"
+    parser = argparse.ArgumentParser()
+    parser.add_argument("port", type=int)
+    parser.add_argument("certificate")
+    parser.add_argument("key")
+    parser.add_argument("pin")
+    parser.add_argument("output")
+    parser.add_argument("address", nargs="?", default="127.0.0.1")
+    parser.add_argument("--read-only", action="store_true")
+    args = parser.parse_args()
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
-    context.load_cert_chain(certificate, key)
-    server = socket.create_server((address, int(port)))
+    context.load_cert_chain(args.certificate, args.key)
+    server = socket.create_server((args.address, args.port))
     answer = json.dumps(
         {
             "device": "00000000-0000-4000-8000-000000000027",
             "state": "pending",
+            "read_only": args.read_only,
             "settings": {
                 "version": 1,
                 "interval": 900,
                 "wait": 0,
                 "policy": {"fields": [], "capabilities": []},
-                "pins": [pin],
+                "pins": [args.pin],
             },
         }
     ).encode()
@@ -62,7 +71,7 @@ def main():
                 line, body = read_request(tls)
                 if line.startswith("POST /agent/v1/enroll "):
                     print("hub: enrollment request", file=sys.stderr, flush=True)
-                    with open(output, "wb") as file:
+                    with open(args.output, "wb") as file:
                         file.write(body)
                     status, reply = b"200 OK", answer
                 else:
