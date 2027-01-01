@@ -1,0 +1,187 @@
+{
+  "capabilities": {
+    "ok": true,
+    "result": {
+      "version": 2,
+      "device": "device-1",
+      "permissions": [
+        "status.read",
+        "policy.read",
+        "destinations.read",
+        "activity.read",
+        "policy.manage",
+        "activity.manage",
+        "lifecycle.manage"
+      ],
+      "workload_kinds": ["application", "container"],
+      "cache": {
+        "enabled": true,
+        "status_ttl_seconds": 3600,
+        "rules_ttl_seconds": 3600,
+        "activity_ttl_seconds": 3600,
+        "max_memory_mb": 64,
+        "generation": "cache-policy-1"
+      },
+      "grant_generation": "admin-grant-1",
+      "policy_versions": [1, 2],
+      "revisions": {
+        "rules_revision": "rules-3",
+        "status_revision": "status-7",
+        "activity_generation": "activity-1",
+        "activity_sequence": "14"
+      }
+    }
+  },
+  "container_inventory": {
+    "ok": true,
+    "result": {
+      "workloads": [
+        {
+          "target": {
+            "kind": "container",
+            "id": "c1"
+          },
+          "runtime": "podman",
+          "owner_uid": 1001,
+          "incarnation": "instance-17",
+          "display_name": "worker",
+          "coverage": "unsupported",
+          "reason": "first_packet_unverified"
+        },
+        {
+          "target": {
+            "kind": "container",
+            "id": "c2"
+          },
+          "runtime": "podman",
+          "owner_uid": 1002,
+          "incarnation": null,
+          "display_name": "worker",
+          "coverage": "offline"
+        }
+      ],
+      "rules_revision": "rules-3",
+      "status_revision": "status-7"
+    }
+  },
+  "status": {
+    "ok": true,
+    "result": {
+      "on": true,
+      "rules_revision": "rules-3",
+      "status_revision": "status-7",
+      "activity_generation": "activity-1",
+      "activity_sequence": "14",
+      "enforcing": true
+    }
+  },
+  "rule_without_destination_grant": {
+    "ok": true,
+    "result": {
+      "rules": [
+        {
+          "target": {
+            "kind": "application",
+            "id": "example-browser"
+          },
+          "saved_mode": "limit",
+          "effective_mode": "limit",
+          "coverage": "active"
+        },
+        {
+          "target": {
+            "kind": "container",
+            "id": "c1"
+          },
+          "saved_mode": "limit",
+          "effective_mode": null,
+          "coverage": "unsupported",
+          "reason": "first_packet_unverified"
+        }
+      ],
+      "rules_revision": "rules-3",
+      "status_revision": "status-7"
+    }
+  },
+  "authorized_policy_read": {
+    "ok": true,
+    "result": {
+      "rules_revision": "rules-3",
+      "status_revision": "status-7",
+      "rules": [
+        {
+          "target": {
+            "kind": "application",
+            "id": "example-browser"
+          },
+          "saved_mode": "limit",
+          "effective_mode": "limit",
+          "sites": ["example.test"],
+          "coverage": "active"
+        },
+        {
+          "target": {
+            "kind": "container",
+            "id": "c1"
+          },
+          "saved_mode": "limit",
+          "effective_mode": null,
+          "sites": ["192.168.10.0/24", "example.test"],
+          "coverage": "unsupported",
+          "reason": "first_packet_unverified"
+        }
+      ]
+    }
+  },
+  "deny_viewer_activity": {
+    "ok": false,
+    "error": {
+      "code": "permission_denied",
+      "message": "Activity read access is required."
+    }
+  },
+  "status_without_activity_grant": {
+    "ok": true,
+    "result": {
+      "on": true,
+      "enforcing": true,
+      "rules_revision": "rules-3",
+      "status_revision": "status-7"
+    }
+  },
+  "status_during_remote_trial": {
+    "ok": true,
+    "result": {
+      "on": true,
+      "enforcing": true,
+      "rules_revision": "rules-3",
+      "status_revision": "status-8",
+      "pending": {
+        "revision": "pending-5",
+        "deadline": "2027-01-10T12:01:00Z",
+        "effective": true
+      }
+    }
+  },
+  "check_activity_versions_without_policy_or_status_grants": {
+    "ok": true,
+    "result": {
+      "version": 2,
+      "device": "device-1",
+      "grant_generation": "activity-grant-1",
+      "permissions": ["activity.read", "destinations.read"],
+      "cache": {
+        "enabled": true,
+        "status_ttl_seconds": 3600,
+        "rules_ttl_seconds": 3600,
+        "activity_ttl_seconds": 3600,
+        "max_memory_mb": 64,
+        "generation": "cache-policy-1"
+      },
+      "revisions": {
+        "activity_generation": "activity-1",
+        "activity_sequence": "14"
+      }
+    }
+  }
+}

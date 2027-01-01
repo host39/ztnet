@@ -3,12 +3,15 @@
 
 mod apps;
 mod origin;
+pub(crate) mod palladium;
+pub mod preview;
 mod program;
 
 use std::fs::OpenOptions;
 use std::io;
 use std::os::unix::fs::OpenOptionsExt;
 use std::os::unix::net::UnixStream;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use rustix::net::sockopt::socket_peercred;
@@ -20,6 +23,14 @@ pub const NOT_ALLOWED: &str = "You are not in the ztnet group yet. Sign out of t
 
 pub fn network(patience: Duration) -> io::Result<UnixStream> {
     connect("ZTNET_DESKTOP_SOCKET", "/run/ztnet-desktop.sock", patience)
+}
+
+pub(crate) static FIREWALL: LazyLock<palladium::Client> = LazyLock::new(palladium::Client::default);
+
+pub(crate) fn release_activity(exiting: bool) {
+    FIREWALL
+        .history
+        .release(exiting, || firewall(Duration::from_secs(1)));
 }
 
 pub fn firewall(patience: Duration) -> io::Result<UnixStream> {

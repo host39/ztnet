@@ -364,6 +364,9 @@ main {
 .help section > .row:first-of-type {
   border-top: 0;
 }
+.row bdi {
+  overflow-wrap: anywhere;
+}
 .row .title,
 strong {
   font-weight: 600;
@@ -693,6 +696,12 @@ select {
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+.history-filters {
+  align-items: flex-end;
+}
+.history-filters .field {
+  flex: 1 1 12rem;
 }
 .buttons.spread {
   justify-content: space-between;

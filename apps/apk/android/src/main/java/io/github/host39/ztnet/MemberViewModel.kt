@@ -247,6 +247,7 @@ class MemberViewModel(private val main: MainViewModel) : ViewModel() {
                 profile?.UserProfile?.let { it.DisplayName.ifEmpty { it.LoginName } }.orEmpty(),
             device = name.substringBefore('.').ifEmpty { hostName(app.getDeviceName()) },
             ipv4 = self?.primaryIPv4Address.orEmpty(),
+            ipv6 = self?.primaryIPv6Address.orEmpty(),
             joining = local.joining,
             requestedAt = local.requestedAt,
             switchLocked = MDMSettings.forceEnabled.flow.value.value,
