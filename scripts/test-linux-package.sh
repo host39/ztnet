@@ -188,7 +188,7 @@ grep -q "does not match the pinned release" error || die "unexpected error: $(ca
 check "an agent package that does not match the pin is refused"
 
 port=$((20000 + RANDOM % 20000))
-python3 -I /src/scripts/test-linux-hub.py "$port" hub.crt hub.key "$pin" enroll.json --read-only 2>hub.log &
+python3 -I /src/scripts/test-linux-hub.py --read-only -- "$port" hub.crt hub.key "$pin" enroll.json 2>hub.log &
 hub=$!
 trap 'kill "$hub" 2>/dev/null || true' EXIT
 for _ in $(seq 50); do

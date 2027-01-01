@@ -2,7 +2,7 @@
 accepts enrollments over TLS, saves the agent's Enroll message and answers as a hub that awaits
 approval. It listens on 127.0.0.1 unless an address is given.
 
-    python3 -I scripts/test-linux-hub.py <port> <certificate> <key> <pin> <output> [address] [--read-only]
+    python3 -I scripts/test-linux-hub.py [--read-only] -- <port> <certificate> <key> <pin> <output> [address]
 """
 
 import argparse
