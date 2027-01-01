@@ -290,6 +290,8 @@ JSON
   tap "Server Address" '' content-desc
   adb shell input text 'http://10.0.2.2:37641'
   dismiss_keyboard
+  locate "This address is not encrypted. Somebody on the way can pose as the server and take the token." >/dev/null ||
+    fail "Plain did not recognize the disposable Headscale URL"
   shows_after_scroll "Invite Token" '' content-desc
   tap "Invite Token" '' content-desc
   adb shell input text "$token"
@@ -297,7 +299,25 @@ JSON
   dismiss_keyboard
   shows_after_scroll "Join Network"
   tap "Join Network"
-  locate "Connected" >/dev/null || fail "Plain did not connect to Headscale"
+  if ! locate "Connected" >/dev/null; then
+    # Keep diagnostics categorical. The app hierarchy and daemon logs can contain the token.
+    adb exec-out cat /data/local/tmp/ztnet-variant.xml | python3 -c '
+import sys
+import xml.etree.ElementTree as ET
+
+root = ET.parse(sys.stdin).getroot()
+nodes = list(root.iter("node"))
+labels = [node.get("text", "") for node in nodes]
+for label in ("Join Network", "Joining", "Connection request", "Connecting", "Not Joined",
+              "The server did not let this phone in.", "Enter the server address"):
+    if any(text.startswith(label) for text in labels):
+        print(f"Android enrollment state: {label}")
+print("Android enrollment token field filled:",
+      any(node.get("password") == "true" and bool(node.get("text")) for node in nodes))
+' || true
+    hs nodes list --output json | jq -r '"Registered fixture nodes: \(length)"' || true
+    fail "Plain did not connect to Headscale"
+  fi
   member_node() {
     hs nodes list --output json |
       jq -er 'if length == 1 and .[0].user.name == "member" and ((.[0].tags // []) | length == 0)
