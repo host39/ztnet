@@ -4,6 +4,7 @@
 mod apps;
 mod origin;
 pub(crate) mod palladium;
+pub mod preview;
 mod program;
 
 use std::fs::OpenOptions;

@@ -18,6 +18,7 @@ import {
   pauseNote,
   quote,
   ruleOf,
+  selectBackup,
   serverUrl,
   siteOf,
 } from "@app/model";
@@ -187,4 +188,19 @@ describe("a firewall whose rules are gone", () => {
     const lost = { ...wall, status: { on: true, enforcing: true, damaged: "lost" as const } };
     expect(firewallState(lost)).toBe("Not Enforced");
   });
+});
+
+test("only legacy files can reach the system preview and Restore button", async () => {
+  const preview = { created: "today", changes: ["rule"], skipped: [] };
+  const tagged = { kind: "preview_only", preview, mixed: false } as const;
+  const sent: string[] = [];
+  const compare = async (backup: string) => {
+    sent.push(backup);
+    return preview;
+  };
+  expect(await selectBackup(tagged, compare)).toEqual(tagged);
+  expect(sent).toEqual([]);
+  const backup = '{"version":1}';
+  expect(await selectBackup(backup, compare)).toEqual({ kind: "restore", backup, preview });
+  expect(sent).toEqual([backup]);
 });

@@ -23,6 +23,7 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
         // systemd starts one for each connection to `/run/ztnet-desktop.sock`, which only root and
         // the `ztnet` group can open.
         ["desktop"] => desktop::serve(&Command { from_desktop: true }),
+        ["desktop-preview"] => backup::linux::desktop::run(),
         ["backup" | "restore", ..] => {
             if !nix::unistd::Uid::effective().is_root() {
                 return Err("run as root".into());

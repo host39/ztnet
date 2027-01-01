@@ -4,11 +4,14 @@ import { useApp } from "@app/context";
 import { FirewallPage } from "@app/firewall-page";
 import { Mark } from "@app/icons";
 import {
+  type BackupSelection,
   HOSTED,
   hostName,
   linkOf,
   networkName,
+  type PreviewOnly,
   pauseNote,
+  selectBackup,
   serverName,
   serverUrl,
 } from "@app/model";
@@ -27,7 +30,7 @@ import {
 import { ACCENTS, type Look, readLook, saveLook } from "@app/theme";
 import { getVersion } from "@tauri-apps/api/app";
 import { invoke } from "@tauri-apps/api/core";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ReactNode, useEffect, useRef, useState } from "react";
 
 type Options = { start_on_login: boolean; tray: boolean };
 type Open = "rename" | "leave" | null;
@@ -38,7 +41,19 @@ export function Settings() {
   const [look, setLook] = useState(readLook);
   const [version, setVersion] = useState("");
   const [open, setOpen] = useState<Open>(null);
-  const [restore, setRestore] = useState<{ backup: string; preview: Preview } | null>(null);
+  const [restore, setRestore] = useState<BackupSelection | null>(null);
+  const [picking, setPicking] = useState(false);
+  const selection = useRef(0);
+  useEffect(() => {
+    const clear = () => setRestore((item) => (item?.kind === "preview_only" ? null : item));
+    window.addEventListener("blur", clear);
+    document.addEventListener("visibilitychange", clear);
+    return () => {
+      selection.current++;
+      window.removeEventListener("blur", clear);
+      document.removeEventListener("visibilitychange", clear);
+    };
+  }, []);
   useEffect(() => {
     invoke<Options>("options").then(setOptions, say);
     getVersion().then(setVersion);
@@ -69,14 +84,23 @@ export function Settings() {
       say(String(error));
     }
   };
+  const showBackup = (current: number, next: BackupSelection | null) => {
+    if (current !== selection.current || !next) return;
+    if (next.kind === "preview_only" && (document.hidden || !document.hasFocus())) return;
+    setRestore(next);
+  };
   const pick = async () => {
+    const current = ++selection.current;
+    setPicking(true);
     try {
-      const backup = await invoke<string | null>("open_backup");
-      if (backup === null) return;
-      const preview = await ask<Preview>({ op: "preview", backup });
-      if (preview) setRestore({ backup, preview });
+      const picked = await invoke<string | PreviewOnly | null>("open_backup");
+      if (current !== selection.current || picked === null) return;
+      const next = await selectBackup(picked, (backup) => ask<Preview>({ op: "preview", backup }));
+      showBackup(current, next);
     } catch (error) {
-      say(String(error));
+      if (current === selection.current) say(String(error));
+    } finally {
+      if (current === selection.current) setPicking(false);
     }
   };
   return (
@@ -141,7 +165,9 @@ export function Settings() {
               <Button onClick={backUp}>Back Up</Button>
             </Row>
             <Row title="Restore" note="Replace them with a saved file, after a look at the changes">
-              <Button onClick={pick}>Restore</Button>
+              <Button onClick={pick} disabled={picking}>
+                {picking ? "Opening…" : "Restore"}
+              </Button>
             </Row>
           </Card>
         </div>
@@ -211,7 +237,7 @@ export function Settings() {
       {open === "leave" && network && (
         <Leave name={networkName(network)} onClose={() => setOpen(null)} />
       )}
-      {restore && <Restore {...restore} onClose={() => setRestore(null)} />}
+      {restore && <Restore selection={restore} onClose={() => setRestore(null)} />}
     </>
   );
 }
@@ -379,15 +405,8 @@ export function Leave({ name, onClose }: { name: string; onClose: () => void }) 
   );
 }
 
-function Restore({
-  backup,
-  preview,
-  onClose,
-}: {
-  backup: string;
-  preview: Preview;
-  onClose: () => void;
-}) {
+function Restore({ selection, onClose }: { selection: BackupSelection; onClose: () => void }) {
+  const { preview } = selection;
   const { ask, tell, say, go } = useApp();
   const [busy, setBusy] = useState(false);
   const same = preview.changes.length === 0;
@@ -399,10 +418,20 @@ function Restore({
     </ul>
   );
   return (
-    <Dialog title="Restore" onClose={onClose}>
+    <Dialog
+      title={selection.kind === "preview_only" ? "Backup Preview" : "Restore"}
+      onClose={onClose}
+    >
       <div className="dialog-body">
         <p className="note">Backup of {preview.created}</p>
         {same ? <p>This device already matches the backup.</p> : list(preview.changes)}
+        {selection.kind === "preview_only" && (
+          <Notice tone="warning">
+            {selection.mixed && "Restore network and trusted settings separately first. "}
+            To restore versioned firewall rules, run <code>sudo ztnet restore &lt;file&gt;</code> in
+            a terminal.
+          </Notice>
+        )}
         {preview.skipped.length > 0 && (
           <Notice tone="warning">
             Left out
@@ -411,14 +440,19 @@ function Restore({
         )}
       </div>
       <footer>
-        <Button onClick={onClose}>{same ? "Close" : "Cancel"}</Button>
-        {!same && (
+        <Button onClick={onClose}>
+          {same || selection.kind === "preview_only" ? "Close" : "Cancel"}
+        </Button>
+        {selection.kind === "restore" && !same && (
           <Button
             kind="primary"
             disabled={busy}
             onClick={async () => {
               setBusy(true);
-              const done = await ask<{ pending: number | null }>({ op: "restore", backup });
+              const done = await ask<{ pending: number | null }>({
+                op: "restore",
+                backup: selection.backup,
+              });
               // On Linux the restore ran in a service, which the firewall takes for a remote
               // session. Windows knows where the member sits, so there they confirm it.
               const waits = Boolean(done?.pending) && onWindows;

@@ -1,4 +1,6 @@
 //! The terminal owns a versioned trial until the user resolves it.
+pub mod desktop;
+
 use std::io::{self, IsTerminal, Write};
 use std::os::fd::AsFd;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};

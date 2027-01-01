@@ -69,6 +69,15 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            #[cfg(target_os = "linux")]
+            if matches!(
+                event,
+                WindowEvent::Focused(false)
+                    | WindowEvent::CloseRequested { .. }
+                    | WindowEvent::Destroyed
+            ) {
+                linux::preview::cancel();
+            }
             if let WindowEvent::CloseRequested { api, .. } = event
                 // On macOS an app stays without its window, and the Dock brings it back.
                 && (cfg!(target_os = "macos") || tray::exists(window.app_handle()))
@@ -104,6 +113,7 @@ fn main() {
         #[cfg(target_os = "linux")]
         if let tauri::RunEvent::Exit = _event {
             linux::release_activity(true);
+            linux::preview::cancel();
         }
         // A click on the app in the Dock.
         #[cfg(target_os = "macos")]
@@ -135,6 +145,8 @@ fn refresh(watcher: State<'_, Watcher>) {
 
 #[tauri::command(async)]
 fn network(request: Value, watcher: State<'_, Watcher>) -> Result<Value, String> {
+    #[cfg(target_os = "linux")]
+    linux::preview::network(&request)?;
     let result = helper::network(&request);
     watcher.refresh();
     result
@@ -195,9 +207,9 @@ fn save_backup(app: AppHandle, backup: String) -> Result<bool, String> {
         .map_err(|error| format!("{}: {error}", path.display()))
 }
 
-/// Asks for a backup file and returns its text, or nothing when the member chose none.
+/// Linux version 2 files return a read-only preview instead of their contents.
 #[tauri::command(async)]
-fn open_backup(app: AppHandle) -> Result<Option<String>, String> {
+fn open_backup(app: AppHandle) -> Result<Option<Value>, String> {
     use std::io::Read;
 
     let picked = app
@@ -209,7 +221,17 @@ fn open_backup(app: AppHandle) -> Result<Option<String>, String> {
     let path = file.into_path().map_err(|error| error.to_string())?;
     let mut text = String::new();
     std::fs::File::open(&path)
-        .and_then(|file| file.take(MAX_BACKUP).read_to_string(&mut text))
-        .map(|_| Some(text))
-        .map_err(|error| format!("{}: {error}", path.display()))
+        .and_then(|file| file.take(MAX_BACKUP + 1).read_to_string(&mut text))
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    if text.len() as u64 > MAX_BACKUP {
+        return Err("The backup exceeds 1 MiB.".into());
+    }
+    #[cfg(target_os = "linux")]
+    return linux::preview::open(text, || {
+        app.get_webview_window("main").is_some_and(|window| {
+            window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false)
+        })
+    });
+    #[cfg(not(target_os = "linux"))]
+    Ok(Some(Value::String(text)))
 }
