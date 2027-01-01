@@ -41,6 +41,8 @@ With Palladium stopped or absent, the Linux backup omits `firewall` and restore 
 
 ### Restoring versioned Palladium rules
 
+On Linux, **Settings → Restore** shows a read-only preview of version 2 files. Palladium checks access for the signed-in member. Only network and trusted settings go to the ZTNET system service. Switching away from the window clears the preview.
+
 Use `sudo ztnet restore <file>` in a terminal. The network and trusted settings must already match the backup. ZTNET refuses a combined change before importing any rules. You can still restore a network-only backup independently. Desktop restore, `--yes` and standard input cannot approve versioned rule changes.
 
 1. Review the changes, then type `yes`. Palladium can save immediately on a local console.

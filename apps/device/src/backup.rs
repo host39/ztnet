@@ -780,23 +780,30 @@ fn confirmed(source: &str) -> Result<bool, String> {
     Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
 }
 
+fn rule_changes(old_rules: &Rules, new_rules: &Rules) -> Vec<String> {
+    let mut lines = Vec::new();
+    let find = |rules: &Rules, app: &str| rules.apps.iter().find(|rule| rule.app == app).cloned();
+    for rule in &new_rules.apps {
+        let old = find(old_rules, &rule.app);
+        if old.as_ref() != Some(rule) {
+            let old = old.map_or_else(|| "no rule".into(), |old| describe(&old));
+            lines.push(format!("{}: {old} -> {}", rule.app, describe(rule)));
+        }
+    }
+    for rule in &old_rules.apps {
+        if find(new_rules, &rule.app).is_none() {
+            lines.push(format!("{}: {} -> no rule", rule.app, describe(rule)));
+        }
+    }
+
+    lines
+}
+
 /// What a restore changes, one line each.
 fn differences(now: &Backup, wanted: &Backup) -> Vec<String> {
     let mut lines = Vec::new();
-    let find = |rules: &Rules, app: &str| rules.apps.iter().find(|rule| rule.app == app).cloned();
     if let Some((old_rules, new_rules)) = now.firewall.as_ref().zip(wanted.firewall.as_ref()) {
-        for rule in &new_rules.apps {
-            let old = find(old_rules, &rule.app);
-            if old.as_ref() != Some(rule) {
-                let old = old.map_or_else(|| "no rule".into(), |old| describe(&old));
-                lines.push(format!("{}: {old} -> {}", rule.app, describe(rule)));
-            }
-        }
-        for rule in &old_rules.apps {
-            if find(new_rules, &rule.app).is_none() {
-                lines.push(format!("{}: {} -> no rule", rule.app, describe(rule)));
-            }
-        }
+        lines = rule_changes(old_rules, new_rules);
     }
     let switch = |on: bool| if on { "on" } else { "off" }.to_string();
     let or_none = |text: String| if text.is_empty() { "none".into() } else { text };

@@ -367,6 +367,7 @@ out=$("$helper" restore --yes "$work/backup")
 holds "restore skips missing Palladium" "$out" "Firewall rules: Palladium is unavailable to this session."
 same "restore still restores the network" "$(jq -r '.prefs.ExitNodeID' "$work/tailscaled.json")" n2
 
+python3 -I "$ROOT/scripts/test-backup-preview.py" "$helper" "$work/mixed-backup"
 python3 -I "$ROOT/scripts/test-backup-restore.py" "$helper" "$work" mock
 [[ ! -e "$work/state/wrapper-checks" ]] || die "versioned restore triggered a trusted check"
 
