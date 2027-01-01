@@ -27,10 +27,12 @@ import re
 import sys
 import xml.etree.ElementTree as ET
 
-text, widget, attribute = sys.argv[1:]
+text, widget, attribute, checkable = sys.argv[1:]
 root = ET.fromstring(sys.stdin.read())
 for node in root.iter("node"):
     if widget and node.get("class") != widget:
+        continue
+    if checkable and node.get("checkable") != "true":
         continue
     keys = (attribute,) if attribute else ("text", "content-desc")
     labels = (node.get(key, "") for key in keys)
@@ -40,7 +42,7 @@ for node in root.iter("node"):
         print((left + right) // 2, (top + bottom) // 2)
         sys.exit()
 sys.exit(1)
-' "$1" "${2:-}" "${3:-}" <<< "$tree"
+' "$1" "${2:-}" "${3:-}" "${4:-}" <<< "$tree"
 }
 
 locate() {
@@ -344,10 +346,13 @@ for package in ("io.github.host39.ztnet", "com.android.vpndialogs",
   read -r node_id address <<< "$registered"
   [[ -n $node_id && -n $address ]] || fail "Headscale did not assign a device ID and IPv4 address"
   locate "$address" >/dev/null || fail "Plain did not show its assigned member address"
-  if [[ -n $screens ]]; then adb exec-out screencap -p > "$screens/headscale-connected.png"; fi
-  tap "ZTNET" android.widget.Switch
+  if [[ -n $screens ]]; then
+    adb exec-out screencap -p > "$screens/headscale-connected.png"
+    dump_ui > "$screens/headscale-connected.xml" || true
+  fi
+  tap "ZTNET" '' content-desc checkable
   locate "Off" >/dev/null || fail "Plain did not disconnect"
-  tap "ZTNET" android.widget.Switch
+  tap "ZTNET" '' content-desc checkable
   locate "Connected" >/dev/null || fail "Plain did not reconnect"
   locate "$address" >/dev/null || fail "Plain did not keep its member address"
   [[ $(member_node) == "$registered" ]] || fail "Reconnecting changed the device registered in Headscale"
