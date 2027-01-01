@@ -1,8 +1,12 @@
 # Local Development Skills
 
-A copy of release 4 of the development guidance in DotMCP (`atb00ker/dotmcp`), from commit `c39fdf05ae3579776a33f5c97c088a0366a0679745f462c7462ea72b89275c22`.
+A copy of release 8 of the development guidance in DotMCP (`atb00ker/dotmcp`), from commit `485107f0ed7bf27feaf55577138daaba9eb8766ad1b6a7cac1009319b7714314` of 2027-01-01.
 
 Do not edit the files listed here. Change them in DotMCP, which refreshes this copy. Skills that are not listed belong to this repository.
+
+## Left Out
+
+This repository is public, so the copy leaves out the security audit skill, every row and sentence that points to it, the list of decoded words in the Voice Input section of `shared/WRITING.md`, and start prompts that only the source needs.
 
 ## Versions
 
@@ -14,7 +18,7 @@ Do not edit the files listed here. Change them in DotMCP, which refreshes this c
 | `development/projects/host39/LOGOS.md` | 1 |
 | `development/skills/bootstrap-project` | 1 |
 | `development/skills/brand-kit-workflow` | 1 |
-| `development/skills/build-tickets` | 2 |
+| `development/skills/build-tickets` | 3 |
 | `development/skills/code-quality` | 2 |
 | `development/skills/create-tickets` | 1 |
 | `development/skills/dependency-updates` | 1 |
@@ -22,15 +26,16 @@ Do not edit the files listed here. Change them in DotMCP, which refreshes this c
 | `development/skills/product-ui` | 1 |
 | `development/skills/read-github` | 2 |
 | `development/skills/review-accessibility` | 1 |
-| `development/skills/review-project` | 2 |
+| `development/skills/review-project` | 5 |
 | `development/skills/run-checks` | 1 |
 | `development/skills/security-check` | 1 |
 | `development/skills/shape-idea` | 1 |
 | `development/skills/ship-change` | 2 |
 | `development/skills/test-desktop-web` | 1 |
 | `development/skills/test-mobile-screens` | 1 |
-| `shared/MODELS.md` | 1 |
+| `shared/MODELS.md` | 2 |
 | `shared/WRITING.md` | 1 |
+| `shared/skills/claude-efficiency` | 1 |
 | `shared/skills/claude-model-routing` | 1 |
 | `shared/skills/codex-model-routing` | 1 |
 
@@ -49,6 +54,8 @@ Paths are relative to this directory.
 - [`skills/brand-kit-workflow/SKILL.md`](skills/brand-kit-workflow/SKILL.md)
 - [`skills/build-tickets/CHECKPOINT.md`](skills/build-tickets/CHECKPOINT.md)
 - [`skills/build-tickets/SKILL.md`](skills/build-tickets/SKILL.md)
+- [`skills/claude-efficiency/RESEARCH.md`](skills/claude-efficiency/RESEARCH.md)
+- [`skills/claude-efficiency/SKILL.md`](skills/claude-efficiency/SKILL.md)
 - [`skills/claude-model-routing/SKILL.md`](skills/claude-model-routing/SKILL.md)
 - [`skills/code-quality/ARCHITECTURE.md`](skills/code-quality/ARCHITECTURE.md)
 - [`skills/code-quality/CLEANUP.md`](skills/code-quality/CLEANUP.md)

@@ -69,6 +69,15 @@ fn main() {
             Ok(())
         })
         .on_window_event(|window, event| {
+            #[cfg(target_os = "linux")]
+            if matches!(
+                event,
+                WindowEvent::Focused(false)
+                    | WindowEvent::CloseRequested { .. }
+                    | WindowEvent::Destroyed
+            ) {
+                linux::preview::cancel();
+            }
             if let WindowEvent::CloseRequested { api, .. } = event
                 // On macOS an app stays without its window, and the Dock brings it back.
                 && (cfg!(target_os = "macos") || tray::exists(window.app_handle()))
@@ -93,6 +102,8 @@ fn main() {
             open_sign_in,
             save_backup,
             open_backup,
+            #[cfg(target_os = "linux")]
+            preview_backup,
             options::options,
             options::set_options,
         ])
@@ -101,6 +112,11 @@ fn main() {
         std::process::exit(1);
     };
     app.run(|_app, _event| {
+        #[cfg(target_os = "linux")]
+        if let tauri::RunEvent::Exit = _event {
+            linux::preview::cancel();
+            linux::release_activity(true);
+        }
         // A click on the app in the Dock.
         #[cfg(target_os = "macos")]
         if let tauri::RunEvent::Reopen { .. } = _event {
@@ -131,6 +147,8 @@ fn refresh(watcher: State<'_, Watcher>) {
 
 #[tauri::command(async)]
 fn network(request: Value, watcher: State<'_, Watcher>) -> Result<Value, String> {
+    #[cfg(target_os = "linux")]
+    linux::preview::network(&request)?;
     let result = helper::network(&request);
     watcher.refresh();
     result
@@ -138,8 +156,14 @@ fn network(request: Value, watcher: State<'_, Watcher>) -> Result<Value, String>
 
 #[cfg(not(target_os = "macos"))]
 #[tauri::command(async)]
-fn firewall(request: Value, watcher: State<'_, Watcher>) -> Result<Value, String> {
-    let result = helper::firewall(&request);
+fn firewall(request: Value, watcher: State<'_, Watcher>) -> Result<Value, Value> {
+    #[cfg(target_os = "linux")]
+    if request.get("version").is_some() {
+        return linux::FIREWALL.read(request, || {
+            linux::firewall(std::time::Duration::from_secs(12))
+        });
+    }
+    let result = helper::firewall(&request).map_err(Value::String);
     watcher.refresh();
     result
 }
@@ -185,21 +209,45 @@ fn save_backup(app: AppHandle, backup: String) -> Result<bool, String> {
         .map_err(|error| format!("{}: {error}", path.display()))
 }
 
-/// Asks for a backup file and returns its text, or nothing when the member chose none.
+/// Linux version 2 files return a one-shot selection handle instead of their contents.
 #[tauri::command(async)]
-fn open_backup(app: AppHandle) -> Result<Option<String>, String> {
+fn open_backup(app: AppHandle) -> Result<Option<Value>, String> {
     use std::io::Read;
 
+    #[cfg(target_os = "linux")]
+    linux::preview::cancel();
     let picked = app
         .dialog()
         .file()
         .add_filter("ZTNET Backup", &["json"])
         .blocking_pick_file();
     let Some(file) = picked else { return Ok(None) };
+    #[cfg(target_os = "linux")]
+    let epoch = linux::preview::epoch();
     let path = file.into_path().map_err(|error| error.to_string())?;
     let mut text = String::new();
-    std::fs::File::open(&path)
-        .and_then(|file| file.take(MAX_BACKUP).read_to_string(&mut text))
-        .map(|_| Some(text))
-        .map_err(|error| format!("{}: {error}", path.display()))
+    #[cfg(target_os = "linux")]
+    let file = linux::preview::regular(&path);
+    #[cfg(not(target_os = "linux"))]
+    let file = std::fs::File::open(&path);
+    file.and_then(|file| file.take(MAX_BACKUP + 1).read_to_string(&mut text))
+        .map_err(|error| format!("{}: {error}", path.display()))?;
+    if text.len() as u64 > MAX_BACKUP {
+        return Err("The backup exceeds 1 MiB.".into());
+    }
+    #[cfg(target_os = "linux")]
+    let selected = linux::preview::select(text, epoch)?;
+    #[cfg(not(target_os = "linux"))]
+    let selected = Value::String(text);
+    Ok(Some(selected))
+}
+
+#[cfg(target_os = "linux")]
+#[tauri::command(async)]
+fn preview_backup(app: AppHandle, handle: String) -> Result<Option<Value>, String> {
+    linux::preview::preview(&handle, || {
+        app.get_webview_window("main").is_some_and(|window| {
+            window.is_visible().unwrap_or(false) && window.is_focused().unwrap_or(false)
+        })
+    })
 }

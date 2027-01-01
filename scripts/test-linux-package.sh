@@ -9,6 +9,7 @@
 #   stand-in hub, while network-only setup bypasses the agent lock;
 # - the device policy offers `logs.journal` and `net.tailnet`;
 # - an optional second fixture package upgrades the agent without changing its enrollment or Palladium access.
+# - setup checks the service is active when a systemd start command succeeds.
 #
 #   scripts/test-linux-package.sh <headquarter-agent.deb> <ztnet-firewalld> [image] [upgrade-fixture.deb]
 #
@@ -187,7 +188,7 @@ grep -q "does not match the pinned release" error || die "unexpected error: $(ca
 check "an agent package that does not match the pin is refused"
 
 port=$((20000 + RANDOM % 20000))
-python3 -I /src/scripts/test-linux-hub.py "$port" hub.crt hub.key "$pin" enroll.json 2>hub.log &
+python3 -I /src/scripts/test-linux-hub.py "$port" hub.crt hub.key "$pin" enroll.json --read-only 2>hub.log &
 hub=$!
 trap 'kill "$hub" 2>/dev/null || true' EXIT
 for _ in $(seq 50); do
@@ -233,8 +234,16 @@ check "concurrent fresh setups enroll once, and the agent lock is ignored by net
 [[ "$(stat -c '%a %U %G' /etc/headquarter-agent/config.json)" == "640 root headquarter-agent" ]] ||
   die "the agent config has the wrong owner or mode"
 grep -q "\"hub\": \"127.0.0.1:$port\"" /etc/headquarter-agent/config.json || die "the config names no hub"
-[[ "$(stat -c %U /var/lib/headquarter-agent/state.json)" == headquarter-agent ]] ||
+agent_state=/var/lib/headquarter-agent
+[[ "$(stat -c %U "$agent_state/state.json")" == headquarter-agent ]] ||
   die "the agent is not enrolled as its own user"
+python3 -I - "$agent_state/state.json" <<'PYTHON' || die "the agent did not keep the read-only enrollment"
+import json, sys
+with open(sys.argv[1]) as state:
+    sys.exit(0 if json.load(state).get("read_only") is True else 1)
+PYTHON
+state_before=$(sha256sum < "$agent_state/state.json")
+expected_status=$(runuser -u headquarter-agent -- headquarter-agent status)
 python3 -I - enroll.json <<'PYTHON' || die "the enrollment policy lacks a field"
 import json, sys
 policy = json.load(open(sys.argv[1]))["policy"]
@@ -260,6 +269,8 @@ PATH="$work/no-download:$PATH" ztnet setup --auth-key-file auth-key \
 grep -q "reusing the installed Headquarter agent" again || die "a second setup did not reuse the agent"
 grep -q "already enrolled" again || die "a second setup enrolled again"
 [[ ! -e download-attempted ]] || die "a second setup tried to download the agent"
+[[ "$(sha256sum < "$agent_state/state.json")" == "$state_before" ]] ||
+  die "a second setup changed the read-only enrollment"
 check "a second setup reuses the installed pinned agent and keeps its enrollment"
 
 if ztnet setup --auth-key-file auth-key --hub "127.0.0.1:$port" --enroll-token-file unused-token \
@@ -269,10 +280,8 @@ fi
 grep -q "does not match the pinned release" error || die "unexpected error: $(cat error)"
 check "an explicit package is verified even when the pinned version is installed"
 
-agent_state=/var/lib/headquarter-agent
 custom_state=/var/lib/headquarter-agent-custom
 agent_config=/etc/headquarter-agent/config.json
-expected_status=$(runuser -u headquarter-agent -- headquarter-agent status)
 mv "$agent_state" "$custom_state"
 printf '{ "hub": "127.0.0.1:%s", "state": "%s" }\n' "$port" "$custom_state" > "$agent_config"
 PATH="$work/no-download:$PATH" ztnet setup --auth-key-file auth-key \
@@ -313,7 +322,6 @@ if [[ -n $upgrade ]]; then
   printf '{"version":1,"principals":[]}\n' > "$grants"
   config_before=$(sha256sum "$agent_config")
   config_mode_before=$(stat -c '%a %U %G' "$agent_config")
-  state_before=$(sha256sum "$custom_state/state.json")
   grants_before=$(sha256sum "$grants")
   ztnet setup --auth-key-file auth-key --hub "127.0.0.1:$port" --enroll-token-file unused-token \
     --agent-package "$upgrade" > upgraded
@@ -325,15 +333,43 @@ if [[ -n $upgrade ]]; then
   [[ "$(sha256sum "$agent_config")" == "$config_before" ]] || die "the upgrade changed the agent configuration"
   [[ "$(stat -c '%a %U %G' "$agent_config")" == "$config_mode_before" ]] ||
     die "the upgrade changed agent configuration permissions"
-  [[ "$(sha256sum "$custom_state/state.json")" == "$state_before" ]] || die "the upgrade rewrote enrollment state"
+  [[ "$(sha256sum < "$custom_state/state.json")" == "$state_before" ]] ||
+    die "the upgrade changed the read-only enrollment"
   [[ "$(sha256sum "$grants")" == "$grants_before" ]] || die "the upgrade changed Palladium grants"
   if id -nG headquarter-agent | tr ' ' '\n' | grep -Fxq palladium; then
     die "the upgrade added the agent to the Palladium group"
   fi
   [[ "$(grep -cFx "hub: enrollment request" hub.log)" == 1 ]] || die "the upgrade attempted to enroll again"
-  check "the newer fixture replaces the package and preserves enrollment, configuration and Palladium access"
+  check "the newer fixture preserves read-only enrollment, configuration and Palladium access"
 fi
 
+mkdir -p /run/systemd
+mkdir fake-systemd /run/systemd/system
+cat > fake-systemd/systemctl <<'STUB'
+#!/bin/sh
+case "$*" in
+  'enable --now headquarter-agent.service') touch service-start-requested ;;
+  'is-active --quiet headquarter-agent.service')
+    rm service-start-requested && [ "$ZTNET_TEST_AGENT_ACTIVE" = yes ]
+    ;;
+  *) exit 2 ;;
+esac
+STUB
+chmod 0755 fake-systemd/systemctl
+if ZTNET_TEST_AGENT_ACTIVE=no PATH="$work/fake-systemd:$work/no-download:$PATH" \
+  ztnet setup --auth-key-file auth-key --hub "127.0.0.1:$port" --enroll-token-file unused-token \
+  > inactive 2>error; then
+  die "setup reported success when the Headquarter service was skipped"
+fi
+grep -q "systemctl status headquarter-agent.service" error || die "unexpected error: $(cat error)"
+ZTNET_TEST_AGENT_ACTIVE=yes PATH="$work/fake-systemd:$work/no-download:$PATH" \
+  ztnet setup --auth-key-file auth-key --hub "127.0.0.1:$port" --enroll-token-file unused-token \
+  > active
+rmdir /run/systemd/system
+[[ "$(runuser -u headquarter-agent -- headquarter-agent status)" == "$expected_status" ]] ||
+  die "the service check changed the enrollment"
+[[ "$(grep -cFx "hub: enrollment request" hub.log)" == 1 ]] || die "the service check enrolled again"
+check "setup checks whether systemd started the Headquarter service and keeps enrollment"
 
 apt-get purge -qq --yes ztnet >/dev/null
 ! installed ztnet || die "ztnet is still installed"

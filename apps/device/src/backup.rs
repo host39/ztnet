@@ -14,13 +14,18 @@ use serde_json::{Value, json};
 
 use crate::cli::{complain, say, timestamp};
 use crate::control::{Changed, Damage, Request, Status};
-use crate::device::Device;
+use crate::device::{Device, FirewallRulesUse};
 use crate::platform::{self, PLATFORM};
 use crate::rules::{AppRule, Mode, Rules};
 use crate::tailscaled::local_api;
 
+#[cfg(target_os = "linux")]
+pub mod linux;
+
 const FORMAT: &str = "ztnet-backup";
 const VERSION: u64 = 1;
+#[cfg(target_os = "linux")]
+const VERSIONED_FIREWALL_BACKUP: u64 = 2;
 const MAX_SIZE: u64 = 1 << 20;
 /// What an empty control server address means to tailscaled.
 const HOSTED: &str = "https://controlplane.tailscale.com";
@@ -38,15 +43,23 @@ ask. After a reinstall sign in first (`ztnet setup`), then restore.";
 /// The backup file; Android reads and writes the same format for its own platform.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Backup {
+struct Backup<F = Rules> {
     format: String,
     version: u64,
     platform: String,
     created: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    firewall: Option<Rules>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    firewall: Option<F>,
     trusted: Trusted,
     network: Network,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+pub(crate) enum FirewallBackup {
+    Legacy(Rules),
+    #[cfg(target_os = "linux")]
+    Versioned(Value),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -91,6 +104,11 @@ fn parse(text: &str) -> Result<Backup, String> {
     if value["format"] != FORMAT {
         return Err("not a ZTNET backup".into());
     }
+    #[cfg(target_os = "linux")]
+    if value["version"] == VERSIONED_FIREWALL_BACKUP {
+        versioned(text, &value)?;
+        return Err("Use the Linux terminal to restore versioned Palladium policy.".into());
+    }
     if value["version"] != VERSION {
         return Err(format!("unknown format version {}", value["version"]));
     }
@@ -100,15 +118,40 @@ fn parse(text: &str) -> Result<Backup, String> {
     if !cfg!(target_os = "linux") || value.get("firewall").is_some() {
         require_firewall_apps(&value["firewall"])?;
     }
-    let backup: Backup = serde_json::from_value(value).map_err(|error| error.to_string())?;
+    let backup: Backup = serde_json::from_str(text).map_err(|error| error.to_string())?;
     if let Some(rules) = &backup.firewall {
         rules.validate().map_err(|error| error.to_string())?;
     }
-    if backup.created.chars().any(char::is_control) {
-        return Err("its date is not allowed".into());
+    backup.validate_settings()?;
+    Ok(backup)
+}
+
+impl<F> Backup<F> {
+    fn validate_settings(&self) -> Result<(), String> {
+        if self.created.chars().any(char::is_control) {
+            return Err("its date is not allowed".into());
+        }
+        self.trusted.validate()?;
+        self.network.validate()
     }
-    backup.trusted.validate()?;
-    backup.network.validate()?;
+}
+
+#[cfg(target_os = "linux")]
+fn versioned(text: &str, value: &Value) -> Result<Backup<crate::palladium::RulesExport>, String> {
+    if value["platform"] != PLATFORM {
+        return Err(format!("made on {}, not {PLATFORM}", value["platform"]));
+    }
+    let backup: Backup<crate::palladium::RulesExport> =
+        serde_json::from_str(text).map_err(|error| error.to_string())?;
+    let firewall = backup
+        .firewall
+        .as_ref()
+        .ok_or("it has no versioned firewall policy")?;
+    firewall.validate(&value["firewall"])?;
+    if firewall.is_legacy() {
+        return Err("format version 2 requires versioned firewall policy".into());
+    }
+    backup.validate_settings()?;
     Ok(backup)
 }
 
@@ -435,17 +478,18 @@ fn private(path: &Path) -> io::Result<File> {
     Ok(file)
 }
 
-fn firewall_rules(device: &impl Device) -> Result<Option<Rules>, String> {
-    device
-        .optional_firewall(Request::Rules)?
-        .map(|rules| {
-            read_firewall_rules(rules)
-                .map_err(|error| format!("cannot read the current firewall rules: {error}"))
-        })
-        .transpose()
+fn firewall_rules(device: &impl Device, usage: FirewallRulesUse) -> Result<Option<Rules>, String> {
+    match device.backup_firewall_rules(usage)? {
+        None => Ok(None),
+        Some(FirewallBackup::Legacy(rules)) => Ok(Some(rules)),
+        #[cfg(target_os = "linux")]
+        Some(FirewallBackup::Versioned(_)) => Err(
+            "Restoring firewall rules to this Palladium service requires a versioned confirmation session.".into(),
+        ),
+    }
 }
 
-fn read_firewall_rules(value: Value) -> Result<Rules, String> {
+pub(crate) fn read_firewall_rules(value: Value) -> Result<Rules, String> {
     require_firewall_apps(&value)?;
     let rules: Rules = serde_json::from_value(value).map_err(|error| error.to_string())?;
     rules.validate().map_err(|error| error.to_string())?;
@@ -475,11 +519,11 @@ fn replace_firewall(rules: &Rules, device: &impl Device) -> Result<Option<u64>, 
     Ok(changed.pending)
 }
 
-fn current(
+fn current<F>(
     files: &TrustedFiles,
     tailscaled: &Tailscaled,
-    device: &impl Device,
-) -> Result<Backup, String> {
+    firewall: Option<F>,
+) -> Result<Backup<F>, String> {
     let trusted = files.read()?;
     let exit_paused = trusted.home == Home::Exit && !files.paused()?.is_empty();
     let seconds = SystemTime::now()
@@ -490,7 +534,7 @@ fn current(
         version: VERSION,
         platform: PLATFORM.into(),
         created: timestamp(seconds),
-        firewall: firewall_rules(device)?,
+        firewall,
         network: tailscaled.network(exit_paused),
         trusted,
     })
@@ -498,31 +542,57 @@ fn current(
 
 /// `ztnet backup` and `ztnet restore`. `prepare` checks a backup and returns what restoring it
 /// does, and the restore itself, with the seconds left to confirm the firewall rules.
+#[cfg(not(target_os = "linux"))]
 pub fn run<Apply: FnOnce() -> Result<Option<u64>, String>>(
     arguments: &[String],
     document: impl FnOnce() -> Result<String, String>,
     prepare: impl FnOnce(&str) -> Result<(Preview, Apply), String>,
 ) -> Result<(), String> {
     let words: Vec<&str> = arguments.iter().map(String::as_str).collect();
-    let (source, yes) = match words.as_slice() {
-        ["backup", target] => return save(target, &document()?),
-        ["restore", "--yes", source] | ["restore", source, "--yes"] => (*source, true),
-        ["restore", source] => (*source, false),
-        _ => return Err(format!("unknown command\n\n{USAGE}")),
-    };
+    if let ["backup", target] = words.as_slice() {
+        return save(target, &document()?);
+    }
+    let (source, yes) = restore_args(&words)?;
     let (preview, apply) =
         prepare(&read_source(source)?).map_err(|error| format!("{source}: {error}"))?;
     restore(source, yes, &preview, apply)
 }
 
+fn restore_args<'a>(words: &[&'a str]) -> Result<(&'a str, bool), String> {
+    Ok(match words {
+        ["restore", "--yes", source] | ["restore", source, "--yes"] => (*source, true),
+        ["restore", source] => (*source, false),
+        _ => return Err(format!("unknown command\n\n{USAGE}")),
+    })
+}
+
 /// This device's configuration as the text of a backup file.
 pub fn document(device: &impl Device) -> Result<String, String> {
     let _lock = lock()?;
-    let backup = current(&TrustedFiles::new(), &Tailscaled::read()?, device)?;
+    let backup = current(
+        &TrustedFiles::new(),
+        &Tailscaled::read()?,
+        device.backup_firewall_rules(FirewallRulesUse::Backup)?,
+    )?;
+    #[cfg(target_os = "linux")]
+    let backup = if matches!(backup.firewall, Some(FirewallBackup::Versioned(_))) {
+        Backup {
+            version: VERSIONED_FIREWALL_BACKUP,
+            ..backup
+        }
+    } else {
+        backup
+    };
     if backup.firewall.is_some() {
         refuse_lost(device)?;
     }
-    serde_json::to_string_pretty(&backup).map_err(|error| error.to_string())
+    let text = serde_json::to_string_pretty(&backup).map_err(|error| error.to_string())?;
+    #[cfg(target_os = "linux")]
+    if backup.version == VERSIONED_FIREWALL_BACKUP && text.len() as u64 >= MAX_SIZE {
+        // The file writer includes a trailing newline.
+        return Err("the versioned backup exceeds the 1 MiB archive size limit".into());
+    }
+    Ok(text)
 }
 
 fn save(target: &str, text: &str) -> Result<(), String> {
@@ -542,12 +612,15 @@ fn save(target: &str, text: &str) -> Result<(), String> {
 fn read_source(source: &str) -> Result<String, String> {
     let mut text = String::new();
     let read = if source == "-" {
-        io::stdin().take(MAX_SIZE).read_to_string(&mut text)
+        io::stdin().take(MAX_SIZE + 1).read_to_string(&mut text)
     } else {
-        File::open(source).and_then(|file| file.take(MAX_SIZE).read_to_string(&mut text))
+        File::open(source).and_then(|file| file.take(MAX_SIZE + 1).read_to_string(&mut text))
     };
-    read.map(|_| text)
-        .map_err(|error| format!("{source}: {error}"))
+    read.map_err(|error| format!("{source}: {error}"))?;
+    if text.len() as u64 > MAX_SIZE {
+        return Err(format!("{source}: exceeds the 1 MiB archive size limit"));
+    }
+    Ok(text)
 }
 
 /// What restoring a backup changes on this device, checked but not done yet.
@@ -570,9 +643,18 @@ pub struct Preview {
 impl Plan {
     pub fn new(text: &str, device: &impl Device) -> Result<Self, String> {
         let wanted = parse(text).map_err(|error| format!("it cannot be restored: {error}"))?;
+        let firewall = if wanted.firewall.is_some() {
+            firewall_rules(device, FirewallRulesUse::Restore)?
+        } else {
+            None
+        };
+        Self::prepare(wanted, firewall)
+    }
+
+    fn prepare(wanted: Backup, firewall: Option<Rules>) -> Result<Self, String> {
         let files = TrustedFiles::new();
         let tailscaled = Tailscaled::read()?;
-        let now = current(&files, &tailscaled, device)?;
+        let now = current(&files, &tailscaled, firewall)?;
         let home = |backup: &Backup| backup.trusted.home;
         let exit_changes =
             home(&now) == Home::Exit && wanted.network.exit_node != now.network.exit_node;
@@ -600,7 +682,12 @@ impl Plan {
         let (wanted, now) = (&self.wanted, &self.now);
         let files = TrustedFiles::new();
         let _lock = lock()?;
-        let mut latest = current(&files, &Tailscaled::read()?, device)?;
+        let firewall = if wanted.firewall.is_some() {
+            firewall_rules(device, FirewallRulesUse::Restore)?
+        } else {
+            None
+        };
+        let mut latest = current(&files, &Tailscaled::read()?, firewall)?;
         latest.created.clone_from(&now.created);
         if latest != *now {
             return Err(
@@ -644,16 +731,8 @@ fn restore(
     preview: &Preview,
     apply: impl FnOnce() -> Result<Option<u64>, String>,
 ) -> Result<(), String> {
-    for skip in &preview.skipped {
-        say(&format!("Skipped: {skip}"));
-    }
-    if preview.changes.is_empty() {
-        say("This device already matches the backup.");
+    if !show_preview(preview, "This device already matches the backup.") {
         return Ok(());
-    }
-    say(&format!("From the backup of {}:", preview.created));
-    for line in &preview.changes {
-        say(&format!("  {line}"));
     }
     if !yes && !confirmed(source)? {
         return Err("nothing was changed".into());
@@ -673,6 +752,21 @@ fn restore(
     Ok(())
 }
 
+fn show_preview(preview: &Preview, unchanged: &str) -> bool {
+    for skip in &preview.skipped {
+        say(&format!("Skipped: {skip}"));
+    }
+    if preview.changes.is_empty() {
+        say(unchanged);
+        return false;
+    }
+    say(&format!("From the backup of {}:", preview.created));
+    for line in &preview.changes {
+        say(&format!("  {line}"));
+    }
+    true
+}
+
 fn confirmed(source: &str) -> Result<bool, String> {
     if source == "-" || !io::stdin().is_terminal() {
         return Err("add --yes to restore without being asked".into());
@@ -686,23 +780,30 @@ fn confirmed(source: &str) -> Result<bool, String> {
     Ok(matches!(answer.trim(), "y" | "Y" | "yes"))
 }
 
+fn rule_changes(old_rules: &Rules, new_rules: &Rules) -> Vec<String> {
+    let mut lines = Vec::new();
+    let find = |rules: &Rules, app: &str| rules.apps.iter().find(|rule| rule.app == app).cloned();
+    for rule in &new_rules.apps {
+        let old = find(old_rules, &rule.app);
+        if old.as_ref() != Some(rule) {
+            let old = old.map_or_else(|| "no rule".into(), |old| describe(&old));
+            lines.push(format!("{}: {old} -> {}", rule.app, describe(rule)));
+        }
+    }
+    for rule in &old_rules.apps {
+        if find(new_rules, &rule.app).is_none() {
+            lines.push(format!("{}: {} -> no rule", rule.app, describe(rule)));
+        }
+    }
+
+    lines
+}
+
 /// What a restore changes, one line each.
 fn differences(now: &Backup, wanted: &Backup) -> Vec<String> {
     let mut lines = Vec::new();
-    let find = |rules: &Rules, app: &str| rules.apps.iter().find(|rule| rule.app == app).cloned();
     if let Some((old_rules, new_rules)) = now.firewall.as_ref().zip(wanted.firewall.as_ref()) {
-        for rule in &new_rules.apps {
-            let old = find(old_rules, &rule.app);
-            if old.as_ref() != Some(rule) {
-                let old = old.map_or_else(|| "no rule".into(), |old| describe(&old));
-                lines.push(format!("{}: {old} -> {}", rule.app, describe(rule)));
-            }
-        }
-        for rule in &old_rules.apps {
-            if find(new_rules, &rule.app).is_none() {
-                lines.push(format!("{}: {} -> no rule", rule.app, describe(rule)));
-            }
-        }
+        lines = rule_changes(old_rules, new_rules);
     }
     let switch = |on: bool| if on { "on" } else { "off" }.to_string();
     let or_none = |text: String| if text.is_empty() { "none".into() } else { text };

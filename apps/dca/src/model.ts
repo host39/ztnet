@@ -1,4 +1,14 @@
-import type { App, AppRule, Attempt, Change, Firewall, Network, State, Trusted } from "@app/state";
+import type {
+  App,
+  AppRule,
+  Attempt,
+  Change,
+  Firewall,
+  Network,
+  Preview,
+  State,
+  Trusted,
+} from "@app/state";
 
 export type Link = "none" | "waiting" | "connecting" | "connected" | "paused" | "off";
 
@@ -300,4 +310,24 @@ export function firewallWarning({ status }: Firewall): string {
     return "The rules file is damaged. The last good rules hold until you save a change.";
   }
   return "";
+}
+
+export type BackupFile = string | { handle: string };
+export type PreviewOnly = { kind: "preview_only"; preview: Preview; mixed: boolean };
+export type BackupSelection = PreviewOnly | { kind: "restore"; backup: string; preview: Preview };
+
+/** Only a legacy file can enter the privileged preview and restore flow. */
+export async function selectBackup(
+  picked: BackupFile,
+  compare: (backup: string) => Promise<Preview | null>,
+  read: (handle: string) => Promise<PreviewOnly | null>,
+  focused: () => boolean
+): Promise<BackupSelection | null> {
+  if (typeof picked !== "string") {
+    if (!focused() || !picked.handle) return null;
+    const result = await read(picked.handle);
+    return focused() && result?.kind === "preview_only" ? result : null;
+  }
+  const preview = await compare(picked);
+  return preview ? { kind: "restore", backup: picked, preview } : null;
 }

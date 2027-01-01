@@ -19,7 +19,7 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]
-nix = { version = "0.32.0", default-features = false, features = ["net", "socket", "user", "fs"] }
+nix = { version = "0.32.0", default-features = false, features = ["net", "socket", "user", "fs", "poll", "term"] }
 
 [target.'cfg(any(windows, target_os = "macos"))'.dependencies]
 aws-lc-rs = { version = "1.16.0", default-features = false, features = ["aws-lc-sys", "prebuilt-nasm"] }

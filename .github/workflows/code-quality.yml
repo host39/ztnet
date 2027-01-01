@@ -309,13 +309,20 @@ jobs:
         timeout-minutes: 25
         run: bash scripts/android-emulator.sh 29
 
+      - name: Build Headscale for the Android enrollment check
+        env:
+          CGO_ENABLED: "0"
+          GOBIN: ${{ runner.temp }}/bin
+        run: go install github.com/juanfont/headscale/cmd/headscale@v0.29.8
+
       - name: Exercise variant upgrades and the shared firewall
         timeout-minutes: 20
         run: |
           outputs="$RUNNER_TEMP/android/android/build/outputs/apk"
-          bash scripts/test-android-variants.sh "$outputs/plain/debug/android-plain-debug.apk" \
-            "$outputs/headquarter/debug/android-headquarter-debug.apk" "$outputs/full/debug/android-full-debug.apk"
           mkdir -p "$RUNNER_TEMP/screens"
+          bash scripts/test-android-variants.sh "$outputs/plain/debug/android-plain-debug.apk" \
+            "$outputs/headquarter/debug/android-headquarter-debug.apk" "$outputs/full/debug/android-full-debug.apk" \
+            "$RUNNER_TEMP/bin/headscale" "$RUNNER_TEMP/screens"
           bash scripts/test-android-firewall.sh "$outputs/full/debug/android-full-debug.apk" "$RUNNER_TEMP/screens"
 
       # Test application APKs from Palladium's Android candidate. The engine is still
@@ -379,7 +386,7 @@ jobs:
     env:
       # The Headquarter commit whose agent the package check installs. Headquarter has no
       # release yet; once it has, apps/linux/headquarter-agent.pin names it.
-      HEADQUARTER_COMMIT: c66ea0953c1486017173b6a6db56dcaecbfeb31d
+      HEADQUARTER_COMMIT: cfca039bc73aa33813011c3d191d52fcdd0bbbee
       TARGET: ${{ matrix.target }}
     steps:
       - name: Require a successful scope check
@@ -665,8 +672,27 @@ jobs:
       - name: Build the desktop network helper
         run: cargo build --locked --release -p ztnet-device
 
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: atb00ker/palladium
+          ref: d180733ac82e5f2035f7369d920d57a83e8d20d4eb68c19b606a0cb0f22a6efd
+          path: .dependency/palladium-backup
+          persist-credentials: false
+
+      - name: Build Palladium's local daemon
+        working-directory: .dependency/palladium-backup
+        run: cargo build --locked --release -p palladium-firewalld
+
+      - name: Install kernel firewall tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends nftables
+          sudo modprobe -a nfnetlink_queue nft_queue nfnetlink_log nft_log nft_socket || true
+
       - name: Backup and restore
-        run: sudo bash scripts/test-backup.sh target/release/ztnet-firewalld
+        run: |
+          sudo bash scripts/test-backup.sh target/release/ztnet-firewalld \
+            .dependency/palladium-backup/target/release/palladium-firewalld
 
   openwrt:
     name: OpenWrt router

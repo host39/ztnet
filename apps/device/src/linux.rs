@@ -10,9 +10,9 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-use crate::backup::{self, Home, Plan};
+use crate::backup::{self, Home};
 use crate::control::Request;
-use crate::device::{Device, Here};
+use crate::device::{Device, FirewallRulesUse, Here};
 use crate::{desktop, palladium};
 
 pub const PLATFORM: &str = "linux";
@@ -23,6 +23,7 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
         // systemd starts one for each connection to `/run/ztnet-desktop.sock`, which only root and
         // the `ztnet` group can open.
         ["desktop"] => desktop::serve(&Command { from_desktop: true }),
+        ["desktop-preview"] => backup::linux::desktop::run(),
         ["backup" | "restore", ..] => {
             if !nix::unistd::Uid::effective().is_root() {
                 return Err("run as root".into());
@@ -30,13 +31,7 @@ pub fn run(arguments: &[String]) -> Result<(), String> {
             let command = Command {
                 from_desktop: false,
             };
-            let document = || backup::document(&command);
-            backup::run(arguments, document, |text| {
-                let plan = Plan::new(text, &command)?;
-                let preview = plan.preview.clone();
-                let command = &command;
-                Ok((preview, move || plan.apply(command)))
-            })
+            backup::linux::run(&words, &command)
         }
         _ => Err("Expected desktop, backup, or restore.".into()),
     }
@@ -99,6 +94,16 @@ impl Device for Command {
             return Ok(None);
         }
         palladium::request(&request)
+    }
+
+    fn backup_firewall_rules(
+        &self,
+        usage: FirewallRulesUse,
+    ) -> Result<Option<backup::FirewallBackup>, String> {
+        if self.from_desktop && !palladium::desktop_may_use() {
+            return Ok(None);
+        }
+        palladium::backup_rules(usage)
     }
 
     fn connect(&self, on: bool) -> Result<(), String> {

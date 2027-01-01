@@ -32,6 +32,7 @@ Usage: ztnet setup --auth-key-file <path|-> [--login-server <url>]
                    [--hub <host:port> --enroll-token-file <path|-> [--agent-package <file>]]
        ztnet backup <file|->       Save this device's configuration to a new file
        ztnet restore [--yes] <file|->   Replace the configuration with a saved one
+       ztnet restore --preview <file|-> Show and validate proposed changes
        ztnet up | down             The on/off switch
        ztnet trusted [list | add <name> [--ssid <name> | --any-ssid] [--check <host:port>]
                      | remove <name> | on | off | home <pause|exit> | here | check]
@@ -210,6 +211,8 @@ setup_agent() (
   esac
   if [[ -d /run/systemd/system ]]; then
     systemctl enable --now headquarter-agent.service 8>&-
+    systemctl is-active --quiet headquarter-agent.service 8>&- ||
+      fail "check why headquarter-agent.service did not start: systemctl status headquarter-agent.service"
   else
     echo "ztnet: systemd is not running; start headquarter-agent by other means"
   fi
@@ -731,8 +734,12 @@ case "${1-}" in
     ;;
   backup) exec "$DEVICE" "$@" ;;
   restore)
-    "$DEVICE" "$@"
-    trusted_check
+    # The helper only runs the trusted check for restores that may change the network.
+    if [[ -z "${ZTNET_COMMAND-}" ]]; then
+      ZTNET_COMMAND=$(realpath -- "${BASH_SOURCE[0]}")
+    fi
+    export ZTNET_COMMAND
+    ZTNET_TRUSTED_CHECK=1 exec "$DEVICE" "$@"
     ;;
   up) switch on ;;
   down) switch off ;;
