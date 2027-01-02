@@ -157,8 +157,9 @@ dependencies {
   add("plainImplementation", files("libs/libtailscale-network.aar"))
   add("headquarterImplementation", files("libs/libtailscale-network.aar"))
   headquarterAgent?.let { agent ->
+    val agentDir = gradle.extra["headquarterAgentDir"] as File
     for (abi in headquarterAbis) {
-      check(agent.file("build/jniLibs/$abi/libheadquarter.so").isFile) {
+      check(agentDir.resolve("build/jniLibs/$abi/libheadquarter.so").isFile) {
         "Build Headquarter's $abi library with scripts/agent-android.sh before assembling the APK."
       }
     }

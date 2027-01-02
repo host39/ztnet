@@ -48,9 +48,9 @@ providers.environmentVariable("HEADQUARTER_ANDROID_SOURCE").orNull?.let { checko
     "HEADQUARTER_ANDROID_SOURCE must be at the revision in headquarter.pin."
   }
   val library = file(checkout).resolve("apps/agent-android/agent")
-  check(library.resolve("build.gradle.kts").isFile) {
+  check(library.resolve("src/main/AndroidManifest.xml").isFile) {
     "HEADQUARTER_ANDROID_SOURCE must point to a Headquarter checkout."
   }
+  gradle.extra["headquarterAgentDir"] = library
   include(":headquarter-agent")
-  project(":headquarter-agent").projectDir = library
 }
