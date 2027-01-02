@@ -143,6 +143,8 @@ if [[ $variant = full ]]; then
   control report-now | jq -e '.state == "active"' >/dev/null || fail "report with firewall failed"
   [[ $(grep -c '^CONSENT ' hub.log) -gt "$before" ]] || fail "no new report with the firewall running"
   adb shell am start -W -n "$pkg/com.tailscale.ipn.MainActivity" >/dev/null
+  shows_after_scroll "Use Only The Firewall"
+  tap "Use Only The Firewall"
   tap "Search"
   adb shell input text Trusted%sNetworks
   tap "Page"
