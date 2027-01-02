@@ -242,11 +242,14 @@ jobs:
           cargo clean
 
       - name: Configure the Android builds with the shared agent
-        working-directory: ${{ runner.temp }}/android/android
+        working-directory: ${{ runner.temp }}/android
         env:
           HEADQUARTER_ANDROID_SOURCE: ${{ github.workspace }}/.dependency/headquarter
           PALLADIUM_ANDROID_SOURCE: ${{ github.workspace }}/.dependency/palladium
-        run: ./gradlew ktfmtCheck
+        run: |
+          export TOOLCHAINDIR="$(go env GOROOT)"
+          make tailscale.version
+          ./android/gradlew -p android ktfmtCheck
 
       - name: Build the three Android variants
         working-directory: ${{ runner.temp }}/android
