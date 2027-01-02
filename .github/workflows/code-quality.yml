@@ -160,6 +160,7 @@ jobs:
           fi
           go build -tags "$tags" ./libtailscale
           GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test -tags ztnet_nofirewall ./libtailscale/backup
+          GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go test ./libtailscale/ztnet_firewall_dns{,_test}.go
 
   android-app:
     name: Android app and firewall smoke test
