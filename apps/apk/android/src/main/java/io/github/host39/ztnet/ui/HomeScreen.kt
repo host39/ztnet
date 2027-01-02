@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
@@ -129,7 +130,7 @@ private fun StatusCard(state: MemberState, nav: Navigator, actions: MemberAction
       }
       if (state.joined) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-          Fact("My IPv4", weight = 1.6f) {
+          Fact("My IPv4", Modifier.weight(1f)) {
             Words(state.ipv4.ifEmpty { "None" }, Look.mono, Modifier.weight(1f))
             if (state.ipv4.isNotEmpty()) {
               GlyphButton(
@@ -140,7 +141,7 @@ private fun StatusCard(state: MemberState, nav: Navigator, actions: MemberAction
               )
             }
           }
-          Fact("Status") {
+          Fact("Status", Modifier.widthIn(max = 140.dp)) {
             when (state.link) {
               Link.Connected -> Pill("Online", Tone.Good, Glyphs.Check)
               Link.Connecting -> Pill("Connecting", Tone.Accent, Glyphs.Clock)
@@ -151,7 +152,7 @@ private fun StatusCard(state: MemberState, nav: Navigator, actions: MemberAction
         }
         if (state.ipv6.isNotEmpty()) {
           Row {
-            Fact("My IPv6") {
+            Fact("My IPv6", Modifier.fillMaxWidth()) {
               Words(state.ipv6, Look.mono, Modifier.weight(1f))
               GlyphButton(
                   Glyphs.Copy,
@@ -189,13 +190,9 @@ private fun PauseCard(state: MemberState, actions: MemberActions) {
 }
 
 @Composable
-private fun RowScope.Fact(
-    label: String,
-    weight: Float = 1f,
-    value: @Composable RowScope.() -> Unit,
-) {
+private fun Fact(label: String, modifier: Modifier, value: @Composable RowScope.() -> Unit) {
   Column(
-      Modifier.weight(weight)
+      modifier
           .clip(RoundedCornerShape(8.dp))
           .background(Look.colors.inset)
           .padding(horizontal = 11.dp, vertical = 9.dp),
@@ -203,7 +200,7 @@ private fun RowScope.Fact(
   ) {
     Words(label, Look.note)
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 32.dp),
+        Modifier.heightIn(min = 32.dp),
         verticalAlignment = Alignment.CenterVertically,
         content = value,
     )
