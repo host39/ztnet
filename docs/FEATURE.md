@@ -77,7 +77,7 @@ ZTNET is a private-network client for members of a hosted Tailscale or self-host
 
 ### F-010 Enroll Headquarter directly from Android
 
-**Supported** on Android 12 or later in With Headquarter and Full builds that opt in to the shared Headquarter agent. In Settings, open Headquarter Connection to enroll with a code, review sharing or disconnect. The first report uses a read-only enrollment. ZTNET warns when the standalone Headquarter app is installed so the member can choose one app for reporting. The agent reports consented data after reboot and while the private network is paused or off when it can reach the hub. Plain remains a network-only build.
+**Supported** on Android 12 or later in With Headquarter and Full builds that opt in to the shared Headquarter agent. Use the Headquarter Connection section in Settings to enroll with a code, review sharing or disconnect. The first report uses a read-only enrollment. ZTNET warns when the standalone Headquarter app is installed so the member can choose one app for reporting. The agent schedules consented reports independently of the private network tunnel, including when it is off. Android restores the reporting job after reboot, and reports require a reachable hub. Plain remains a network-only build.
 
 ### F-011 Configure home/away behavior for Proton with other components
 
