@@ -72,7 +72,7 @@ fun MemberUi(
                       actions,
                       onBack = null,
                       openSettings =
-                          if (state.firewall.supported) null
+                          if (state.firewall.supported && !hasHeadquarterAgent) null
                           else {
                             { nav.open(Place.Settings) }
                           },

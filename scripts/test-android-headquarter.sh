@@ -2,9 +2,11 @@
 # Check the embedded agent with the VPN off and, in Full, with the firewall running.
 set -euo pipefail
 
-apk=${1:?usage: test-android-headquarter.sh agent-enabled.apk headquarter-checkout [headquarter|full]}
+apk=${1:?usage: test-android-headquarter.sh agent-enabled.apk headquarter-checkout [headquarter|full] [screenshot-dir]}
 source_dir=$(realpath "${2:?provide the pinned Headquarter source}")
 variant=${3:-headquarter}
+screens=${4:-}
+if [[ -n $screens ]]; then screens=$(realpath "$screens"); fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 pkg=io.github.host39.ztnet
 job=$((0x48510001))
@@ -74,34 +76,28 @@ done
 kill -0 "$hub" || fail "the stand-in hub did not start"
 
 control status | jq -e '.enrolled == false' >/dev/null || fail "unexpected initial enrollment"
-if [[ $variant = headquarter ]]; then
-  # The Settings action supplies the local read-only policy and sends the first report.
-  launch
-  tap "Settings"
-  shows_after_scroll "Headquarter Address" '' content-desc
-  tap "Headquarter Address" '' content-desc
-  adb shell input text "10.0.2.2:$port"
-  dismiss_keyboard
-  shows_after_scroll "Enrollment Code" '' content-desc
-  tap "Enrollment Code" '' content-desc
-  adb shell input text "$token" >/dev/null 2>&1 || fail "could not enter the test code"
-  unset token
-  dismiss_keyboard
-  shows_after_scroll "Connect To Headquarter" '' '' clickable
-  tap "Connect To Headquarter" '' '' clickable
-  for _ in $(seq 60); do
-    grep -q '^POST /agent/v1/reports 200 ' hub.log && break
-    sleep 1
-  done
-  grep -q '^POST /agent/v1/reports 200 ' hub.log || fail "Settings did not send the first report"
-  control policy-get | jq -e '.read_only == true' >/dev/null ||
-    fail "Settings enrollment did not start read-only"
-  enrolled=$(control status | jq -ec 'select(.enrolled == true)') || fail "Settings did not enroll"
-else
-  enrolled=$(control enroll --arg "10.0.2.2:$port" --extra "token:s:$token" 2>/dev/null |
-    jq -ec 'select(.state == "active")') || fail "the provider did not enroll"
-  unset token
-fi
+# The Settings action supplies the local read-only policy and sends the first report.
+launch
+tap "Settings"
+shows_after_scroll "Headquarter Address" '' content-desc
+tap "Headquarter Address" '' content-desc
+adb shell input text "10.0.2.2:$port"
+dismiss_keyboard
+shows_after_scroll "Enrollment Code" '' content-desc
+tap "Enrollment Code" '' content-desc
+adb shell input text "$token" >/dev/null 2>&1 || fail "could not enter the test code"
+unset token
+dismiss_keyboard
+shows_after_scroll "Connect To Headquarter" '' '' clickable
+tap "Connect To Headquarter" '' '' clickable
+for _ in $(seq 60); do
+  grep -q '^POST /agent/v1/reports 200 ' hub.log && break
+  sleep 1
+done
+grep -q '^POST /agent/v1/reports 200 ' hub.log || fail "Settings did not send the first report"
+control policy-get | jq -e '.read_only == true' >/dev/null ||
+  fail "Settings enrollment did not start read-only"
+enrolled=$(control status | jq -ec 'select(.enrolled == true)') || fail "Settings did not enroll"
 fingerprint=$(jq -er '.fingerprint | strings | select(length > 0)' <<< "$enrolled") ||
   fail "the agent did not enroll"
 policy='{"fields":["device.uptime"],"read_only":true}'
@@ -146,6 +142,14 @@ if [[ $variant = full ]]; then
   before=$(grep -c '^CONSENT ' hub.log)
   control report-now | jq -e '.state == "active"' >/dev/null || fail "report with firewall failed"
   [[ $(grep -c '^CONSENT ' hub.log) -gt "$before" ]] || fail "no new report with the firewall running"
+  adb shell am start -W -n "$pkg/com.tailscale.ipn.MainActivity" >/dev/null
+  tap "Search"
+  adb shell input text Trusted%sNetworks
+  tap "Page"
+  shows_after_scroll "When enrolled, Headquarter keeps reporting while the tunnel pauses if it can reach the hub."
+  if [[ -n $screens ]]; then
+    adb exec-out screencap -p > "$screens/full-headquarter-trusted-networks.png"
+  fi
 fi
 
 if grep '^CONSENT ' hub.log | grep -vFx 'CONSENT device.uptime' >/dev/null; then
