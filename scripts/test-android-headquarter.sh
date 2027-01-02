@@ -108,22 +108,49 @@ control report-now | jq -e '.state == "active"' >/dev/null || fail "the limited 
 grep -Fxq 'CONSENT device.uptime' hub.log || fail "the hub did not receive the consented report"
 
 # Before opening the app or calling the provider, force the persisted job to run.
+boot_id() { timeout 10 adb shell cat /proc/sys/kernel/random/boot_id 2>/dev/null | tr -d '\r'; }
+old_boot=$(boot_id)
+[[ -n $old_boot ]] || fail "could not identify the emulator boot"
 adb reboot
 timeout 90 adb wait-for-device
-booted() { [[ $(timeout 10 adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; }
+booted() {
+  local current
+  current=$(boot_id) || return 1
+  [[ -n $current && $current != "$old_boot" ]] &&
+    [[ $(timeout 10 adb shell getprop sys.boot_completed | tr -d '\r') == 1 ]]
+}
 for _ in $(seq 90); do
   booted && break
   sleep 2
 done
 booted || fail "the emulator did not boot again"
-adb shell input keyevent 82
+adb shell input keyevent KEYCODE_WAKEUP
+adb shell wm dismiss-keyguard
+ready_for_report() {
+  [[ $(timeout 10 adb shell am get-started-user-state 0 | tr -d '\r') == RUNNING_UNLOCKED ]] &&
+    timeout 6 adb shell "toybox nc -w 2 -q 1 10.0.2.2 $port </dev/null" >/dev/null 2>&1
+}
+for _ in $(seq 30); do
+  ready_for_report && break
+  sleep 2
+done
+ready_for_report || fail "the emulator user or hub connection was not ready after reboot"
+timeout 30 adb shell cmd jobscheduler get-job-state -u 0 "$pkg" "$job" ||
+  fail "the Headquarter job did not survive reboot"
 before=$(grep -c '^CONSENT ' hub.log)
-timeout 30 adb shell cmd jobscheduler run -f "$pkg" "$job" >/dev/null
+timeout 30 adb shell cmd jobscheduler run -f -u 0 "$pkg" "$job"
 for _ in $(seq 40); do
   [[ $(grep -c '^CONSENT ' hub.log) -gt "$before" ]] && break
   sleep 1
 done
-[[ $(grep -c '^CONSENT ' hub.log) -gt "$before" ]] || fail "the scheduled job did not report"
+if [[ $(grep -c '^CONSENT ' hub.log) -le "$before" ]]; then
+  timeout 30 adb shell cmd jobscheduler get-job-state -u 0 "$pkg" "$job" || true
+  timeout 10 adb logcat -d -b main -s Headquarter:W |
+    grep -oE 'agent\.android\.(cycle|seal)\.failed' | sort -u >&2 || true
+  awk '$1 == "POST" && $2 ~ /^\/agent\/v1\/[a-z-]+$/ && $3 ~ /^[1-5][0-9][0-9]$/ {print $2, $3}' \
+    hub.log | tail -10 >&2
+  fail "the scheduled job did not report"
+fi
 control status | jq -e --arg key "$fingerprint" '.enrolled and .fingerprint == $key' >/dev/null ||
   fail "the device identity changed on reboot"
 

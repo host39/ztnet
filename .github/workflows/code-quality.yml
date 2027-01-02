@@ -270,6 +270,7 @@ jobs:
             testPlainDebugUnitTest testHeadquarterDebugUnitTest testFullDebugUnitTest
 
       - name: Check APK contents and record sizes
+        id: apk_check
         working-directory: ${{ runner.temp }}/android/android
         run: |
           fail() { echo "::error::$*" >&2; exit 1; }
@@ -438,6 +439,7 @@ jobs:
             "$probes/debug/emulator-fixture-debug.apk" "$probes/peer/emulator-fixture-peer.apk"
 
       - name: Keep the three Android APKs
+        if: ${{ !cancelled() && steps.apk_check.outcome == 'success' }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ztnet-android-variants
