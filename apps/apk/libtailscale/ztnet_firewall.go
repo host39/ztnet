@@ -404,7 +404,7 @@ func (b *backend) startFirewallOnly() {
 		closeFirewallOnly()
 		return
 	}
-	servers := b.firewallDNSServers()
+	servers := firewallDNSServers(b.getPlatformDNSConfig())
 	ztnetFirewall.mu.Lock()
 	current := ztnetFirewall.only != nil && slices.Equal(ztnetFirewall.onlyDNS, servers)
 	ztnetFirewall.mu.Unlock()
@@ -418,20 +418,6 @@ func (b *backend) startFirewallOnly() {
 	if err != nil {
 		log.Printf("firewall: firewall-only VPN: %v", err)
 	}
-}
-
-// firewallDNSServers uses Android's configured resolvers. An empty list lets
-// Android pick its defaults. The firewall never forces a DNS provider or blocks
-// encrypted DNS transport to learn names.
-func (b *backend) firewallDNSServers() []netip.Addr {
-	line, _, _ := strings.Cut(b.getPlatformDNSConfig(), "\n")
-	var configured []netip.Addr
-	for _, value := range strings.Fields(line) {
-		if addr, err := netip.ParseAddr(value); err == nil {
-			configured = append(configured, addr)
-		}
-	}
-	return firewall.VPNServers(configured, nil)
 }
 
 // firewallCloseTUNs closes Tailscale's VPN. With the firewall on, the VPN of
