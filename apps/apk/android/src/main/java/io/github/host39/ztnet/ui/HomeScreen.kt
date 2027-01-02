@@ -129,8 +129,8 @@ private fun StatusCard(state: MemberState, nav: Navigator, actions: MemberAction
       }
       if (state.joined) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-          Fact("My IPv4") {
-            Words(state.ipv4.ifEmpty { "None" }, Look.mono, Modifier.weight(1f), maxLines = 1)
+          Fact("My IPv4", weight = 1.6f) {
+            Words(state.ipv4.ifEmpty { "None" }, Look.mono, Modifier.weight(1f))
             if (state.ipv4.isNotEmpty()) {
               GlyphButton(
                   Glyphs.Copy,
@@ -189,9 +189,13 @@ private fun PauseCard(state: MemberState, actions: MemberActions) {
 }
 
 @Composable
-private fun RowScope.Fact(label: String, value: @Composable RowScope.() -> Unit) {
+private fun RowScope.Fact(
+    label: String,
+    weight: Float = 1f,
+    value: @Composable RowScope.() -> Unit,
+) {
   Column(
-      Modifier.weight(1f)
+      Modifier.weight(weight)
           .clip(RoundedCornerShape(8.dp))
           .background(Look.colors.inset)
           .padding(horizontal = 11.dp, vertical = 9.dp),
