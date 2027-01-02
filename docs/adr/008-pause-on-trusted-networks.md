@@ -49,6 +49,8 @@ One setting, `home`, chooses what happens on a trusted network:
 
 `exit` uses the same decision, with "running" meaning "the tunnel runs and uses an exit node". It turns the exit node off and on with upstream's own `set-use-exit-node-enabled` local API call, which remembers the exit node it turned off and brings back that one, the same call the app's exit node switch makes. An exit node chosen at home goes off there too and is used after leaving. The on/off switch is not about the exit node, so in this mode it changes nothing here. Changing the mode while paused first undoes the pause the old way, so a paused tunnel is never left without a way back.
 
+An enabled Palladium firewall stays active on trusted networks and elsewhere. An enrolled Headquarter agent runs on both networks independently of the tunnel. It can report when it can reach its hub, including while the tunnel is paused if the hub is reachable without it.
+
 ### The Router Check
 
 A trusted network is a name, an optional Wi-Fi name and a router check: an HTTPS server on that network (the gateway's port 443 by default) and the SHA-256 pin of its TLS public key, in curl's `sha256//<base64>` form. The pin is taken when the member adds the network and shown in the pop-up. On every network change the device connects to that host and port over the underlying network (never through the tunnel) and compares the key. The certificate itself is not verified: self-signed router certificates are the normal case, and the pin is the check.

@@ -76,6 +76,12 @@ fun TrustedScreen(state: MemberState, nav: Navigator, actions: MemberActions, no
                     Look.note,
                 )
               }
+              if (hasHeadquarterAgent) {
+                Words(
+                    "When enrolled, Headquarter keeps reporting while the tunnel pauses if it can reach the hub.",
+                    Look.note,
+                )
+              }
             }
           },
       )
